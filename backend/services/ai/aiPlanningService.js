@@ -82,7 +82,7 @@ class AiPlanningService {
 
     // 4. Build deterministic collision-free draft
     const draft = deterministicScheduler.buildDraft(context, aiRecommendation, aiMetadata);
-
+    console.log(aiRecommendation)
     return {
       success: true,
       draft,

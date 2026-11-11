@@ -1,0 +1,12 @@
+{
+  "seed": 42,
+  "episodes": 4000,
+  "shape": [
+    81,
+    9
+  ],
+  "nonzeros": 451,
+  "sha256": "add5437e0b52c62233c127cfe430e033de9feb56e71cae36054db6485c02cfa7",
+  "first_100_aps": 0.6752431945007964,
+  "last_100_aps": 0.7846252969376631
+}
