@@ -72,10 +72,10 @@ class StreakRepository {
     return this.findByUserId(userId, dbClient);
   }
 
-  async update(userId, data) {
+  async update(userId, data, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !data) return null;
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const fieldsToSet = {
       updatedAt: new Date(),
     };

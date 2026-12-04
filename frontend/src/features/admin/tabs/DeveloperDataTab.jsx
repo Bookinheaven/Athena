@@ -158,7 +158,7 @@ export function DeveloperDataTab({ targetUserId }) {
   const fetchUsers = async () => {
     setIsLoadingUsers(true);
     try {
-      const res = await adminService.getUsers();
+      const res = await adminService.getUsers({ page: 1, limit: 100 });
       if (res?.success && Array.isArray(res.users)) {
         setUsersList(res.users);
         if (res.users.length > 0 && !selectedUserId) {

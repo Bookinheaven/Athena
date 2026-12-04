@@ -28,7 +28,9 @@ class TaskOccurrenceController {
         req.body,
         req.timezone
       );
-      await StreakService.processDailyStreak(userId, new Date(), req.timezone);
+      await StreakService.processDailyStreak(userId, new Date(), req.timezone, {
+        affectedDate: occurrence?.productDate,
+      });
       res.status(201).json({ success: true, occurrence });
     } catch (error) {
       sendSafeError(res, error, {
@@ -46,7 +48,9 @@ class TaskOccurrenceController {
         req.params.id,
         req.body
       );
-      await StreakService.processDailyStreak(userId, new Date(), req.timezone);
+      await StreakService.processDailyStreak(userId, new Date(), req.timezone, {
+        affectedDate: occurrence?.productDate,
+      });
       res.status(200).json({ success: true, occurrence });
     } catch (error) {
       sendSafeError(res, error, {
@@ -65,7 +69,13 @@ class TaskOccurrenceController {
         req.body.newDate,
         req.timezone
       );
-      await StreakService.processDailyStreak(userId, new Date(), req.timezone);
+      const affectedDates = [
+        result?.originalOccurrence?.productDate,
+        result?.nextOccurrence?.productDate,
+      ].filter(Boolean);
+      await StreakService.processDailyStreak(userId, new Date(), req.timezone, {
+        affectedDates,
+      });
       res.status(200).json({ success: true, ...result });
     } catch (error) {
       sendSafeError(res, error, {

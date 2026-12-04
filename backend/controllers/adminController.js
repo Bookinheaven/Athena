@@ -1,4 +1,4 @@
-import userRepository from "../repositories/userRepository.js";
+import userRepository, { parseAdminUsersPagination } from "../repositories/userRepository.js";
 import streakRepository from "../repositories/streakRepository.js";
 import authSessionRepository from "../repositories/authSessionRepository.js";
 import sessionStore from "../infrastructure/redis/sessionStore.js";
@@ -19,11 +19,15 @@ import { sendSafeError } from "../utils/httpError.js";
 class adminController {
   static async getUsers(req, res) {
     try {
-      const usersList = await userRepository.findAll();
-      const sanitized = usersList.map(({ password, passwordHash, ...u }) => u);
+      const { page, limit } = parseAdminUsersPagination(req.query || {});
+      const { users: usersList, pagination } = await userRepository.findPaginated({
+        page,
+        limit,
+      });
       res.json({
         success: true,
-        users: sanitized,
+        users: usersList,
+        pagination,
       });
     } catch (error) {
       sendSafeError(res, error, {

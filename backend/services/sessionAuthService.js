@@ -935,7 +935,7 @@ export class SessionAuthService {
       throw createServiceError("Current password and new password are required", 400, "VALIDATION_ERROR");
     }
 
-    const user = await userRepo.findById(userId);
+    const user = await userRepo.findById(userId, { includePasswordHash: true });
     if (!user) {
       throw createServiceError("User not found", 404, "USER_NOT_FOUND");
     }

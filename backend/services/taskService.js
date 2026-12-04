@@ -58,6 +58,14 @@ class TaskService {
           null,
           tz
         );
+        const todayProductDate = getProductDate(asOfDate, tz);
+        const affectedPDate =
+          plannedProductDate || task.customPlannedDate || task.plannedProductDate;
+        if (affectedPDate && affectedPDate <= todayProductDate) {
+          await streakService.processDailyStreak(userId, asOfDate, tz, {
+            affectedDate: affectedPDate,
+          });
+        }
       } catch (err) {
         console.error(
           "[taskService] Failed to sync TaskOccurrence on createTask:",
@@ -170,11 +178,20 @@ class TaskService {
 
     if (
       updateData.status === "completed" ||
+      updateData.status === "pending" ||
+      updateData.status === "cancelled" ||
       updateData.plannedDate !== undefined ||
       updateData.customPlannedDate !== undefined
     ) {
       try {
-        await streakService.processDailyStreak(userId, asOfDate, tz);
+        const affectedDates = [
+          previousPlannedDate ? getProductDate(previousPlannedDate, tz) : null,
+          task.customPlannedDate || task.plannedProductDate || null,
+          updateData.status ? getProductDate(asOfDate, tz) : null,
+        ].filter(Boolean);
+        await streakService.processDailyStreak(userId, asOfDate, tz, {
+          affectedDates,
+        });
       } catch (err) {
         console.error(
           "[taskService] Failed to recalculate streak on updateTask:",
@@ -236,7 +253,13 @@ class TaskService {
         await GoalService.recalculateProgress(pgDeleted.goalId);
       }
       try {
-        await streakService.processDailyStreak(userId, asOfDate, tz);
+        const affectedDate =
+          pgDeleted.customPlannedDate ||
+          pgDeleted.plannedProductDate ||
+          todayProductDate;
+        await streakService.processDailyStreak(userId, asOfDate, tz, {
+          affectedDate,
+        });
       } catch (err) {
         console.error("Failed to recalculate streak on deleteTask:", err);
       }

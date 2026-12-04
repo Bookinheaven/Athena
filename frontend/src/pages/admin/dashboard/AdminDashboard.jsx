@@ -41,6 +41,15 @@ const Dashboard = () => {
   // Data state
   const [userSessions, setUserSessions] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [usersError, setUsersError] = useState('');
+  const [usersPagination, setUsersPagination] = useState({
+    page: 1,
+    limit: 50,
+    total: 0,
+    totalPages: 1,
+    hasNextPage: false,
+    hasPrevPage: false,
+  });
   const [newUser, setNewUser] = useState({
     username: '', fullName: '', email: '', password: '', type: 'user',
   });
@@ -123,10 +132,11 @@ const Dashboard = () => {
     }
   };
 
-  const fetchUsers = async () => {
+  const fetchUsers = async (targetPage = usersPagination.page, targetLimit = usersPagination.limit) => {
     setIsLoading(true);
+    setUsersError('');
     try {
-      const data = await adminService.getUsers();
+      const data = await adminService.getUsers({ page: targetPage, limit: targetLimit });
       if (data.success && Array.isArray(data.users)) {
         setRawUsers(data.users);
         const fUsers = data.users.filter((u) => (u.id || u._id) !== user.id);
@@ -139,10 +149,29 @@ const Dashboard = () => {
         setUsers(sortedUsers);
         setFilteredUsers(sortedUsers);
         setLastLoginUsers(lastLogin);
+
+        const nextPagination = data.pagination || {
+          page: targetPage,
+          limit: targetLimit,
+          total: data.users.length,
+          totalPages: 1,
+          hasNextPage: false,
+          hasPrevPage: targetPage > 1,
+        };
+        setUsersPagination({
+          page: nextPagination.page ?? targetPage,
+          limit: nextPagination.limit ?? targetLimit,
+          total: nextPagination.total ?? data.users.length,
+          totalPages: nextPagination.totalPages ?? nextPagination.pages ?? 1,
+          hasNextPage: Boolean(nextPagination.hasNextPage),
+          hasPrevPage: Boolean(nextPagination.hasPrevPage),
+        });
+
         fetchSessions(data.users);
       }
     } catch (error) {
       console.error('Error fetching users:', error);
+      setUsersError(error?.message || 'Failed to load users');
       toast.error('Failed to load users');
     } finally {
       setIsLoading(false);
@@ -247,7 +276,11 @@ const Dashboard = () => {
       const data = await adminService.deleteUsers([id]);
       if (data.success) {
         toast.success('User deleted');
-        fetchUsers();
+        const nextPage =
+          users.length <= 1 && usersPagination.page > 1
+            ? usersPagination.page - 1
+            : usersPagination.page;
+        fetchUsers(nextPage, usersPagination.limit);
       } else {
         toast.error(data.message || 'Failed to delete user');
       }
@@ -258,12 +291,12 @@ const Dashboard = () => {
   };
 
   const stats = useMemo(() => ({
-    totalUsers: users.length,
+    totalUsers: usersPagination.total || users.length,
     activeUsers: users.filter((u) => u.isActive).length,
     verifiedEmails: users.filter((u) => u.isEmailVerified).length,
     totalFocusSessions: userSessions.length,
     activeFocusSessions: userSessions.filter((s) => s.status === 'active').length,
-  }), [users, userSessions]);
+  }), [users, usersPagination.total, userSessions]);
 
   const tabTitles = {
     dashboard: 'Overview',
@@ -281,7 +314,7 @@ const Dashboard = () => {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         stats={stats}
-        usersCount={users.length}
+        usersCount={usersPagination.total || users.length}
       />
 
       {/* ── Main Content ─────────────────────────────────────── */}
@@ -327,6 +360,11 @@ const Dashboard = () => {
               searchQuery={searchQuery}
               setSearchQuery={setSearchQuery}
               filteredUsers={filteredUsers}
+              pagination={usersPagination}
+              isLoading={isLoading}
+              error={usersError}
+              onRetry={() => fetchUsers(usersPagination.page, usersPagination.limit)}
+              onPageChange={(nextPage) => fetchUsers(nextPage, usersPagination.limit)}
               setSelectedUser={setSelectedUser}
               setShowUserDetails={(show) => {
                 setUserDetailInitialTab('overview');

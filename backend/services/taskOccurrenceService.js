@@ -319,7 +319,7 @@ class TaskOccurrenceService {
 
   async getOccurrences(userId, query = {}, timezone = null) {
     const tz = timezone || (await resolveUserTimezone(userId));
-    await this.evaluateMissedOccurrences(userId, new Date(), tz);
+    const todayProductDate = getProductDate(new Date(), tz);
 
     let occs = [];
     if (query.date) {
@@ -356,6 +356,15 @@ class TaskOccurrenceService {
       const taskList = await taskRepository.findByIds(userId, taskIds);
       const taskMap = new Map(taskList.map((t) => [String(t.id), t]));
       for (const occ of occs) {
+        const occPDate =
+          typeof occ.productDate === "string"
+            ? occ.productDate.slice(0, 10)
+            : occ.productDate instanceof Date
+            ? occ.productDate.toISOString().slice(0, 10)
+            : null;
+        if (occPDate && occPDate < todayProductDate && occ.outcome === "pending") {
+          occ.outcome = "missed";
+        }
         occ.taskId = taskMap.get(String(occ.taskId)) || null;
         if (!occ.taskId && occ.snapshotTitle) {
           occ.taskTitle = occ.snapshotTitle;
@@ -397,10 +406,9 @@ class TaskOccurrenceService {
     if (result.rolledOver && result.rolledOver.length > 0) {
       try {
         const { default: StreakService } = await import("./streakService.js");
-        const fromStart = productDateToStart(fromProductDate, tz);
-        const toStart = productDateToStart(toProductDate, tz);
-        await StreakService.processDailyStreak(userId, fromStart, tz);
-        await StreakService.processDailyStreak(userId, toStart, tz);
+        await StreakService.processDailyStreak(userId, new Date(), tz, {
+          affectedDates: [fromProductDate, toProductDate],
+        });
       } catch (err) {
         console.error("Streak recalculation error after rollover:", err);
       }

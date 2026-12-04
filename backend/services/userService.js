@@ -1,5 +1,5 @@
 import userRepository from "../repositories/userRepository.js";
-import { isValidTimezone } from "../utils/dateUtils.js";
+import { getProductDate, isValidTimezone } from "../utils/dateUtils.js";
 
 class UserService {
   allowedSettings = ["session", "theme", "timezone"];
@@ -27,6 +27,23 @@ class UserService {
       soundOnTransition: false,
     },
   };
+
+  async _reconcileTimezoneIfChanged(userId, previousTimezone, nextTimezone) {
+    if (!nextTimezone || !previousTimezone || nextTimezone === previousTimezone) {
+      return;
+    }
+    try {
+      const { default: streakService } = await import("./streakService.js");
+      const now = new Date();
+      const oldToday = getProductDate(now, previousTimezone);
+      const newToday = getProductDate(now, nextTimezone);
+      await streakService.processDailyStreak(userId, now, nextTimezone, {
+        affectedDates: [oldToday, newToday],
+      });
+    } catch (err) {
+      console.error("[userService] Failed to reconcile streak after timezone change:", err);
+    }
+  }
 
   validateType(type) {
     if (!this.allowedSettings.includes(type)) {
@@ -257,6 +274,12 @@ class UserService {
       throw new Error("No valid settings fields provided for update");
     }
 
+    let previousTimezone = null;
+    if (updateFields.timezone) {
+      const prevUser = await userRepository.findById(userId).catch(() => null);
+      previousTimezone = prevUser?.timezone || prevUser?.settings?.timezone || this.defaultSettings.timezone;
+    }
+
     const user = await userRepository.update(userId, updateFields);
     if (!user) {
       throw new Error("User not found");
@@ -270,6 +293,8 @@ class UserService {
         ...(user.settings?.session || {}),
       },
     };
+
+    await this._reconcileTimezoneIfChanged(userId, previousTimezone, updateFields.timezone ? updatedSettings.timezone : null);
 
     return type ? updatedSettings[type] : updatedSettings;
   }
@@ -311,6 +336,12 @@ class UserService {
       }
     }
 
+    let previousTimezone = null;
+    if (update.timezone) {
+      const prevUser = await userRepository.findById(userId).catch(() => null);
+      previousTimezone = prevUser?.timezone || prevUser?.settings?.timezone || this.defaultSettings.timezone;
+    }
+
     const user = await userRepository.update(userId, update);
     if (!user) {
       throw new Error("User not found");
@@ -324,6 +355,8 @@ class UserService {
         ...(user.settings?.session || {}),
       },
     };
+
+    await this._reconcileTimezoneIfChanged(userId, previousTimezone, update.timezone ? currentSettings.timezone : null);
 
     return type ? currentSettings[type] : currentSettings;
   }

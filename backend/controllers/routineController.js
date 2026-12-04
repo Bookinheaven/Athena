@@ -141,7 +141,9 @@ class RoutineController {
 
       // Recalculate daily stats and streak with new routine commitment outcome
       await streakService
-        .processDailyStreak(req.user.id, new Date(), req.timezone)
+        .processDailyStreak(req.user.id, new Date(), req.timezone, {
+          affectedDate: occurrence?.productDate,
+        })
         .catch((err) => {
           console.error("Streak processing error after routine step completion:", err);
         });
@@ -164,7 +166,9 @@ class RoutineController {
 
       // Recalculate daily stats and streak with new routine commitment outcome
       await streakService
-        .processDailyStreak(req.user.id, new Date(), req.timezone)
+        .processDailyStreak(req.user.id, new Date(), req.timezone, {
+          affectedDate: occurrence?.productDate,
+        })
         .catch((err) => {
           console.error("Streak processing error after routine skip:", err);
         });
@@ -187,7 +191,9 @@ class RoutineController {
 
       // Recalculate daily stats and streak with restored routine commitment outcome
       await streakService
-        .processDailyStreak(req.user.id, new Date(), req.timezone)
+        .processDailyStreak(req.user.id, new Date(), req.timezone, {
+          affectedDate: occurrence?.productDate,
+        })
         .catch((err) => {
           console.error("Streak processing error after routine unskip:", err);
         });

@@ -1,23 +1,84 @@
+import { sql } from "drizzle-orm";
+import { getDrizzleDb } from "../db/index.js";
 import streakRepository from "../repositories/streakRepository.js";
 import dailyStatsRepository from "../repositories/dailyStatsRepository.js";
 import taskOccurrenceRepository from "../repositories/taskOccurrenceRepository.js";
-import taskOccurrenceService from "./taskOccurrenceService.js";
 import routineOccurrenceRepository from "../repositories/routineOccurrenceRepository.js";
-import routineService from "./routineService.js";
 import sessionRepository from "../repositories/sessionRepository.js";
+import { normalizeUserId } from "../repositories/userRepository.js";
 import {
   calculateAdaptiveTarget,
   formatTargetRecommendation,
   getPrecedingDateWindow,
 } from "../utils/targetEngine.js";
 import {
-  toStartOfDayUTC,
-  isSameDay,
   getProductDate,
-  productDateToStart,
-  productDateToEnd,
   resolveUserTimezone,
 } from "../utils/dateUtils.js";
+
+const DEFAULT_STREAK_FIELDS = Object.freeze({
+  currentStreak: 0,
+  longestStreak: 0,
+  freezeBalance: 3,
+  totalFreezesUsed: 0,
+  maxFreezeBalance: 3,
+  dailyTargetMinutes: 25,
+  minTargetMinutes: 20,
+  maxTargetMinutes: 90,
+  lastTargetReason: "no_change",
+  lastCountedDate: null,
+  lastProcessedDate: null,
+});
+
+function toProductDateString(val) {
+  if (!val) return null;
+  if (val instanceof Date) return val.toISOString().slice(0, 10);
+  const s = String(val).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
+function projectVirtualMissedTaskOccurrences(taskOccs = [], todayProductDate) {
+  return taskOccs.map((occ) => {
+    const pDate = toProductDateString(occ.productDate || occ.date);
+    if (pDate && pDate < todayProductDate && occ.outcome === "pending") {
+      return { ...occ, outcome: "missed" };
+    }
+    return occ;
+  });
+}
+
+function projectVirtualMissedRoutineOccurrences(routineOccs = [], todayProductDate) {
+  return routineOccs.map((occ) => {
+    const pDate = toProductDateString(occ.productDate || occ.date);
+    if (
+      pDate &&
+      pDate < todayProductDate &&
+      (occ.status === "pending" || occ.status === "in_progress")
+    ) {
+      return { ...occ, status: "missed" };
+    }
+    return occ;
+  });
+}
+
+function hasDailyStatChanged(existingStat, nextPayload) {
+  if (!existingStat) return true;
+  if ((existingStat.state || "neutral") !== nextPayload.state) return true;
+  if ((existingStat.resultType || "neutral") !== nextPayload.resultType) return true;
+  if ((existingStat.streakCount ?? 0) !== nextPayload.streakCount) return true;
+  if ((existingStat.dailyTargetMinutes ?? 25) !== nextPayload.dailyTargetMinutes) return true;
+  if (Number(existingStat.completionRate ?? 0).toFixed(4) !== Number(nextPayload.completionRate ?? 0).toFixed(4)) {
+    return true;
+  }
+  if ((existingStat.tasksCompleted ?? 0) !== nextPayload.tasksCompleted) return true;
+  if ((existingStat.tasksPartiallyCompleted ?? 0) !== nextPayload.tasksPartiallyCompleted) return true;
+  if ((existingStat.tasksRescheduled ?? 0) !== nextPayload.tasksRescheduled) return true;
+  if ((existingStat.tasksMissed ?? 0) !== nextPayload.tasksMissed) return true;
+  if ((existingStat.tasksCancelled ?? 0) !== nextPayload.tasksCancelled) return true;
+  if ((existingStat.totalPlanned ?? 0) !== nextPayload.totalPlanned) return true;
+  if ((existingStat.effectivePlanned ?? 0) !== nextPayload.effectivePlanned) return true;
+  return false;
+}
 
 class StreakService {
   /**
@@ -178,128 +239,81 @@ class StreakService {
   }
 
   /**
-   * Retrieve summary streak data for dashboard / overview.
-   */
-  async getSummaryData(userId, asOfDate = new Date(), timezone = null) {
-    const streakData = await this.processDailyStreak(userId, asOfDate, timezone);
-    const streak = await streakRepository.findByUserId(userId);
-    const adaptiveTarget = await this.evaluateAdaptiveTarget(userId, asOfDate, timezone).catch(() => null);
-
-    return {
-      currentStreak: streak?.currentStreak ?? 0,
-      longestStreak: streak?.longestStreak ?? 0,
-      freezeBalance: streak?.freezeBalance ?? 3,
-      totalFreezesUsed: streak?.totalFreezesUsed ?? 0,
-      maxFreezeBalance: streak?.maxFreezeBalance ?? 3,
-      dailyTargetMinutes: streak?.dailyTargetMinutes ?? 25,
-      minTargetMinutes: streak?.minTargetMinutes ?? 20,
-      maxTargetMinutes: streak?.maxTargetMinutes ?? 90,
-      lastTargetReason: streak?.lastTargetReason ?? "no_change",
-      lastCountedDate: streak?.lastCountedDate ?? null,
-      adaptiveTarget,
-      ...streakData,
-    };
-  }
-
-  /**
-   * Main unified daily outcome and streak evaluation engine.
+   * Pure deterministic timeline evaluator used by both the incremental
+   * production engine (starting from a verified checkpoint) and the
+   * full-history reference oracle in regression verification tests.
    *
-   * @param {string} userId
-   * @param {Date | string} [asOfDate=new Date()]
-   * @param {string} [timezone=null]
+   * @param {object} params
+   * @returns {object}
    */
-  async processDailyStreak(userId, asOfDate = new Date(), timezone = null) {
-    const tz = timezone || (await resolveUserTimezone(userId));
-    const todayProductDate = getProductDate(asOfDate, tz);
-    const today = toStartOfDayUTC(todayProductDate, "UTC");
-
-    let pgStreak = await streakRepository.findByUserId(userId).catch(() => null);
-    if (!pgStreak) {
-      pgStreak = await streakRepository.createForUser(userId).catch(() => null);
-    }
-
-    const streak = pgStreak || { currentStreak: 0, longestStreak: 0, dailyTargetMinutes: 25 };
-
-    // 1. Transition past pending task and routine occurrences (before today in user's timezone) to "missed"
-    await taskOccurrenceService.evaluateMissedOccurrences(userId, asOfDate, tz);
-    await routineService.evaluateMissedOccurrences(userId, asOfDate, tz);
-
-    // 2. Load all historical occurrences and DailyStats before today
-    const [allPastOccurrences, allPastRoutineOccurrences, allPastStats] =
-      await Promise.all([
-        taskOccurrenceRepository.findPastOccurrences(userId, todayProductDate),
-        routineOccurrenceRepository.findPastOccurrences(userId, todayProductDate),
-        dailyStatsRepository.findPastStats(userId, todayProductDate),
-      ]);
-
-    // Group past occurrences by product day string
+  replayStreakTimeline({
+    pastTaskOccurrences = [],
+    pastRoutineOccurrences = [],
+    pastStats = [],
+    todayTaskOccurrences = [],
+    todayRoutineOccurrences = [],
+    todayProductDate,
+    startingRunningStreak = 0,
+    initialLongestStreak = 0,
+    startingLastCountedDate = null,
+    defaultDailyTargetMinutes = 25,
+  }) {
     const pastOccsByDate = new Map();
-    for (const occ of allPastOccurrences) {
-      const pDate = occ.productDate || getProductDate(occ.date, "UTC");
-      if (!pastOccsByDate.has(pDate)) {
-        pastOccsByDate.set(pDate, []);
-      }
+    for (const occ of pastTaskOccurrences) {
+      const pDate = toProductDateString(occ.productDate) || getProductDate(occ.date, "UTC");
+      if (!pDate || pDate >= todayProductDate) continue;
+      if (!pastOccsByDate.has(pDate)) pastOccsByDate.set(pDate, []);
       pastOccsByDate.get(pDate).push(occ);
     }
 
-    // Group past routine occurrences by product day string
     const pastRoutinesByDate = new Map();
-    for (const occ of allPastRoutineOccurrences) {
-      const pDate =
-        occ.productDate ||
-        (occ.date instanceof Date
-          ? occ.date.toISOString().slice(0, 10)
-          : String(occ.date).slice(0, 10));
-      if (!pastRoutinesByDate.has(pDate)) {
-        pastRoutinesByDate.set(pDate, []);
-      }
+    for (const occ of pastRoutineOccurrences) {
+      const pDate = toProductDateString(occ.productDate || occ.date);
+      if (!pDate || pDate >= todayProductDate) continue;
+      if (!pastRoutinesByDate.has(pDate)) pastRoutinesByDate.set(pDate, []);
       pastRoutinesByDate.get(pDate).push(occ);
     }
 
-    // Group past stats by product day string
     const pastStatsByDate = new Map();
-    for (const stat of allPastStats) {
-      const pDate = stat.productDate || getProductDate(stat.date, "UTC");
+    for (const stat of pastStats) {
+      const pDate = toProductDateString(stat.productDate) || getProductDate(stat.date, "UTC");
+      if (!pDate || pDate >= todayProductDate) continue;
       pastStatsByDate.set(pDate, stat);
     }
 
-    // Collect all unique past product dates that have occurrences or stats
     const uniquePastDates = Array.from(
       new Set([
         ...Array.from(pastOccsByDate.keys()),
         ...Array.from(pastRoutinesByDate.keys()),
         ...Array.from(pastStatsByDate.keys()),
-      ]),
+      ])
     ).sort();
 
-    // Replay chronological running streak across past days
-    let runningStreak = 0;
-    let maxHistoricalStreak = streak.longestStreak || 0;
-    let lastPastCountedDate = null;
+    let runningStreak = startingRunningStreak;
+    let maxHistoricalStreak = initialLongestStreak || 0;
+    let lastPastCountedDate = toProductDateString(startingLastCountedDate);
 
+    const pastDayUpdates = [];
     for (const pDate of uniquePastDates) {
-      const dayDate = toStartOfDayUTC(pDate, "UTC");
       const occurrences = pastOccsByDate.get(pDate) || [];
       const routineOccs = pastRoutinesByDate.get(pDate) || [];
       const dayEval = this.evaluateCommitmentsArray(occurrences, routineOccs, false);
 
       if (dayEval.state === "green") {
         runningStreak += 1;
-        lastPastCountedDate = dayDate;
+        lastPastCountedDate = pDate;
         if (runningStreak > maxHistoricalStreak) {
           maxHistoricalStreak = runningStreak;
         }
       } else if (dayEval.state === "yellow" || dayEval.state === "red") {
         runningStreak = 0;
       }
-      // Neutral day (effectivePlanned === 0): streak does not change
 
-      // Upsert / update DailyStats for this past day
-      const existingStat = pastStatsByDate.get(pDate);
+      const existingStat = pastStatsByDate.get(pDate) || null;
       const statPayload = {
         dailyTargetMinutes:
           existingStat?.dailyTargetMinutes ||
-          streak.dailyTargetMinutes ||
+          defaultDailyTargetMinutes ||
           25,
         streakRate: dayEval.completionRate,
         completionRate: dayEval.completionRate,
@@ -315,16 +329,16 @@ class StreakService {
         effectivePlanned: dayEval.effectivePlanned,
       };
 
-      await dailyStatsRepository.upsert(userId, pDate, statPayload);
+      pastDayUpdates.push({
+        productDate: pDate,
+        dayEval,
+        existingStat,
+        statPayload,
+      });
     }
 
-    // 3. Evaluate today
-    const [todayOccurrences, todayRoutineOccurrences] = await Promise.all([
-      taskOccurrenceRepository.findByUserAndDate(userId, todayProductDate),
-      routineOccurrenceRepository.findByUserAndDate(userId, todayProductDate),
-    ]);
     const todayEval = this.evaluateCommitmentsArray(
-      todayOccurrences,
+      todayTaskOccurrences,
       todayRoutineOccurrences,
       true
     );
@@ -334,29 +348,14 @@ class StreakService {
 
     if (todayEval.state === "green") {
       currentStreak = runningStreak + 1;
-      todayCountedDate = today;
+      todayCountedDate = todayProductDate;
       if (currentStreak > maxHistoricalStreak) {
         maxHistoricalStreak = currentStreak;
       }
-    } else {
-      // Today is in-progress / undecided or <80%. Today does not break streak while it is today.
-      currentStreak = runningStreak;
     }
 
-    await streakRepository.update(userId, {
-      currentStreak,
-      longestStreak: maxHistoricalStreak,
-      lastProcessedDate: todayProductDate,
-      lastCountedDate: todayCountedDate
-        ? typeof todayCountedDate === "string"
-          ? todayCountedDate
-          : todayCountedDate.toISOString().slice(0, 10)
-        : null,
-    });
-
-    // 4. Update DailyStats for today
     const todayStatPayload = {
-      dailyTargetMinutes: streak.dailyTargetMinutes || 25,
+      dailyTargetMinutes: defaultDailyTargetMinutes || 25,
       streakRate: todayEval.completionRate,
       completionRate: todayEval.completionRate,
       state: todayEval.state,
@@ -371,21 +370,163 @@ class StreakService {
       effectivePlanned: todayEval.effectivePlanned,
     };
 
-    const stats =
-      (await dailyStatsRepository.upsert(
-        userId,
+    return {
+      uniquePastDates,
+      pastDayUpdates,
+      todayEval,
+      todayStatPayload,
+      currentStreak,
+      longestStreak: maxHistoricalStreak,
+      lastCountedDate: todayCountedDate,
+    };
+  }
+
+  /**
+   * Computes a non-mutating live rollover + today projection for read paths
+   * when there is an unprocessed gap since lastProcessedDate (or when today
+   * has not been persisted yet). Never executes DB writes.
+   */
+  async _projectSummaryReadView(userId, todayProductDate, pgStreak) {
+    const streak = pgStreak || DEFAULT_STREAK_FIELDS;
+    const defaultTarget = streak.dailyTargetMinutes ?? 25;
+
+    const [todayStats, todayTaskOccs, todayRoutineOccs] = await Promise.all([
+      dailyStatsRepository.findByUserAndDate(userId, todayProductDate).catch(() => null),
+      taskOccurrenceRepository.findByUserAndDate(userId, todayProductDate).catch(() => []),
+      routineOccurrenceRepository.findByUserAndDate(userId, todayProductDate).catch(() => []),
+    ]);
+
+    const lastProcessed = toProductDateString(streak.lastProcessedDate);
+    let projectedCurrentStreak = streak.currentStreak ?? 0;
+    let projectedLongestStreak = streak.longestStreak ?? 0;
+    let projectedLastCounted = toProductDateString(streak.lastCountedDate);
+    let todayEval;
+
+    if (!lastProcessed || lastProcessed === todayProductDate) {
+      // Steady-state same-day read OR brand-new user with no processed history yet.
+      let runningStreakBeforeToday = streak.currentStreak ?? 0;
+      let pastLastCounted = toProductDateString(streak.lastCountedDate);
+
+      if (lastProcessed === todayProductDate && todayStats && todayStats.state === "green") {
+        // Persistently counted today already; adjust baseline cleanly before live todayEval.
+        runningStreakBeforeToday = Math.max(0, runningStreakBeforeToday - 1);
+      }
+
+      const timeline = this.replayStreakTimeline({
+        todayTaskOccurrences: todayTaskOccs,
+        todayRoutineOccurrences: todayRoutineOccs,
         todayProductDate,
-        todayStatPayload
-      )) || {};
+        startingRunningStreak: runningStreakBeforeToday,
+        initialLongestStreak: projectedLongestStreak,
+        startingLastCountedDate: pastLastCounted,
+        defaultDailyTargetMinutes: defaultTarget,
+      });
+
+      todayEval = timeline.todayEval;
+      projectedCurrentStreak = timeline.currentStreak;
+      projectedLongestStreak = timeline.longestStreak;
+      projectedLastCounted = timeline.lastCountedDate;
+    } else {
+      // Unprocessed gap (e.g. first dashboard load after midnight or timezone shift):
+      // read ONLY the bounded window [recalcStartDate, todayProductDate) and checkpoint strictly before it.
+      const recalcStartDate = lastProcessed < todayProductDate ? lastProcessed : todayProductDate;
+      const pastWindowEnd = recalcStartDate; // checkpoint is strictly < recalcStartDate
+
+      const prevStat = await dailyStatsRepository
+        .findLatestBeforeDate(userId, pastWindowEnd)
+        .catch(() => null);
+      let checkpointLastCounted = null;
+      if (prevStat) {
+        if (prevStat.state === "green") {
+          checkpointLastCounted = prevStat.productDate;
+        } else {
+          const prevGreen = await dailyStatsRepository
+            .findLatestGreenBeforeDate(userId, pastWindowEnd)
+            .catch(() => null);
+          checkpointLastCounted = prevGreen ? prevGreen.productDate : null;
+        }
+      }
+
+      const yesterdayEndDate = new Date(`${todayProductDate}T00:00:00.000Z`);
+      yesterdayEndDate.setUTCDate(yesterdayEndDate.getUTCDate() - 1);
+      const maxPastDate = yesterdayEndDate.toISOString().slice(0, 10);
+
+      let pastTaskOccs = [];
+      let pastRoutineOccs = [];
+      let pastStats = [];
+      if (recalcStartDate <= maxPastDate) {
+        const [rawTasks, rawRoutines, rawStats] = await Promise.all([
+          taskOccurrenceRepository.findByUserAndDateRange(userId, recalcStartDate, maxPastDate).catch(() => []),
+          routineOccurrenceRepository.findByUserAndDateRange(userId, recalcStartDate, maxPastDate).catch(() => []),
+          dailyStatsRepository.findByUserAndDateRange(userId, recalcStartDate, maxPastDate).catch(() => []),
+        ]);
+        pastTaskOccs = projectVirtualMissedTaskOccurrences(rawTasks, todayProductDate);
+        pastRoutineOccs = projectVirtualMissedRoutineOccurrences(rawRoutines, todayProductDate);
+        pastStats = rawStats;
+      }
+
+      const timeline = this.replayStreakTimeline({
+        pastTaskOccurrences: pastTaskOccs,
+        pastRoutineOccurrences: pastRoutineOccs,
+        pastStats,
+        todayTaskOccurrences: todayTaskOccs,
+        todayRoutineOccurrences: todayRoutineOccs,
+        todayProductDate,
+        startingRunningStreak: prevStat ? prevStat.streakCount : 0,
+        initialLongestStreak: projectedLongestStreak,
+        startingLastCountedDate: checkpointLastCounted,
+        defaultDailyTargetMinutes: defaultTarget,
+      });
+
+      todayEval = timeline.todayEval;
+      projectedCurrentStreak = timeline.currentStreak;
+      projectedLongestStreak = timeline.longestStreak;
+      projectedLastCounted = timeline.lastCountedDate;
+    }
 
     return {
+      streak,
+      todayStats,
+      todayEval,
+      currentStreak: projectedCurrentStreak,
+      longestStreak: projectedLongestStreak,
+      lastCountedDate: projectedLastCounted,
+    };
+  }
+
+  /**
+   * Retrieve summary streak data for dashboard / overview.
+   * Strictly read-only: performs zero database writes.
+   */
+  async getSummaryData(userId, asOfDate = new Date(), timezone = null) {
+    const tz = timezone || (await resolveUserTimezone(userId));
+    const todayProductDate = getProductDate(asOfDate, tz);
+
+    const [pgStreak, adaptiveTarget] = await Promise.all([
+      streakRepository.findByUserId(userId).catch(() => null),
+      this.evaluateAdaptiveTarget(userId, asOfDate, tz).catch(() => null),
+    ]);
+
+    const view = await this._projectSummaryReadView(userId, todayProductDate, pgStreak);
+    const { streak, todayStats, todayEval, currentStreak, longestStreak, lastCountedDate } = view;
+
+    return {
+      currentStreak,
+      longestStreak,
+      freezeBalance: streak.freezeBalance ?? 3,
+      totalFreezesUsed: streak.totalFreezesUsed ?? 0,
+      maxFreezeBalance: streak.maxFreezeBalance ?? 3,
+      dailyTargetMinutes: streak.dailyTargetMinutes ?? 25,
+      minTargetMinutes: streak.minTargetMinutes ?? 20,
+      maxTargetMinutes: streak.maxTargetMinutes ?? 90,
+      lastTargetReason: streak.lastTargetReason ?? "no_change",
+      lastCountedDate,
+      adaptiveTarget,
       state: todayEval.state,
       resultType: todayEval.resultType,
-      focusMinutes: stats.focusMinutes || 0,
-      sessions: stats.sessions || stats.sessionCount || 0,
+      focusMinutes: todayStats?.focusMinutes || 0,
+      sessions: todayStats?.sessions || todayStats?.sessionCount || 0,
       streakCount: currentStreak,
-      currentStreak: currentStreak,
-      longestStreak: maxHistoricalStreak,
       plannedCount: todayEval.totalPlanned,
       effectivePlanned: todayEval.effectivePlanned,
       completedCount: todayEval.completedCommitments,
@@ -403,8 +544,226 @@ class StreakService {
       cancelledCount: todayEval.tasksCancelled,
       completionRate: todayEval.completionRate,
       streakRate: todayEval.completionRate,
-      freezeUsed: stats.usedFreeze || 0,
+      freezeUsed: todayStats?.usedFreeze || 0,
     };
+  }
+
+  /**
+   * Main unified daily outcome and streak evaluation engine (incremental & transactional).
+   * Acquires a PostgreSQL transaction-scoped advisory lock per user to ensure serialization
+   * and idempotency across concurrent requests, then evaluates ONLY [recalcStartDate..todayProductDate]
+   * starting from a verified daily_stats checkpoint strictly prior to recalcStartDate.
+   *
+   * @param {string} userId
+   * @param {Date | string} [asOfDate=new Date()]
+   * @param {string} [timezone=null]
+   * @param {object} [options={}]
+   */
+  async processDailyStreak(userId, asOfDate = new Date(), timezone = null, options = {}) {
+    const cleanUserId = normalizeUserId(userId) || String(userId || "");
+    const tz = timezone || (await resolveUserTimezone(userId));
+    const todayProductDate = getProductDate(asOfDate, tz);
+    const db = getDrizzleDb();
+
+    const affectedInputs = [];
+    if (options?.affectedDate) {
+      const d = toProductDateString(options.affectedDate);
+      if (d) affectedInputs.push(d);
+    }
+    if (Array.isArray(options?.affectedDates)) {
+      for (const item of options.affectedDates) {
+        const d = toProductDateString(item);
+        if (d) affectedInputs.push(d);
+      }
+    }
+    const forceFullReconcile = Boolean(options?.fullReconcile);
+
+    return db.transaction(async (tx) => {
+      // Serialize concurrent streak processing per user using PostgreSQL transaction-scoped advisory lock
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`streak:${cleanUserId}`}))`);
+
+      let pgStreak = await streakRepository.findByUserId(cleanUserId, tx);
+      if (!pgStreak) {
+        pgStreak = await streakRepository.createForUser(cleanUserId, {}, tx);
+      }
+      const streak = pgStreak || { ...DEFAULT_STREAK_FIELDS };
+      const defaultTarget = streak.dailyTargetMinutes ?? 25;
+
+      // 1. Transition past pending/in_progress occurrences (< todayProductDate) to "missed" inside this tx
+      // and capture exact productDates that changed so incremental scope always includes them.
+      const [missedTaskDates, missedRoutineDates] = await Promise.all([
+        taskOccurrenceRepository.evaluateMissedOccurrencesReturningDates(cleanUserId, todayProductDate, tx),
+        routineOccurrenceRepository.evaluateMissedOccurrencesReturningDates(cleanUserId, todayProductDate, tx),
+      ]);
+
+      const lastProcessedDate = toProductDateString(streak.lastProcessedDate);
+
+      // 2. Determine minimal incremental recalculation start date
+      let recalcStartDate = todayProductDate;
+      let isFullReconcile = forceFullReconcile || !lastProcessedDate;
+
+      if (isFullReconcile) {
+        const [earliestTaskDate, earliestRoutineDate, earliestStatDate] = await Promise.all([
+          taskOccurrenceRepository.findEarliestOccurrenceDate(cleanUserId, tx),
+          routineOccurrenceRepository.findEarliestOccurrenceDate(cleanUserId, tx),
+          dailyStatsRepository.findEarliestStatDate(cleanUserId, tx),
+        ]);
+        const candidates = [
+          earliestTaskDate,
+          earliestRoutineDate,
+          earliestStatDate,
+          ...affectedInputs,
+          ...missedTaskDates,
+          ...missedRoutineDates,
+          todayProductDate,
+        ].filter(Boolean);
+        recalcStartDate = candidates.sort()[0] || todayProductDate;
+      } else {
+        const candidates = [
+          todayProductDate,
+          lastProcessedDate,
+          ...affectedInputs,
+          ...missedTaskDates,
+          ...missedRoutineDates,
+        ].filter(Boolean);
+        recalcStartDate = candidates.sort()[0] || todayProductDate;
+      }
+
+      if (recalcStartDate > todayProductDate) {
+        recalcStartDate = todayProductDate;
+      }
+
+      // 3. Load single verified checkpoint strictly prior to recalcStartDate (O(1) indexed query)
+      let startingRunningStreak = 0;
+      let startingLastCountedDate = null;
+      let initialLongestStreak = streak.longestStreak || 0;
+
+      if (!isFullReconcile) {
+        const prevStat = await dailyStatsRepository.findLatestBeforeDate(
+          cleanUserId,
+          recalcStartDate,
+          tx
+        );
+        if (prevStat) {
+          startingRunningStreak = prevStat.streakCount ?? 0;
+          if (prevStat.state === "green") {
+            startingLastCountedDate = prevStat.productDate;
+          } else {
+            const prevGreen = await dailyStatsRepository.findLatestGreenBeforeDate(
+              cleanUserId,
+              recalcStartDate,
+              tx
+            );
+            startingLastCountedDate = prevGreen ? prevGreen.productDate : null;
+          }
+        }
+      } else {
+        // Full history reconciliation still preserves any legacy floor on longestStreak
+        initialLongestStreak = streak.longestStreak || 0;
+      }
+
+      // 4. Fetch ONLY occurrences & stats inside the bounded window [recalcStartDate, todayProductDate]
+      let pastTaskOccurrences = [];
+      let pastRoutineOccurrences = [];
+      let pastStats = [];
+
+      if (recalcStartDate < todayProductDate) {
+        const yesterdayDate = new Date(`${todayProductDate}T00:00:00.000Z`);
+        yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
+        const pastEndDate = yesterdayDate.toISOString().slice(0, 10);
+
+        [pastTaskOccurrences, pastRoutineOccurrences, pastStats] = await Promise.all([
+          taskOccurrenceRepository.findByUserAndDateRange(cleanUserId, recalcStartDate, pastEndDate, tx),
+          routineOccurrenceRepository.findByUserAndDateRange(cleanUserId, recalcStartDate, pastEndDate, tx),
+          dailyStatsRepository.findByUserAndDateRange(cleanUserId, recalcStartDate, pastEndDate, tx),
+        ]);
+      }
+
+      const [todayOccurrences, todayRoutineOccurrences, existingTodayStat] = await Promise.all([
+        taskOccurrenceRepository.findByUserAndDate(cleanUserId, todayProductDate, tx),
+        routineOccurrenceRepository.findByUserAndDate(cleanUserId, todayProductDate, tx),
+        dailyStatsRepository.findByUserAndDate(cleanUserId, todayProductDate, tx),
+      ]);
+
+      // 5. Evaluate bounded timeline from checkpoint through today
+      const timeline = this.replayStreakTimeline({
+        pastTaskOccurrences,
+        pastRoutineOccurrences,
+        pastStats,
+        todayTaskOccurrences: todayOccurrences,
+        todayRoutineOccurrences,
+        todayProductDate,
+        startingRunningStreak,
+        initialLongestStreak,
+        startingLastCountedDate,
+        defaultDailyTargetMinutes: defaultTarget,
+      });
+
+      // 6. Upsert ONLY changed past DailyStats rows within the bounded window
+      for (const dayUpdate of timeline.pastDayUpdates) {
+        if (hasDailyStatChanged(dayUpdate.existingStat, dayUpdate.statPayload)) {
+          await dailyStatsRepository.upsert(
+            cleanUserId,
+            dayUpdate.productDate,
+            dayUpdate.statPayload,
+            tx
+          );
+        }
+      }
+
+      // 7. Update Streaks summary atomically inside the same transaction
+      await streakRepository.update(
+        cleanUserId,
+        {
+          currentStreak: timeline.currentStreak,
+          longestStreak: timeline.longestStreak,
+          lastProcessedDate: todayProductDate,
+          lastCountedDate: timeline.lastCountedDate,
+        },
+        tx
+      );
+
+      // 8. Upsert DailyStats for today if changed (or if missing)
+      let stats = existingTodayStat;
+      if (hasDailyStatChanged(existingTodayStat, timeline.todayStatPayload)) {
+        stats = await dailyStatsRepository.upsert(
+          cleanUserId,
+          todayProductDate,
+          timeline.todayStatPayload,
+          tx
+        );
+      }
+
+      const todayEval = timeline.todayEval;
+
+      return {
+        state: todayEval.state,
+        resultType: todayEval.resultType,
+        focusMinutes: stats?.focusMinutes || 0,
+        sessions: stats?.sessions || stats?.sessionCount || 0,
+        streakCount: timeline.currentStreak,
+        currentStreak: timeline.currentStreak,
+        longestStreak: timeline.longestStreak,
+        plannedCount: todayEval.totalPlanned,
+        effectivePlanned: todayEval.effectivePlanned,
+        completedCount: todayEval.completedCommitments,
+        tasksPlanned: todayEval.tasksTotalPlanned,
+        tasksCompleted: todayEval.tasksCompleted,
+        tasksEffectivePlanned: todayEval.tasksEffectivePlanned,
+        routinesPlanned: todayEval.routinesTotalPlanned,
+        routinesCompleted: todayEval.routinesCompleted,
+        routinesSkipped: todayEval.routinesSkipped,
+        routinesMissed: todayEval.routinesMissed,
+        routinesEffectivePlanned: todayEval.routinesEffectivePlanned,
+        partialCount: todayEval.tasksPartiallyCompleted,
+        rescheduledCount: todayEval.tasksRescheduled,
+        missedCount: todayEval.tasksMissed + todayEval.routinesMissed,
+        cancelledCount: todayEval.tasksCancelled,
+        completionRate: todayEval.completionRate,
+        streakRate: todayEval.completionRate,
+        freezeUsed: stats?.usedFreeze || 0,
+      };
+    });
   }
 
   /**
@@ -418,23 +777,28 @@ class StreakService {
     await dailyStatsRepository.incrementFocus(userId, productDate, sessionMinutes);
   }
 
+  /**
+   * Read-only single streak field lookup (zero database writes).
+   */
   async getSpecificField(userId, type) {
     const pgStreak = await streakRepository.findByUserId(userId).catch(() => null);
     if (pgStreak && pgStreak[type] !== undefined) {
       return { [type]: pgStreak[type] };
     }
-
-    await this.processDailyStreak(userId);
-    const updatedPg = await streakRepository.findByUserId(userId).catch(() => null);
-    if (updatedPg && updatedPg[type] !== undefined) {
-      return { [type]: updatedPg[type] };
+    if (Object.prototype.hasOwnProperty.call(DEFAULT_STREAK_FIELDS, type)) {
+      return { [type]: DEFAULT_STREAK_FIELDS[type] };
     }
     return {};
   }
 
+  /**
+   * Read-only monthly productivity statistics for calendar / history views.
+   * Performs zero database writes; overlays virtual rollover / live today state
+   * purely in memory if the requested month contains unprocessed days.
+   */
   async getMonthlyStats(userId, year, month, timezone = null) {
     const tz = timezone || (await resolveUserTimezone(userId));
-    await this.processDailyStreak(userId, new Date(), tz);
+    const todayProductDate = getProductDate(new Date(), tz);
 
     const parsedYear = parseInt(year, 10) || new Date().getUTCFullYear();
     const parsedMonth = parseInt(month, 10) || new Date().getUTCMonth() + 1;
@@ -444,23 +808,106 @@ class StreakService {
     const startPDate = `${parsedYear}-${monthStr}-01`;
     const endPDate = `${parsedYear}-${monthStr}-${String(daysInMonth).padStart(2, "0")}`;
 
-    const [statsList, routineOccs] = await Promise.all([
+    const [statsList, rawRoutineOccs, pgStreak] = await Promise.all([
       dailyStatsRepository.findByUserAndDateRange(userId, startPDate, endPDate).catch(() => []),
       routineOccurrenceRepository.findByUserAndDateRange(userId, startPDate, endPDate).catch(() => []),
+      streakRepository.findByUserId(userId).catch(() => null),
     ]);
+
+    const routineOccs = projectVirtualMissedRoutineOccurrences(rawRoutineOccs, todayProductDate);
+    const mergedStats = [...statsList];
+
+    // If the requested month spans todayProductDate and needs live/rollover projection in memory:
+    const lastProcessed = toProductDateString(pgStreak?.lastProcessedDate);
+    const monthContainsTodayOrGap =
+      todayProductDate >= startPDate &&
+      (!lastProcessed || lastProcessed <= endPDate);
+
+    if (monthContainsTodayOrGap && todayProductDate >= startPDate && todayProductDate <= endPDate) {
+      const recalcStart = !lastProcessed || lastProcessed > todayProductDate
+        ? todayProductDate
+        : lastProcessed;
+      const clampedStart = recalcStart < startPDate ? startPDate : recalcStart;
+
+      // Only run virtual projection if today or gap days exist inside the month
+      const hasGapOrMissingToday =
+        !lastProcessed ||
+        lastProcessed < todayProductDate ||
+        !mergedStats.some((s) => s.productDate === todayProductDate);
+
+      if (hasGapOrMissingToday) {
+        const [rawTasks, existingRangeRoutines] = await Promise.all([
+          taskOccurrenceRepository.findByUserAndDateRange(userId, clampedStart, todayProductDate).catch(() => []),
+          routineOccurrenceRepository.findByUserAndDateRange(userId, clampedStart, todayProductDate).catch(() => []),
+        ]);
+        const virtualTasks = projectVirtualMissedTaskOccurrences(rawTasks, todayProductDate);
+        const virtualRoutines = projectVirtualMissedRoutineOccurrences(existingRangeRoutines, todayProductDate);
+
+        const prevStat = await dailyStatsRepository
+          .findLatestBeforeDate(userId, clampedStart)
+          .catch(() => null);
+
+        const pastTasks = virtualTasks.filter((t) => toProductDateString(t.productDate) < todayProductDate);
+        const todayTasks = virtualTasks.filter((t) => toProductDateString(t.productDate) === todayProductDate);
+        const pastRoutines = virtualRoutines.filter((r) => toProductDateString(r.productDate) < todayProductDate);
+        const todayRoutines = virtualRoutines.filter((r) => toProductDateString(r.productDate) === todayProductDate);
+
+        const timeline = this.replayStreakTimeline({
+          pastTaskOccurrences: pastTasks,
+          pastRoutineOccurrences: pastRoutines,
+          pastStats: mergedStats.filter((s) => s.productDate >= clampedStart && s.productDate < todayProductDate),
+          todayTaskOccurrences: todayTasks,
+          todayRoutineOccurrences: todayRoutines,
+          todayProductDate,
+          startingRunningStreak: prevStat ? prevStat.streakCount : 0,
+          initialLongestStreak: pgStreak?.longestStreak || 0,
+          startingLastCountedDate: pgStreak?.lastCountedDate || null,
+          defaultDailyTargetMinutes: pgStreak?.dailyTargetMinutes || 25,
+        });
+
+        const statByDate = new Map(mergedStats.map((s) => [s.productDate, s]));
+        for (const u of timeline.pastDayUpdates) {
+          if (u.productDate >= startPDate && u.productDate <= endPDate) {
+            const base = statByDate.get(u.productDate) || {
+              productDate: u.productDate,
+              date: u.productDate,
+              focusMinutes: 0,
+              sessions: 0,
+              sessionCount: 0,
+              usedFreeze: 0,
+            };
+            statByDate.set(u.productDate, { ...base, ...u.statPayload, productDate: u.productDate, date: u.productDate });
+          }
+        }
+        const existingToday = statByDate.get(todayProductDate);
+        if (!existingToday || !lastProcessed || lastProcessed < todayProductDate) {
+          const base = existingToday || {
+            productDate: todayProductDate,
+            date: todayProductDate,
+            focusMinutes: 0,
+            sessions: 0,
+            sessionCount: 0,
+            usedFreeze: 0,
+          };
+          statByDate.set(todayProductDate, { ...base, ...timeline.todayStatPayload, productDate: todayProductDate, date: todayProductDate });
+        }
+        mergedStats.splice(
+          0,
+          mergedStats.length,
+          ...Array.from(statByDate.values()).sort((a, b) => a.productDate.localeCompare(b.productDate))
+        );
+      }
+    }
 
     const routinesByDate = new Map();
     for (const r of routineOccs) {
-      const pDate =
-        r.productDate ||
-        (r.date instanceof Date
-          ? r.date.toISOString().slice(0, 10)
-          : String(r.date).slice(0, 10));
+      const pDate = toProductDateString(r.productDate || r.date);
+      if (!pDate) continue;
       if (!routinesByDate.has(pDate)) routinesByDate.set(pDate, []);
       routinesByDate.get(pDate).push(r);
     }
 
-    return statsList.map((stat) => {
+    return mergedStats.map((stat) => {
       const dayRoutines = (routinesByDate.get(stat.productDate) || []).filter(
         (r) => r.routineStatus !== "archived" && r.status !== "archived"
       );
@@ -489,6 +936,7 @@ class StreakService {
 
   /**
    * Evaluates the adaptive focus target recommendation based on historical consistency.
+   * Read-only: performs zero database writes.
    *
    * @param {string} userId
    * @param {Date | string} [asOfDate=new Date()]
@@ -499,14 +947,12 @@ class StreakService {
     const tz = timezone || (await resolveUserTimezone(userId));
     const targetProductDate = getProductDate(asOfDate, tz);
 
-    let streak = await streakRepository.findByUserId(userId).catch(() => null);
-    if (!streak) {
-      streak = (await streakRepository.createForUser(userId).catch(() => null)) || {
-        dailyTargetMinutes: 25,
-        minTargetMinutes: 20,
-        maxTargetMinutes: 90,
-      };
-    }
+    const streak = (await streakRepository.findByUserId(userId).catch(() => null)) || {
+      dailyTargetMinutes: 25,
+      minTargetMinutes: 20,
+      maxTargetMinutes: 90,
+      lastTargetReason: "no_change",
+    };
 
     const { windowStart, windowEnd } = getPrecedingDateWindow(targetProductDate, 14);
     const pastStats = await dailyStatsRepository

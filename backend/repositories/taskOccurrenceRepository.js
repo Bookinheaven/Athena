@@ -78,11 +78,11 @@ class TaskOccurrenceRepository {
     return toDomainOccurrence(rows[0]);
   }
 
-  async findByUserAndDate(userId, productDate) {
+  async findByUserAndDate(userId, productDate, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !productDate) return [];
     const cleanDate = typeof productDate === "string" ? productDate.slice(0, 10) : productDate.toISOString().slice(0, 10);
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(taskOccurrences)
@@ -96,10 +96,10 @@ class TaskOccurrenceRepository {
     return rows.map(toDomainOccurrence);
   }
 
-  async findByUserAndDateRange(userId, startDate, endDate) {
+  async findByUserAndDateRange(userId, startDate, endDate, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return [];
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const conditions = [eq(taskOccurrences.userId, cleanUserId)];
 
     if (startDate) {
@@ -233,11 +233,43 @@ class TaskOccurrenceRepository {
     return toDomainOccurrence(rows[0]);
   }
 
-  async evaluateMissedOccurrences(userId, beforeProductDate) {
+  async evaluateMissedOccurrencesReturningDates(userId, beforeProductDate, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    if (!cleanUserId || !beforeProductDate) return [];
+    const cleanDate = typeof beforeProductDate === "string" ? beforeProductDate.slice(0, 10) : beforeProductDate.toISOString().slice(0, 10);
+    const db = dbClient || getDrizzleDb();
+
+    const result = await db
+      .update(taskOccurrences)
+      .set({
+        outcome: "missed",
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(taskOccurrences.userId, cleanUserId),
+          sql`${taskOccurrences.productDate} < ${cleanDate}::date`,
+          eq(taskOccurrences.outcome, "pending")
+        )
+      )
+      .returning({ productDate: taskOccurrences.productDate });
+
+    return Array.from(
+      new Set(
+        result.map((r) =>
+          r.productDate instanceof Date
+            ? r.productDate.toISOString().slice(0, 10)
+            : String(r.productDate).slice(0, 10)
+        )
+      )
+    ).sort();
+  }
+
+  async evaluateMissedOccurrences(userId, beforeProductDate, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !beforeProductDate) return 0;
     const cleanDate = typeof beforeProductDate === "string" ? beforeProductDate.slice(0, 10) : beforeProductDate.toISOString().slice(0, 10);
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
 
     const result = await db
       .update(taskOccurrences)
@@ -257,11 +289,26 @@ class TaskOccurrenceRepository {
     return result.length;
   }
 
-  async findPastOccurrences(userId, beforeProductDate) {
+  async findEarliestOccurrenceDate(userId, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    if (!cleanUserId) return null;
+    const db = dbClient || getDrizzleDb();
+    const rows = await db
+      .select({ productDate: taskOccurrences.productDate })
+      .from(taskOccurrences)
+      .where(eq(taskOccurrences.userId, cleanUserId))
+      .orderBy(asc(taskOccurrences.productDate))
+      .limit(1);
+    if (!rows.length || !rows[0].productDate) return null;
+    const d = rows[0].productDate;
+    return d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10);
+  }
+
+  async findPastOccurrences(userId, beforeProductDate, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !beforeProductDate) return [];
     const cleanDate = typeof beforeProductDate === "string" ? beforeProductDate.slice(0, 10) : beforeProductDate.toISOString().slice(0, 10);
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(taskOccurrences)
