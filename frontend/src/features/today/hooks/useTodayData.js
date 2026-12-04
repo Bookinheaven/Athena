@@ -8,6 +8,7 @@ import goalService from "../../../../services/goalService.js";
 import routineService from "../../../../services/routineService.js";
 import { isTaskPlannedForToday, getTodayProductDate } from "@/utils/dateUtils.js";
 import toast from "react-hot-toast";
+import { APP_EVENTS } from "@/config/events";
 
 export const formatMinutes = (minutes = 0) => {
   if (isNaN(minutes) || minutes <= 0) return "0m";
@@ -127,11 +128,11 @@ export const useTodayData = () => {
     const handleChanged = () => {
       loadData({ isInitial: false });
     };
-    window.addEventListener("athena:tasks-changed", handleChanged);
-    window.addEventListener("athena:routines-changed", handleChanged);
+    window.addEventListener(APP_EVENTS.TASKS_CHANGED, handleChanged);
+    window.addEventListener(APP_EVENTS.ROUTINES_CHANGED, handleChanged);
     return () => {
-      window.removeEventListener("athena:tasks-changed", handleChanged);
-      window.removeEventListener("athena:routines-changed", handleChanged);
+      window.removeEventListener(APP_EVENTS.TASKS_CHANGED, handleChanged);
+      window.removeEventListener(APP_EVENTS.ROUTINES_CHANGED, handleChanged);
     };
   }, [loadData]);
 
@@ -259,7 +260,7 @@ export const useTodayData = () => {
 
       try {
         await taskService.updateTask(taskId, { status: newStatus });
-        window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
       } catch (err) {
         console.error("Failed to update task status:", err);
         // Revert on failure
@@ -294,7 +295,7 @@ export const useTodayData = () => {
               tasks: [...prev.tasks, created],
             };
           });
-          window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+          window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
           return true;
         }
       } catch (err) {

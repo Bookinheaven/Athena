@@ -13,7 +13,6 @@ import {
   Shield,
 } from "lucide-react";
 import { useAuth } from "@contexts/AuthContext";
-import { useMultiAccount } from "@contexts/MultiAccountContext";
 import { useTheme } from "@contexts/ThemeContext";
 import { useUIStore } from "@/stores/uiStore";
 import { APP_CONFIG } from "@/config/branding";
@@ -73,7 +72,6 @@ export const Topbar = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { clearAccountToken } = useMultiAccount();
   const { setShowThemeModal } = useTheme();
   const { sidebarCollapsed, toggleSidebarCollapsed, toggleMobileNav } = useUIStore();
   const userId = user?.id;
@@ -83,12 +81,11 @@ export const Topbar = () => {
 
   const currentTitle =
     ROUTE_TITLES[location.pathname] ||
-    (location.pathname.startsWith("/settings") ? "Settings" : "Athena");
+    (location.pathname.startsWith("/settings") ? "Settings" : APP_CONFIG.shortName);
 
   const handleLogoutConfirm = async () => {
     try {
       await logout();
-      if (userId) clearAccountToken(userId);
       navigate("/login");
     } catch (error) {
       console.error("Logout error:", error);

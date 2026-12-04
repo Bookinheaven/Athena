@@ -12,7 +12,7 @@ export function normalizeUserId(id) {
 }
 
 /**
- * Maps a raw PostgreSQL user row into the standard Athena domain user object.
+ * Maps a raw PostgreSQL user row into the standard domain user object.
  *
  * @param {object} row
  * @returns {object|null}
@@ -26,9 +26,11 @@ export function toDomainUser(row) {
     email: row.email,
     password: row.passwordHash,
     type: row.accountType || "user",
+    accountType: row.accountType || "user",
     fullName: row.fullName,
     isEmailVerified: Boolean(row.isEmailVerified),
     isActive: Boolean(row.isActive),
+    authVersion: Number.isInteger(row.authVersion) ? row.authVersion : 1,
     lastLogin: row.lastLoginAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -113,8 +115,8 @@ class UserRepository {
     return toDomainUser(rows[0]);
   }
 
-  async create(userData) {
-    const db = getDrizzleDb();
+  async create(userData, dbClient = null) {
+    const db = dbClient || getDrizzleDb();
     const cleanUsername = userData.username.trim();
     const usernameLower = cleanUsername.toLowerCase();
     const cleanEmail = userData.email.trim().toLowerCase();
@@ -154,13 +156,15 @@ class UserRepository {
     return toDomainUser(rows[0]);
   }
 
-  async update(id, updateData) {
+  async update(id, updateData, dbClient = null) {
     const cleanId = normalizeUserId(id);
     if (!cleanId || !updateData) return null;
-    const db = getDrizzleDb();
+    const db = dbClient && typeof dbClient.update === "function" ? dbClient : getDrizzleDb();
     const fieldsToSet = {
       updatedAt: new Date(),
     };
+
+    let securitySensitiveChange = false;
 
     if (updateData.username !== undefined) {
       const cleanUsername = updateData.username.trim();
@@ -172,12 +176,16 @@ class UserRepository {
     }
     if (updateData.accountType !== undefined || updateData.type !== undefined) {
       fieldsToSet.accountType = String(updateData.accountType || updateData.type).slice(0, 20);
+      securitySensitiveChange = true;
     }
     if (updateData.isEmailVerified !== undefined) {
       fieldsToSet.isEmailVerified = Boolean(updateData.isEmailVerified);
     }
     if (updateData.isActive !== undefined) {
       fieldsToSet.isActive = Boolean(updateData.isActive);
+      if (fieldsToSet.isActive === false) {
+        securitySensitiveChange = true;
+      }
     }
     if (updateData.lastLogin !== undefined || updateData.lastLoginAt !== undefined) {
       fieldsToSet.lastLoginAt = updateData.lastLogin || updateData.lastLoginAt;
@@ -188,6 +196,14 @@ class UserRepository {
         pwd = await bcrypt.hash(pwd, 12);
       }
       fieldsToSet.passwordHash = pwd;
+      securitySensitiveChange = true;
+    }
+
+    if (
+      updateData.incrementAuthVersion === true ||
+      (securitySensitiveChange && updateData.incrementAuthVersion !== false)
+    ) {
+      fieldsToSet.authVersion = sql`${users.authVersion} + 1`;
     }
 
     // Settings
@@ -247,6 +263,10 @@ class UserRepository {
 
   async updateTimezone(id, timezone) {
     return this.update(id, { timezone });
+  }
+
+  async incrementAuthVersion(id, dbClient = null) {
+    return this.update(id, { incrementAuthVersion: true }, dbClient);
   }
 }
 

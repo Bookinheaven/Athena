@@ -1,25 +1,25 @@
 # AI Direction
 
-Athena's AI strategy is grounded in adaptive systems engineering rather than conversational novelty.
+the platform's AI strategy is grounded in adaptive systems engineering rather than conversational novelty.
 
 ---
 
-## What Athena AI Is NOT
+## What Platform AI Is NOT
 
-Athena will **not** build:
+The platform will **not** build:
 - A generic conversational chatbot in the corner of the screen.
 - Hallucinating agents that generate fake tasks.
 - Unsupervised autonomous actions that mutate user schedules without confirmation.
 
 ---
 
-## What Athena AI IS
+## What Platform AI IS
 
-Athena’s artificial intelligence will operate as an **observant, adaptive co-pilot** focused on structural planning and burnout defense:
+the platform's artificial intelligence will operate as an **observant, adaptive co-pilot** focused on structural planning and burnout defense:
 
 ```mermaid
 graph TD
-    History[Clean Historical Telemetry] --> Engine[Athena Adaptive Engine]
+    History[Clean Historical Telemetry] --> Engine[Platform Adaptive Engine]
     Engine --> Advise1[Adaptive Daily Targets: Auto-adjusting minutes based on fatigue]
     Engine --> Advise2[Capacity Warnings: Alerting when a day is mathematically overbooked]
     Engine --> Advise3[Optimal Focus Scheduling: Recommending peak-hour blocks]
@@ -41,4 +41,4 @@ graph TD
 
 ## Timing on the Roadmap
 
-Athena’s AI layer will be developed **only after** the core engine is stable, the [[Data Collection Audit]] is complete, and reliable behavioral baselines exist.
+the platform's AI layer will be developed **only after** the core engine is stable, the [[Data Collection Audit]] is complete, and reliable behavioral baselines exist.

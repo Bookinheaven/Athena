@@ -1,4 +1,9 @@
 const transformSessionForDashboard = (session) => {
+  if (session?._isDashboardSummary) {
+    const { _isDashboardSummary, ...summary } = session;
+    return summary;
+  }
+
   const s = session.toObject ? session.toObject() : session;
 
   const actualFocusDuration = s.sessionSegments

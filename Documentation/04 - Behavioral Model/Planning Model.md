@@ -6,7 +6,7 @@ The Planning Model defines how intention is mapped to calendar days, and the beh
 
 ## Due Date vs. Planned Date
 
-Athena makes a strict conceptual distinction between two dates on a `Task`:
+The platform makes a strict conceptual distinction between two dates on a `Task`:
 
 ```mermaid
 graph LR

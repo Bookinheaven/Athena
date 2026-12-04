@@ -20,17 +20,18 @@
   "license": "ISC",
   "dependencies": {
     "@getbrevo/brevo": "^6.0.3",
+    "@upstash/ratelimit": "^2.2.4",
+    "@upstash/redis": "^1.41.1",
+    "@vercel/functions": "^3.12.1",
     "bcryptjs": "^3.0.2",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "drizzle-orm": "^0.45.3",
     "express": "^5.1.0",
-    "express-rate-limit": "^8.1.0",
     "express-validator": "^7.2.1",
-    "jsonwebtoken": "^9.0.2",
     "pg": "^8.23.1",
-    "socket.io": "^4.8.1",
+    "redis": "^6.4.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {

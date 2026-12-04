@@ -7,8 +7,10 @@ import {
   timestamp,
   pgEnum,
   unique,
+  uniqueIndex,
   index,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { users } from "./users.js";
 import { scheduleBlocks } from "./scheduleBlocks.js";
 import { routineOccurrences } from "./routineOccurrences.js";
@@ -103,6 +105,9 @@ export const sessions = pgTable(
   },
   (table) => [
     unique("uq_user_client_session").on(table.userId, table.clientSessionId),
+    uniqueIndex("uq_sessions_one_active_per_user")
+      .on(table.userId)
+      .where(sql`status = 'active'`),
     index("idx_sessions_user_created").on(table.userId, table.createdAt),
     index("idx_sessions_status").on(table.userId, table.status),
     index("idx_sessions_schedule_block").on(table.scheduleBlockId),

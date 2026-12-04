@@ -1,4 +1,4 @@
-# Athena
+# Focus Productivity Platform
 
 ![React](https://img.shields.io/badge/React-19-blue?logo=react)
 ![Vite](https://img.shields.io/badge/Vite-7-yellow?logo=vite)
@@ -10,9 +10,9 @@
 ![Auth](https://img.shields.io/badge/Auth-JWT%20Cookies-orange)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
-**Athena** is an advanced **focus, planning, and behavioral productivity platform** designed to understand how people actually work — moving beyond basic timers to track real execution, schedule alignment, and sustainable cognitive habits.
+The platform is an advanced **focus, planning, and behavioral productivity platform** designed to understand how people actually work — moving beyond basic timers to track real execution, schedule alignment, and sustainable cognitive habits.
 
-Available both as a **Native Desktop Application** (built with Electron) and a **Modern Web Application**, Athena bridges daily planning with real-time execution, recurring routines, historical telemetry, and adaptive intelligence.
+Available both as a **Native Desktop Application** (built with Electron) and a **Modern Web Application**, it bridges daily planning with real-time execution, recurring routines, historical telemetry, and adaptive intelligence.
 
 ---
 
@@ -128,9 +128,9 @@ Available both as a **Native Desktop Application** (built with Electron) and a *
 
 # Architecture & Tech Stack
 
-Athena follows a strictly layered, decoupled architecture ensuring security, testability, and deterministic data flow.
+The platform follows a strictly layered, decoupled architecture ensuring security, testability, and deterministic data flow.
 
-![Athena Architecture](Documentation/images/architecture.png)
+![Platform Architecture](Documentation/images/architecture.png)
 
 ### Frontend
 * **Core:** React 19, Vite 7
@@ -170,7 +170,7 @@ npm install
 Create a `.env` file in `backend/`:
 ```env
 PORT=5000
-DATABASE_URL=postgresql://postgres:password@localhost:5432/athena
+DATABASE_URL=postgresql://postgres:password@localhost:5432/app_dev
 JWT_SECRET=your_super_secret_jwt_key
 CLIENT_URL=http://localhost:5173
 BREVO_API_KEY=your_brevo_key_here

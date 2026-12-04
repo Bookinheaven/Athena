@@ -1,5 +1,7 @@
 import userRepository from "../repositories/userRepository.js";
 import streakRepository from "../repositories/streakRepository.js";
+import authSessionRepository from "../repositories/authSessionRepository.js";
+import sessionStore from "../infrastructure/redis/sessionStore.js";
 import { getDrizzleDb } from "../db/index.js";
 import { sessions } from "../db/schema/sessions.js";
 import { users } from "../db/schema/users.js";
@@ -10,7 +12,9 @@ import { sessionFeedback } from "../db/schema/sessionFeedback.js";
 import { dailyStats } from "../db/schema/dailyStats.js";
 import { taskOccurrences } from "../db/schema/taskOccurrences.js";
 import { count, desc, eq, sql } from "drizzle-orm";
+import { validationResult } from "express-validator";
 import DeveloperDataService from "../services/developerDataService.js";
+import { sendSafeError } from "../utils/httpError.js";
 
 class adminController {
   static async getUsers(req, res) {
@@ -22,9 +26,9 @@ class adminController {
         users: sanitized,
       });
     } catch (error) {
-      res.status(500).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "AdminController.getUsers",
+        fallbackMessage: "Failed to fetch users.",
       });
     }
   }
@@ -38,7 +42,11 @@ class adminController {
           id,
           message: "User not found.",
         });
+        return;
       }
+      await sessionStore.revokeAllForUser(user.id).catch((err) => {
+        console.error("[AdminController] Non-fatal Redis cleanup error during removeUsers:", err?.message);
+      });
     }
     try {
       const list = req.body?.data;
@@ -60,15 +68,24 @@ class adminController {
         message: "Users removed successfully.",
       });
     } catch (error) {
-      res.status(500).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "AdminController.removeUsers",
+        fallbackMessage: "Failed to remove users.",
       });
     }
   }
 
   static async addUsers(req, res) {
     try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          success: false,
+          message: "Validation failed",
+          errors: errors.array(),
+        });
+      }
+
       const { username, fullName, email, password, type } = req.body || {};
 
       const existingEmail = await userRepository.findByEmail(email);
@@ -87,16 +104,23 @@ class adminController {
         });
       }
 
-      const user = await userRepository.create({
-        username,
-        fullName,
-        email,
-        password,
-        accountType: type || "user",
-        isEmailVerified: true,
-      });
+      const db = getDrizzleDb();
+      const user = await db.transaction(async (tx) => {
+        const createdUser = await userRepository.create(
+          {
+            username,
+            fullName,
+            email,
+            password,
+            accountType: type || "user",
+            isEmailVerified: true,
+          },
+          tx
+        );
 
-      await streakRepository.create(user.id);
+        await streakRepository.createForUser(createdUser.id, {}, tx);
+        return createdUser;
+      });
 
       const { password: _p, passwordHash: _ph, ...userObj } = user;
 
@@ -106,9 +130,9 @@ class adminController {
         user: userObj,
       });
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "AdminController.addUsers",
+        fallbackMessage: "Failed to create user.",
       });
     }
   }
@@ -140,7 +164,41 @@ class adminController {
       if (user.isEmailVerified !== undefined) updateData.isEmailVerified = Boolean(user.isEmailVerified);
       if (user.password) updateData.password = user.password;
 
-      const updated = await userRepository.update(id, updateData);
+      const roleChanged =
+        updateData.accountType !== undefined &&
+        updateData.accountType !== existingUser.accountType;
+      const deactivated = updateData.isActive === false;
+      const passwordChanged = Boolean(updateData.password);
+      const shouldInvalidateSessions = roleChanged || deactivated || passwordChanged;
+
+      const db = getDrizzleDb();
+      const updated = await db.transaction(async (tx) => {
+        const updatedRow = await userRepository.update(
+          id,
+          shouldInvalidateSessions
+            ? { ...updateData, incrementAuthVersion: true }
+            : updateData,
+          tx
+        );
+
+        if (shouldInvalidateSessions) {
+          const revokeReason = deactivated
+            ? "admin_deactivated"
+            : roleChanged
+            ? "role_change"
+            : "admin_password_reset";
+          await authSessionRepository.markAllRevokedForUser(id, revokeReason, {}, tx);
+        }
+
+        return updatedRow;
+      });
+
+      if (shouldInvalidateSessions) {
+        await sessionStore.revokeAllForUser(id).catch((err) => {
+          console.error("[AdminController] Non-fatal Redis cleanup error during updateUser:", err?.message);
+        });
+      }
+
       const { password: _p, passwordHash: _ph, ...userObj } = updated;
 
       res.json({
@@ -149,9 +207,9 @@ class adminController {
         updateUser: userObj,
       });
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "AdminController.updateUser",
+        fallbackMessage: "Failed to update user.",
       });
     }
   }
@@ -219,10 +277,9 @@ class adminController {
         recentTasks: recentTasks || [],
       });
     } catch (error) {
-      console.error("Error in getUserDetails:", error);
-      res.status(500).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "AdminController.getUserDetails",
+        fallbackMessage: "Failed to fetch user details.",
       });
     }
   }
@@ -275,10 +332,9 @@ class adminController {
         },
       });
     } catch (error) {
-      console.error("Error in getSessions:", error);
-      res.status(500).json({
-        message: "Server error while fetching session.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "AdminController.getSessions",
+        fallbackMessage: "Failed to fetch admin sessions.",
       });
     }
   }
@@ -408,10 +464,9 @@ class adminController {
         dailyStats: recentDailyStats,
       });
     } catch (error) {
-      console.error("Error in getUserFullData:", error);
-      res.status(500).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "AdminController.getUserFullData",
+        fallbackMessage: "Failed to fetch user data.",
       });
     }
   }
@@ -421,8 +476,10 @@ class adminController {
       const datasets = await DeveloperDataService.getDatasets();
       res.status(200).json({ success: true, datasets });
     } catch (error) {
-      console.error("Error in getDeveloperDatasets:", error);
-      res.status(500).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "AdminController.developerData",
+        fallbackMessage: "Failed to process developer data request.",
+      });
     }
   }
 
@@ -431,8 +488,10 @@ class adminController {
       const preview = await DeveloperDataService.preview(req.body);
       res.status(200).json({ success: true, preview });
     } catch (error) {
-      console.error("Error in previewDeveloperData:", error);
-      res.status(500).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "AdminController.developerData",
+        fallbackMessage: "Failed to process developer data request.",
+      });
     }
   }
 
@@ -441,8 +500,10 @@ class adminController {
       const result = await DeveloperDataService.generate(req.body);
       res.status(200).json(result);
     } catch (error) {
-      console.error("Error in generateDeveloperData:", error);
-      res.status(500).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "AdminController.developerData",
+        fallbackMessage: "Failed to process developer data request.",
+      });
     }
   }
 
@@ -451,8 +512,10 @@ class adminController {
       const result = await DeveloperDataService.addDataToUser(req.body);
       res.status(200).json(result);
     } catch (error) {
-      console.error("Error in addDataToUser:", error);
-      res.status(500).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "AdminController.developerData",
+        fallbackMessage: "Failed to process developer data request.",
+      });
     }
   }
 
@@ -461,8 +524,10 @@ class adminController {
       const result = await DeveloperDataService.deleteDataset(req.params.id);
       res.status(200).json(result);
     } catch (error) {
-      console.error("Error in deleteDeveloperDataset:", error);
-      res.status(500).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "AdminController.developerData",
+        fallbackMessage: "Failed to process developer data request.",
+      });
     }
   }
 
@@ -472,8 +537,10 @@ class adminController {
       const result = await DeveloperDataService.validateUserData(userId);
       res.status(200).json(result);
     } catch (error) {
-      console.error("Error in validateDeveloperData:", error);
-      res.status(500).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "AdminController.developerData",
+        fallbackMessage: "Failed to process developer data request.",
+      });
     }
   }
 
@@ -483,8 +550,10 @@ class adminController {
       const result = await DeveloperDataService.cleanupUserData(userId);
       res.status(200).json(result);
     } catch (error) {
-      console.error("Error in cleanupDeveloperData:", error);
-      res.status(500).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "AdminController.developerData",
+        fallbackMessage: "Failed to process developer data request.",
+      });
     }
   }
 }

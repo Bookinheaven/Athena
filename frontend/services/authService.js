@@ -1,4 +1,12 @@
-import RequestService from "./requestService";
+import RequestService, {
+  clearInMemoryAuthState,
+  setActiveAccountId,
+  setCsrfTokens,
+} from "./requestService";
+
+function isElectronAuthAvailable() {
+  return typeof window !== "undefined" && Boolean(window.electronAPI?.auth);
+}
 
 class AuthService extends RequestService {
   async register(userData) {
@@ -23,17 +31,79 @@ class AuthService extends RequestService {
   }
 
   async login(credentials) {
-    const response = await this.request("/auth/login", {
-      method: "POST",
-      body: credentials,
-    });
+    const response = isElectronAuthAvailable()
+      ? await window.electronAPI.auth.login(credentials)
+      : await this.request("/auth/login", {
+          method: "POST",
+          body: credentials,
+        });
+
+    if (response?.success && response?.user?.id) {
+      setActiveAccountId(response.user.id);
+      if (!isElectronAuthAvailable()) {
+        setCsrfTokens({
+          csrfToken: response.csrfToken ?? null,
+          groupCsrfToken: response.groupCsrfToken ?? null,
+        });
+      }
+    } else if (response && !response.success && response.message) {
+      const err = new Error(response.message);
+      err.data = response;
+      if (!response.userData) {
+        throw err;
+      }
+    }
+
     return response;
   }
 
-  async switchAccount(token) {
-    return this.request("/auth/switch-account", {
+  async switchAccount(targetUserId) {
+    const response = isElectronAuthAvailable()
+      ? await window.electronAPI.auth.switchAccount(targetUserId)
+      : await this.request("/auth/switch-account", {
+          method: "POST",
+          body: { targetUserId },
+        });
+
+    if (response?.success && response?.user?.id) {
+      setActiveAccountId(response.user.id);
+      if (!isElectronAuthAvailable()) {
+        setCsrfTokens({
+          csrfToken: response.csrfToken ?? null,
+          groupCsrfToken: response.groupCsrfToken ?? null,
+        });
+      }
+    }
+
+    return response;
+  }
+
+  async listAccounts() {
+    if (isElectronAuthAvailable()) {
+      const res = await window.electronAPI.auth.listAccounts();
+      return {
+        accounts: Array.isArray(res?.accounts) ? res.accounts : [],
+        persistentStorageAvailable: res?.persistentStorageAvailable !== false,
+      };
+    }
+
+    const res = await this.request("/auth/accounts");
+    if (res?.groupCsrfToken !== undefined) {
+      setCsrfTokens({ groupCsrfToken: res.groupCsrfToken });
+    }
+    return {
+      accounts: Array.isArray(res?.accounts) ? res.accounts : [],
+      persistentStorageAvailable: true,
+    };
+  }
+
+  async removeLinkedAccount(userId) {
+    if (isElectronAuthAvailable()) {
+      return window.electronAPI.auth.removeAccount(userId);
+    }
+
+    return this.request(`/auth/accounts/${encodeURIComponent(userId)}/remove`, {
       method: "POST",
-      body: { token },
     });
   }
 
@@ -51,20 +121,74 @@ class AuthService extends RequestService {
     });
   }
 
+  async getCurrentSession() {
+    const response = isElectronAuthAvailable()
+      ? await window.electronAPI.auth.me()
+      : await this.request("/auth/me");
+
+    if (response?.success && response?.user?.id) {
+      setActiveAccountId(response.user.id);
+      if (!isElectronAuthAvailable()) {
+        setCsrfTokens({
+          csrfToken: response.csrfToken ?? null,
+          groupCsrfToken: response.groupCsrfToken ?? null,
+        });
+      }
+    }
+    return response;
+  }
+
   async getCurrentUser() {
-    const response = await this.request("/auth/me");
-    return response.user;
+    const response = await this.getCurrentSession();
+    return response?.user || null;
   }
 
   async changePassword(currentPassword, newPassword) {
-    return this.request("/auth/change-password", {
+    const res = await this.request("/auth/change-password", {
       method: "POST",
       body: { currentPassword, newPassword },
     });
+    if (res?.success && res?.reauthRequired) {
+      clearInMemoryAuthState({ clearGroup: true });
+      if (isElectronAuthAvailable()) {
+        await window.electronAPI.auth.clearActiveSession?.().catch(() => null);
+      }
+    }
+    return res;
+  }
+
+  async listDevices() {
+    return this.request("/auth/sessions");
+  }
+
+  async revokeDevice(sessionId) {
+    return this.request(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async logoutAll() {
+    try {
+      if (isElectronAuthAvailable()) {
+        await window.electronAPI.auth.logoutAll();
+      } else {
+        await this.request("/auth/logout-all", { method: "POST" });
+      }
+    } finally {
+      clearInMemoryAuthState({ clearGroup: true });
+    }
   }
 
   async logout() {
-    await this.request("/auth/logout", { method: "POST" });
+    try {
+      if (isElectronAuthAvailable()) {
+        await window.electronAPI.auth.logout();
+      } else {
+        await this.request("/auth/logout", { method: "POST" });
+      }
+    } finally {
+      clearInMemoryAuthState({ clearGroup: false });
+    }
   }
 }
 

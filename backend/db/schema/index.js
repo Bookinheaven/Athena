@@ -1,5 +1,6 @@
 // Core Entities
 export * from "./users.js";
+export * from "./authSessions.js";
 export * from "./goals.js";
 export * from "./tasks.js";
 export * from "./taskOccurrences.js";

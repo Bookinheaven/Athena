@@ -1,6 +1,6 @@
 # Current Behavioral Model
 
-This document traces Athena’s exact runtime behavior as it executes **today**, verified directly against the production codebase.
+This document traces the platform's exact runtime behavior as it executes **today**, verified directly against the production codebase.
 
 ---
 

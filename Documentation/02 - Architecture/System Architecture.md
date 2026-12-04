@@ -1,6 +1,6 @@
 # System Architecture
 
-Athena is engineered as a decoupled, multi-tiered client-server system. It couples an asynchronous web and desktop frontend with a RESTful Node.js API and relational PostgreSQL persistence managed through Drizzle ORM.
+The platform is engineered as a decoupled, multi-tiered client-server system. It couples an asynchronous web and desktop frontend with a RESTful Node.js API and relational PostgreSQL persistence managed through Drizzle ORM.
 
 ---
 

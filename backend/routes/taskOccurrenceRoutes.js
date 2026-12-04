@@ -1,10 +1,11 @@
 import express from "express";
-import auth from "../middlewares/authMiddleware.js";
+import { appSessionAuth } from "../middlewares/sessionAuthMiddleware.js";
+import { appCsrfProtection } from "../middlewares/csrfMiddleware.js";
 import taskOccurrenceController from "../controllers/taskOccurrenceController.js";
 
 const router = express.Router();
 
-router.use(auth);
+router.use(appSessionAuth, appCsrfProtection);
 
 router.get("/", taskOccurrenceController.getOccurrences);
 router.post("/", taskOccurrenceController.createOccurrence);

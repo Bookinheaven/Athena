@@ -3,20 +3,20 @@
 > **Status:** Specification / Architectural Blueprint  
 > **Branch:** `feat/adaptive-ai-arch`  
 > **Domain:** Behavioral Telemetry, Derived Signals, Deterministic & Statistical Adaptation  
-> **Scope:** Definition of Athena's adaptive co-pilot system grounded strictly in real product data.  
+> **Scope:** Definition of the platform's adaptive co-pilot system grounded strictly in real product data.  
 > **Constraints:** No LLM, no machine learning models, no conversational chatbot, no gamification, no database migrations, no speculative telemetry in this phase.
 
 ---
 
 ## 1. Executive Summary & Foundational Principles
 
-Athena's adaptive intelligence architecture is designed as an **observant, adaptive co-pilot** rather than an autonomous decision-maker or generative chatbot. The system's purpose is to protect the user from cognitive overload, assist in realistic workload planning, and support sustainable deep-work habits through **transparent, explainable, and user-overridable recommendations**.
+the platform's adaptive intelligence architecture is designed as an **observant, adaptive co-pilot** rather than an autonomous decision-maker or generative chatbot. The system's purpose is to protect the user from cognitive overload, assist in realistic workload planning, and support sustainable deep-work habits through **transparent, explainable, and user-overridable recommendations**.
 
 ### Core Tenets
 
-1. **Grounded in Actual Telemetry:** Every adaptation must derive from verifiable, persisted behavioral data already captured by Athena's execution loop (Focus sessions, task occurrences, schedule blocks, daily stats, and user settings).
+1. **Grounded in Actual Telemetry:** Every adaptation must derive from verifiable, persisted behavioral data already captured by the platform's execution loop (Focus sessions, task occurrences, schedule blocks, daily stats, and user settings).
 2. **Deterministic & Statistical First:** Machine learning and generative AI are explicitly rejected where deterministic logic, statistical rollups, or simple threshold heuristics provide greater transparency, predictability, and user trust.
-3. **No Silent Mutation:** Athena will **never** silently alter user plans, reschedule commitments, change priorities, or delete tasks without explicit user approval.
+3. **No Silent Mutation:** the platform will **never** silently alter user plans, reschedule commitments, change priorities, or delete tasks without explicit user approval.
 4. **Transparent Provenance ("Show the Math"):** Every recommendation must explain *why* it was generated using user-visible behavioral facts (e.g., *"You have rescheduled this task 4 times across 3 days"* rather than opaque statements like *"AI detected low motivation"*).
 5. **Non-Judgmental & Non-Diagnostic:** The system records and responds to behavioral actions, not psychological diagnoses. Terms like "ADHD", "laziness", "burnout syndrome", or "executive dysfunction" are strictly forbidden in product interfaces and code semantics.
 
@@ -24,7 +24,7 @@ Athena's adaptive intelligence architecture is designed as an **observant, adapt
 
 ## 2. Data Observability Audit: Three Categorical Boundaries
 
-To prevent speculative features from corrupting system design, all data in Athena is partitioned into three strict categories:
+To prevent speculative features from corrupting system design, all data in the platform is partitioned into three strict categories:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -46,7 +46,7 @@ To prevent speculative features from corrupting system design, all data in Athen
 ```
 
 ### 2.1. Directly Observed Data
-Data explicitly captured and persisted by Athena's PostgreSQL schemas:
+Data explicitly captured and persisted by the platform's PostgreSQL schemas:
 
 * **Execution Sessions (`sessions`):** `startedAt`, `endedAt`, `durationSeconds`, `plannedDurationSeconds`, `totalFocusMinutes`, `totalBreakMinutes`, `pauseCount`, `totalPauseDurationSeconds`, `interruptions`, `status` (`active`, `completed`), `completionType` (`completed`, `skipped`, `abandoned`), `sessionTaskOutcome` (`completed`, `partially_completed`, `not_completed`), snapshot schedule block bindings.
 * **Session Segments (`session_segments`):** `segmentIndex`, `type` (`focus`, `break`), `durationSeconds`, `totalDurationSeconds`, `startedAt`, `completedAt`.
@@ -297,12 +297,12 @@ The architecture consists of **6 decoupled layers** with strict unidirectional d
 
 ## 8. Missing Data & Instrumentation Gaps
 
-Before subsequent phases can expand adaptive capabilities, the following specific telemetry gaps exist in Athena today:
+Before subsequent phases can expand adaptive capabilities, the following specific telemetry gaps exist in the platform today:
 
 | Missing Telemetry | Why It Is Needed | Can Existing Data Approximate It? | Worth Instrumenting in Future? | Recommended Future Instrumentation |
 | :--- | :--- | :--- | :--- | :--- |
 | **Task Estimation ($T_{\text{est}}$)** | To compare estimated vs actual task duration. | No. Currently tasks have no estimated duration field; only `schedule_blocks` have duration. | **High Value** | Add optional `estimatedMinutes` field to `Task` entity in future schema milestone. |
-| **Offline Context Switches** | Measuring how often user switches active application windows during focus. | No. Desktop runtime only detects manual pause events. | **Low Value** (Privacy Risk) | Reject. OS-level window snooping violates Athena's privacy-first posture. |
+| **Offline Context Switches** | Measuring how often user switches active application windows during focus. | No. Desktop runtime only detects manual pause events. | **Low Value** (Privacy Risk) | Reject. OS-level window snooping violates the platform's privacy-first posture. |
 | **Granular Task Creation Origin** | Knowing if task was created from Planner, Today quick-add, or converted from a Note. | Partially (inferred from timestamp and initial date). | **Low Value** | Not critical for MVP adaptation. |
 | **Explicit Rest/Vacation Mode** | Differentiating intentional rest days from forgotten or abandoned days. | Partially (currently handled by consuming Freeze tokens). | **High Value** | Add planned rest day toggle so streaks are paused without consuming emergency freezes. |
 
@@ -310,9 +310,9 @@ Before subsequent phases can expand adaptive capabilities, the following specifi
 
 ## 9. AI Safety, Ethics & Trust Boundaries
 
-Athena's adaptive co-pilot must adhere to strict ethical and operational boundaries:
+the platform's adaptive co-pilot must adhere to strict ethical and operational boundaries:
 
-### What Athena Will NEVER Do
+### What the Platform Will NEVER Do
 1. **No Silent Mutations:** Never automatically move a task to another day, change its priority, or alter its status without a confirmation click.
 2. **No Diagnostic or Psychiatric Claims:** Never label user behavior with clinical terminology (e.g. "ADHD paralysis", "executive failure", "dopamine crash"). Recommendations must describe observable events (e.g. *"This task has been postponed 4 times"*).
 3. **No Fake Urgency or Shaming:** Never use manipulative notifications, guilt-inducing copy (e.g. *"You're failing your goals"*), or artificial streaks.
@@ -353,7 +353,7 @@ The following capabilities are recognized as valuable long-term concepts but are
 
 1. **LLM Task Decomposition:** Generating subtasks using a generative model. *Deferred until prompt safety, latency boundaries, and user opt-in infrastructure are established.*
 2. **Predictive Session Failure Model:** Machine learning model to predict mid-session abandonment based on pause patterns. *Deferred until dataset contains $> 10,000$ validated sessions.*
-3. **Automatic Smart Schedule Block Placement:** Constraint-satisfaction solver to auto-tile the user's day. *Deferred because manual time-blocking is a foundational cognitive habit in Athena's philosophy.*
+3. **Automatic Smart Schedule Block Placement:** Constraint-satisfaction solver to auto-tile the user's day. *Deferred because manual time-blocking is a foundational cognitive habit in the platform's philosophy.*
 4. **Natural Language Weekly Executive Summary:** LLM-generated reflection report. *Deferred to Phase 3.*
 
 ---

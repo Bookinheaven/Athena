@@ -138,8 +138,8 @@ export const ThemeProvider = ({ children }) => {
 
   const [theme, setThemeState] = useState(() => {
     const saved = userId
-      ? localStorage.getItem(getUserScopedKey('athena-theme', userId))
-      : localStorage.getItem('athena-theme');
+      ? localStorage.getItem(getUserScopedKey('app-theme', userId))
+      : localStorage.getItem('app-theme');
     return saved || user?.settings?.theme || 'dark';
   });
 
@@ -148,26 +148,26 @@ export const ThemeProvider = ({ children }) => {
   // Sync theme when user identity or backend theme changes
   useEffect(() => {
     if (!userId) {
-      const fallback = localStorage.getItem('athena-theme') || 'dark';
+      const fallback = localStorage.getItem('app-theme') || 'dark';
       setThemeState(fallback);
       return;
     }
 
     const backendTheme = user?.settings?.theme;
-    const cachedTheme = localStorage.getItem(getUserScopedKey('athena-theme', userId));
+    const cachedTheme = localStorage.getItem(getUserScopedKey('app-theme', userId));
     const targetTheme = backendTheme || cachedTheme || 'dark';
 
     setThemeState(targetTheme);
-    localStorage.setItem(getUserScopedKey('athena-theme', userId), targetTheme);
+    localStorage.setItem(getUserScopedKey('app-theme', userId), targetTheme);
   }, [userId, user?.settings?.theme]);
 
   // Apply DOM classes on theme change
   useEffect(() => {
     const activeUserId = currentUserIdRef.current;
     if (activeUserId) {
-      localStorage.setItem(getUserScopedKey('athena-theme', activeUserId), theme);
+      localStorage.setItem(getUserScopedKey('app-theme', activeUserId), theme);
     } else {
-      localStorage.setItem('athena-theme', theme);
+      localStorage.setItem('app-theme', theme);
     }
 
     const root = document.documentElement;
@@ -211,12 +211,12 @@ export const ThemeProvider = ({ children }) => {
 
     const activeUserId = currentUserIdRef.current;
     if (activeUserId) {
-      localStorage.setItem(getUserScopedKey('athena-theme', activeUserId), newTheme);
+      localStorage.setItem(getUserScopedKey('app-theme', activeUserId), newTheme);
       userService.updateSettings({ theme: newTheme }, 'theme').catch((err) => {
         console.error('[ThemeContext] Failed to persist theme to backend:', err);
       });
     } else {
-      localStorage.setItem('athena-theme', newTheme);
+      localStorage.setItem('app-theme', newTheme);
     }
   }, []);
 
@@ -238,4 +238,4 @@ export const ThemeProvider = ({ children }) => {
       {children}
     </ThemeContext.Provider>
   );
-};
+};

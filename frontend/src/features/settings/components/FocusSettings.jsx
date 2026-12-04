@@ -5,6 +5,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { useAuth } from "@contexts/AuthContext";
 import { useFocusSettings } from "@/features/focus/hooks/useFocusSettings";
 import streakService from "@services/streakService";
+import { APP_CONFIG } from "@/config/branding";
 
 export const FocusSettings = () => {
   const { user } = useAuth();
@@ -36,8 +37,8 @@ export const FocusSettings = () => {
 
     try {
       const stored =
-        localStorage.getItem("athena_adaptive_target_enabled") ||
-        (userId ? localStorage.getItem(`athena_adaptive_target_enabled_${userId}`) : null);
+        localStorage.getItem("app_adaptive_target_enabled") ||
+        (userId ? localStorage.getItem(`app_adaptive_target_enabled_${userId}`) : null);
       if (stored !== null) {
         setAdaptiveEnabled(stored === "true");
       }
@@ -99,9 +100,9 @@ export const FocusSettings = () => {
     const next = !adaptiveEnabled;
     setAdaptiveEnabled(next);
     try {
-      localStorage.setItem("athena_adaptive_target_enabled", String(next));
+      localStorage.setItem("app_adaptive_target_enabled", String(next));
       if (userId) {
-        localStorage.setItem(`athena_adaptive_target_enabled_${userId}`, String(next));
+        localStorage.setItem(`app_adaptive_target_enabled_${userId}`, String(next));
       }
     } catch {
       /* ignore */
@@ -290,7 +291,7 @@ export const FocusSettings = () => {
                   <span className="text-xs font-mono text-muted-foreground">{minTargetMinutes}m</span>
                 </div>
                 <p className="text-[11px] text-muted-foreground leading-normal">
-                  Guarantees Athena never steps your daily target below this momentum baseline.
+                  Guarantees {APP_CONFIG.shortName} never steps your daily target below this momentum baseline.
                 </p>
                 <div className="flex gap-1.5 pt-1">
                   {[10, 15, 20, 25, 30].map((val) => (
@@ -341,7 +342,7 @@ export const FocusSettings = () => {
             <div className="pt-2 border-t border-border/40">
               <ToggleRow
                 label="Adaptive Focus Target Recommendations"
-                description="Allow Athena to suggest personalized adjustments on your Today dashboard based on your 7-day focus pace."
+                description={`Allow ${APP_CONFIG.shortName} to suggest personalized adjustments on your Today dashboard based on your 7-day focus pace.`}
                 checked={adaptiveEnabled}
                 onChange={handleAdaptiveToggle}
               />

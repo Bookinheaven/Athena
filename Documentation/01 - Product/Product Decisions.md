@@ -79,12 +79,12 @@ This document records architectural, behavioral, and product decisions locked by
 
 ### 12. Unfinished Work Remains Anchored to Original Plan Date
 - **Status:** `DECIDED / NOT IMPLEMENTED`
-- **Decision:** Athena will **not** silently auto-roll unfinished tasks to "Today" at midnight. An uncompleted task planned for Tuesday must remain historically associated with Tuesday until the user explicitly triages or reschedules it.
+- **Decision:** the platform will **not** silently auto-roll unfinished tasks to "Today" at midnight. An uncompleted task planned for Tuesday must remain historically associated with Tuesday until the user explicitly triages or reschedules it.
 - **Current State:** Today currently hides tasks where `plannedDate < today` (see [[Today]]), but the backlog triage view for overdue work is not yet built.
 
 ### 13. Unified Streak Based on Planned Work Consistency
 - **Status:** `DECIDED / NOT IMPLEMENTED`
-- **Decision:** The overall Athena streak will represent **consistency of following through on planned daily work**, rather than raw focus minutes alone. Focus minutes will remain a secondary behavioral telemetry metric.
+- **Decision:** The overall the platform streak will represent **consistency of following through on planned daily work**, rather than raw focus minutes alone. Focus minutes will remain a secondary behavioral telemetry metric.
 - **Current State:** Streaks currently evaluate purely against `DailyStats.focusMinutes >= Streak.dailyTargetMinutes`.
 
 ### 14. Recurring Tasks as Distinct Daily Occurrences
@@ -110,7 +110,7 @@ This document records architectural, behavioral, and product decisions locked by
 ### 17. Scope Exclusion: Explicit Non-Goals
 - **Status:** `DECIDED / LOCKED`
 - **Decision:** The following will **not** be built in the core roadmap:
-  - Full Google Calendar replacement (Athena is for execution, not calendar invites).
+  - Full Google Calendar replacement (the platform is for execution, not calendar invites).
   - Unconstrained AI conversational chatbot.
   - Social feeds, leaderboards, or public friend networks.
   - Complex multi-user enterprise permissions or Gantt charting.

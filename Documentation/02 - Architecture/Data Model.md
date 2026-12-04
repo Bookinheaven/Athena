@@ -1,6 +1,6 @@
 # Data Model
 
-Athena utilizes a relational database architecture on **PostgreSQL (15+)** managed through **Drizzle ORM** (`backend/db/schema/`). Every entity is strictly scoped to an individual user via foreign key relationships (`userId`), enforcing multi-tenant isolation.
+The platform utilizes a relational database architecture on **PostgreSQL (15+)** managed through **Drizzle ORM** (`backend/db/schema/`). Every entity is strictly scoped to an individual user via foreign key relationships (`userId`), enforcing multi-tenant isolation.
 
 ---
 

@@ -9,6 +9,7 @@ import routineService from "../../../../services/routineService.js";
 import { usePlannerStore } from "../../../stores/plannerStore.js";
 import { isTaskPlannedForToday, getTodayProductDate, formatScheduleConfirmation } from "@/utils/dateUtils.js";
 import toast from "react-hot-toast";
+import { APP_EVENTS } from "@/config/events";
 
 export const usePlannerData = () => {
   const navigate = useNavigate();
@@ -111,9 +112,9 @@ export const usePlannerData = () => {
     const handleTasksChanged = () => {
       loadPlannerData();
     };
-    window.addEventListener("athena:tasks-changed", handleTasksChanged);
+    window.addEventListener(APP_EVENTS.TASKS_CHANGED, handleTasksChanged);
     return () => {
-      window.removeEventListener("athena:tasks-changed", handleTasksChanged);
+      window.removeEventListener(APP_EVENTS.TASKS_CHANGED, handleTasksChanged);
     };
   }, [loadPlannerData]);
 
@@ -138,7 +139,7 @@ export const usePlannerData = () => {
 
       try {
         await taskService.updateTask(taskId, { status: newStatus });
-        window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
       } catch (err) {
         console.error("Failed to toggle status:", err);
         setTasks((prev) =>
@@ -158,7 +159,7 @@ export const usePlannerData = () => {
     );
     try {
       await taskService.updateTask(taskId, { plannedDate: today, customPlannedDate: today });
-      window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
       toast.success("Task scheduled for Today");
     } catch (err) {
       console.error("Failed to add task to today:", err);
@@ -172,7 +173,7 @@ export const usePlannerData = () => {
     );
     try {
       await taskService.updateTask(taskId, { plannedDate: null, customPlannedDate: null });
-      window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
       toast.success("Task moved to backlog");
     } catch (err) {
       console.error("Failed to remove task from today:", err);
@@ -194,7 +195,7 @@ export const usePlannerData = () => {
         await Promise.all(
           taskIds.map((id) => taskService.updateTask(id, updatePayload))
         );
-        window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
         if (successMessage) {
           toast.success(successMessage);
         }
@@ -227,7 +228,7 @@ export const usePlannerData = () => {
             setSelectedTaskId(created._id);
           }
         }
-        window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
 
         // Meaningful destination date confirmation
         const destDate = payload.plannedDate || payload.customPlannedDate;
@@ -252,7 +253,7 @@ export const usePlannerData = () => {
       setSelectedTaskId((prev) => (prev === taskId ? null : prev));
       try {
         await taskService.deleteTask(taskId);
-        window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
       } catch (err) {
         console.error("Failed to delete task:", err);
       }

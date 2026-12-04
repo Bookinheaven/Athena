@@ -1,10 +1,11 @@
 import express from "express";
 import notesController from "../controllers/notesController.js";
-import auth from "../middlewares/authMiddleware.js";
+import { appSessionAuth } from "../middlewares/sessionAuthMiddleware.js";
+import { appCsrfProtection } from "../middlewares/csrfMiddleware.js";
 
 const router = express.Router();
 
-router.use(auth);
+router.use(appSessionAuth, appCsrfProtection);
 
 router.get("/", notesController.getNotes);
 router.post("/", notesController.createNote);

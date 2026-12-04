@@ -1,6 +1,7 @@
 import goalRepository from "../repositories/goalRepository.js";
 import taskRepository from "../repositories/taskRepository.js";
 import notesRepository from "../repositories/notesRepository.js";
+import { sendSafeError } from "../utils/httpError.js";
 
 class PlannerController {
   async getPlannerData(req, res) {
@@ -19,7 +20,10 @@ class PlannerController {
         notes,
       });
     } catch (error) {
-      res.status(500).json({ message: error.message });
+      sendSafeError(res, error, {
+        context: "PlannerController.getPlannerData",
+        fallbackMessage: "Failed to load planner data.",
+      });
     }
   }
 }

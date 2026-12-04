@@ -15,7 +15,7 @@ Stored in `backend/models/scheduleBlockModel.js`:
 
 ## Overlap & Conflict Philosophy
 
-- **Non-Destructive Overlaps:** Many productivity tools prevent overlaps or overwrite conflicting blocks. Athena permits overlapping schedule blocks visually via side-by-side positioning.
+- **Non-Destructive Overlaps:** Many productivity tools prevent overlaps or overwrite conflicting blocks. the platform permits overlapping schedule blocks visually via side-by-side positioning.
 - **Rationale:** In real-world environments, users frequently schedule tentative or concurrent commitments (e.g., attending a lecture while running background code compilation). Enforcing rigid single-lane scheduling adds friction without improving adherence.
 
 ---

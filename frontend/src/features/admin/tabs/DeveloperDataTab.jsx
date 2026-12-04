@@ -882,7 +882,7 @@ export function DeveloperDataTab({ targetUserId }) {
               Create New Test User
             </h3>
             <p className="font-mono text-[11px] text-muted-foreground">
-              Generate isolated synthetic test accounts (`*@athena.test`) with pre-seeded timelines for regression testing.
+              Generate isolated synthetic test accounts (`*@seed.example.test`) with pre-seeded timelines for regression testing.
             </p>
           </div>
 

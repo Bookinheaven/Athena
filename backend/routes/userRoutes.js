@@ -1,20 +1,23 @@
 import express from "express";
-import auth from "../middlewares/authMiddleware.js";
+import { appSessionAuth } from "../middlewares/sessionAuthMiddleware.js";
+import { appCsrfProtection } from "../middlewares/csrfMiddleware.js";
 import userController from "../controllers/userController.js";
 import { profileUpdateValidation } from "../middlewares/validation.js";
 
 const router = express.Router();
 
-router.get("/profile", auth, userController.getProfile);
-router.patch("/profile", auth, profileUpdateValidation, userController.updateProfile);
+router.use(appSessionAuth, appCsrfProtection);
 
-router.get("/settings", auth, userController.getSettings);
-router.get("/settings/:type", auth, userController.getSettings);
+router.get("/profile", userController.getProfile);
+router.patch("/profile", profileUpdateValidation, userController.updateProfile);
 
-router.patch("/settings", auth, userController.updateSettings);
-router.patch("/settings/:type", auth, userController.updateSettings);
+router.get("/settings", userController.getSettings);
+router.get("/settings/:type", userController.getSettings);
 
-router.post("/settings/reset", auth, userController.resetSettings);
-router.post("/settings/:type/reset", auth, userController.resetSettings);
+router.patch("/settings", userController.updateSettings);
+router.patch("/settings/:type", userController.updateSettings);
+
+router.post("/settings/reset", userController.resetSettings);
+router.post("/settings/:type/reset", userController.resetSettings);
 
 export default router;

@@ -1,15 +1,29 @@
-import env from "./config/env.js";
+import env, { parseAllowedOrigins } from "./config/env.js";
 import express from "express";
 import cookieParser from "cookie-parser";
-import rateLimit from "express-rate-limit";
 import cors from "cors";
-import { APP_NAME } from "./config/branding.js";
+import { APP_NAME, getBranding } from "./config/branding.js";
+import { getPgPool } from "./db/index.js";
+import { createAppLimiters } from "./infrastructure/redis/rateLimiter.js";
+import { getRedisClient } from "./infrastructure/redis/redisClient.js";
+import { SessionStore } from "./infrastructure/redis/sessionStore.js";
+import { AuthSessionRepository } from "./repositories/authSessionRepository.js";
+import { createSessionAuthService } from "./services/sessionAuthService.js";
+import {
+  createSessionAuthMiddleware,
+  hasForbiddenBrowserHeaders,
+} from "./middlewares/sessionAuthMiddleware.js";
+import {
+  createCsrfMiddleware,
+  createGroupCsrfMiddleware,
+} from "./middlewares/csrfMiddleware.js";
+import { createSessionAuthController } from "./controllers/sessionAuthController.js";
 
 // Routers
-import authRoutes from "./routes/authRoutes.js";
+import { createAuthRouter } from "./routes/authRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
-import adminRoutes from "./routes/adminRoutes.js";
-import sessionRoutes from "./routes/sessionRoutes.js";
+import { createAdminRouter } from "./routes/adminRoutes.js";
+import { createSessionRouter } from "./routes/sessionRoutes.js";
 import generalRoutes from "./routes/generalRoutes.js";
 import streakRoutes from "./routes/streakRoutes.js";
 import notesRoutes from "./routes/notesRoute.js";
@@ -20,118 +34,261 @@ import scheduleRoutes from "./routes/scheduleRoutes.js";
 import taskOccurrenceRoutes from "./routes/taskOccurrenceRoutes.js";
 import routineRoutes from "./routes/routineRoutes.js";
 
-const isTest = env.NODE_ENV === "test";
+export const ALLOWED_CORS_HEADERS = [
+  "Content-Type",
+  "Authorization",
+  "X-CSRF-Token",
+  "x-timezone",
+  "x-account-id",
+  "x-client-platform",
+  "Idempotency-Key",
+];
 
-// Rate limiters (relaxed in test environment)
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: isTest ? 10000 : 100,
-  message: {
-    success: false,
-    message: "Too many auth attempts. Try again later.",
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+export function createCorsOptions(envObj = env) {
+  const allowedOrigins = new Set(parseAllowedOrigins(envObj));
 
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: isTest ? 10000 : 200,
-  message: {
-    success: false,
-    message: "Too many requests. Please slow down.",
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+  return {
+    origin(origin, callback) {
+      // Allow requests with no Origin header (e.g. curl, health checks, server-to-server)
+      if (!origin) {
+        return callback(null, true);
+      }
 
-const heavyLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: isTest ? 20000 : 1000,
-  message: {
-    success: false,
-    message: "Too many session updates.",
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+      const normalized = String(origin).trim().replace(/\/+$/, "");
+      if (normalized !== "null" && allowedOrigins.has(normalized)) {
+        return callback(null, true);
+      }
 
-const app = express();
-
-app.use(
-  cors({
-    origin: Array.from(new Set([env.CLIENT_URL, "http://localhost:5173", "http://localhost:3000"])),
+      const err = new Error("Origin not allowed by CORS");
+      err.statusCode = 403;
+      return callback(err);
+    },
+    allowedHeaders: ALLOWED_CORS_HEADERS,
     credentials: true,
-  })
-);
-app.use(express.json());
-app.use(cookieParser());
+  };
+}
 
-app.get("/health", (req, res) => {
-  res.json({
-    success: true,
-    message: `${APP_NAME} API is running!`,
-    timestamp: new Date().toISOString(),
+export function createErrorHandler(envObj = env) {
+  const isDevelopment = envObj?.NODE_ENV === "development";
+
+  return (err, req, res, next) => {
+    if (res.headersSent) {
+      return next(err);
+    }
+
+    if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid JSON request body.",
+      });
+    }
+
+    const statusCode = err.statusCode || err.status || 500;
+    if (statusCode >= 500) {
+      console.error("[Express Error]", err.message);
+    }
+
+    if (isDevelopment) {
+      return res.status(statusCode).json({
+        success: false,
+        message: err.message || "Something went wrong!",
+      });
+    }
+
+    // PostgreSQL Error Translation (production/non-dev)
+    if (err.code === "23505") {
+      return res.status(409).json({
+        success: false,
+        message: "A resource with this identifier or unique property already exists.",
+      });
+    }
+    if (err.code === "23503") {
+      return res.status(400).json({
+        success: false,
+        message: "Referenced related resource does not exist or cannot be modified.",
+      });
+    }
+    if (err.code === "23514") {
+      return res.status(400).json({
+        success: false,
+        message: "Data validation error.",
+      });
+    }
+    if (err.code === "22P02") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid ID or input format.",
+      });
+    }
+
+    return res.status(statusCode).json({
+      success: false,
+      message:
+        statusCode >= 500
+          ? "Something went wrong!"
+          : err.message || "Something went wrong!",
+    });
+  };
+}
+
+export function createApp(options = {}) {
+  const envObj = options.env || env;
+  const resolvePool = options.getPool || getPgPool;
+  const resolveRedis = options.getRedisClient || getRedisClient;
+
+  const app = express();
+
+  // Trust exactly 1 reverse-proxy hop (Vercel edge proxy) so req.ip and rate-limiters
+  // extract the client IP accurately without trusting spoofed multi-hop headers.
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+
+  // Distributed rate limiters (Upstash in production; node-redis locally; bypassed in test unless enabled)
+  const limiters =
+    options.limiters ||
+    createAppLimiters({
+      enableInTest: Boolean(options.enableRateLimitInTest),
+      getClient: resolveRedis,
+      envObj,
+      keyPrefix: options.redisKeyPrefix || envObj.REDIS_KEY_PREFIX,
+    });
+
+  // App-scoped opaque session dependencies (shares Redis & config per createApp instance)
+  const hmacSecret = envObj.SESSION_HMAC_SECRET || env.SESSION_HMAC_SECRET;
+  const appSessionStore = new SessionStore({
+    getClient: resolveRedis,
+    keyPrefix: options.redisKeyPrefix || envObj.REDIS_KEY_PREFIX,
   });
-});
-
-// Mount Routes
-app.use("/api/auth", authLimiter, authRoutes);
-app.use("/api/session", heavyLimiter, sessionRoutes);
-app.use("/api/user", apiLimiter, userRoutes);
-app.use("/api/admin", apiLimiter, adminRoutes);
-app.use("/api/general", apiLimiter, generalRoutes);
-app.use("/api/streak", apiLimiter, streakRoutes);
-app.use("/api/notes", apiLimiter, notesRoutes);
-app.use("/api/goal", apiLimiter, goalRoutes);
-app.use("/api/task", apiLimiter, taskRoutes);
-app.use("/api/planner", apiLimiter, plannerRoutes);
-app.use("/api/schedule-block", apiLimiter, scheduleRoutes);
-app.use("/api/schedule-blocks", apiLimiter, scheduleRoutes);
-app.use("/api/task-occurrences", apiLimiter, taskOccurrenceRoutes);
-app.use("/api/routines", apiLimiter, routineRoutes);
-app.use("/api/routine", apiLimiter, routineRoutes);
-
-// Error handling middleware with PostgreSQL error code translation
-app.use((err, req, res, next) => {
-  // PostgreSQL Error Translation
-  if (err.code === "23505") {
-    // Unique violation
-    return res.status(409).json({
-      success: false,
-      message: "A resource with this identifier or unique property already exists.",
+  const appAuthSessionRepo = options.authSessionRepository || new AuthSessionRepository();
+  const appSessionAuthService =
+    options.sessionAuthService ||
+    createSessionAuthService({
+      sessionStore: appSessionStore,
+      authSessionRepository: appAuthSessionRepo,
+      hmacSecret,
+      renewalIntervalSeconds: envObj.SESSION_RENEWAL_INTERVAL_SECONDS,
+      nowFn: options.nowFn,
     });
-  }
-  if (err.code === "23503") {
-    // Foreign key violation
-    return res.status(400).json({
-      success: false,
-      message: "Referenced related resource does not exist or cannot be modified.",
-    });
-  }
-  if (err.code === "23514") {
-    // Check violation
-    return res.status(400).json({
-      success: false,
-      message: "Data validation error.",
-    });
-  }
-  if (err.code === "22P02") {
-    // Invalid text representation (e.g. invalid UUID format)
-    return res.status(400).json({
-      success: false,
-      message: "Invalid ID or input format.",
-    });
-  }
-
-  const statusCode = err.statusCode || err.status || 500;
-  res.status(statusCode).json({
-    success: false,
-    message:
-      env.NODE_ENV === "production" && statusCode === 500
-        ? "Something went wrong!"
-        : err.message,
+  const appSessionMiddleware = createSessionAuthMiddleware({
+    sessionAuthService: appSessionAuthService,
+    userRepository: options.userRepository,
+    envObj,
+    hmacSecret,
   });
-});
+  const appCsrfProtection = createCsrfMiddleware({ envObj, hmacSecret });
+  const appGroupCsrfProtection = createGroupCsrfMiddleware({
+    envObj,
+    hmacSecret,
+    sessionAuthService: appSessionAuthService,
+  });
+  const appSessionAuthController = createSessionAuthController({
+    sessionAuthService: appSessionAuthService,
+    userRepository: options.userRepository,
+    authSessionRepository: appAuthSessionRepo,
+    sessionStore: appSessionStore,
+    getDb: options.getDb,
+    envObj,
+    hmacSecret,
+  });
 
+  // Expose per-app opaque middlewares cleanly for modular route mounting & integration tests
+  app.locals.sessionAuth = appSessionMiddleware;
+  app.locals.csrfProtection = appCsrfProtection;
+  app.locals.groupCsrfProtection = appGroupCsrfProtection;
+
+  // Enforce non-browser barrier before global CORS on desktop endpoints (never emits CORS allow headers)
+  app.use("/api/auth/desktop", (req, res, next) => {
+    if (req.method === "OPTIONS" || hasForbiddenBrowserHeaders(req.headers)) {
+      return res.status(403).json({
+        success: false,
+        code: "DESKTOP_BROWSER_ORIGIN_FORBIDDEN",
+        message: "Desktop login endpoint does not accept browser-origin requests.",
+      });
+    }
+    return next();
+  });
+
+  app.use(cors(createCorsOptions(envObj)));
+  app.use(express.json());
+  app.use(cookieParser());
+
+  // Liveness endpoint (safe, zero credential/internal exposure)
+  const { APP_NAME: appDisplayName } = getBranding(envObj);
+  app.get("/health", (req, res) => {
+    res.status(200).json({
+      success: true,
+      status: "ok",
+      message: `${appDisplayName || APP_NAME} API is running!`,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Readiness endpoint checking database connectivity without leaking credentials or stack traces
+  app.get("/health/ready", async (req, res) => {
+    try {
+      const pool = resolvePool();
+      await pool.query("SELECT 1;");
+      res.status(200).json({
+        success: true,
+        status: "ready",
+        database: "connected",
+        timestamp: new Date().toISOString(),
+      });
+    } catch {
+      res.status(503).json({
+        success: false,
+        status: "degraded",
+        database: "unavailable",
+        timestamp: new Date().toISOString(),
+      });
+    }
+  });
+
+  // Mount Routes
+  app.use(
+    "/api/auth",
+    limiters.authLimiter,
+    createAuthRouter(limiters, {
+      sessionAuth: appSessionMiddleware.sessionAuth,
+      csrfProtection: appCsrfProtection,
+      groupCsrfProtection: appGroupCsrfProtection,
+      sessionAuthController: appSessionAuthController,
+    })
+  );
+  app.use("/api/session", createSessionRouter(limiters));
+  app.use("/api/user", limiters.apiLimiter, userRoutes);
+  app.use("/api/admin", limiters.apiLimiter, createAdminRouter(limiters));
+  app.use("/api/general", limiters.apiLimiter, generalRoutes);
+  app.use("/api/streak", limiters.apiLimiter, streakRoutes);
+  app.use("/api/notes", limiters.apiLimiter, notesRoutes);
+  app.use("/api/goal", limiters.apiLimiter, goalRoutes);
+  app.use("/api/task", limiters.apiLimiter, taskRoutes);
+  app.use("/api/planner", limiters.apiLimiter, plannerRoutes);
+  app.use("/api/schedule-block", limiters.apiLimiter, scheduleRoutes);
+  app.use("/api/schedule-blocks", limiters.apiLimiter, scheduleRoutes);
+  app.use("/api/task-occurrences", limiters.apiLimiter, taskOccurrenceRoutes);
+  app.use("/api/routines", limiters.apiLimiter, routineRoutes);
+  app.use("/api/routine", limiters.apiLimiter, routineRoutes);
+
+  if (typeof options.registerExtraRoutes === "function") {
+    options.registerExtraRoutes(app, {
+      sessionAuth: appSessionMiddleware,
+      csrfProtection: appCsrfProtection,
+    });
+  }
+
+  // 404 handler for unmatched routes
+  app.use((req, res) => {
+    res.status(404).json({
+      success: false,
+      message: "Route not found.",
+    });
+  });
+
+  app.use(createErrorHandler(envObj));
+
+  return app;
+}
+
+const app = createApp();
 export default app;

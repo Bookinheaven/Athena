@@ -27,12 +27,13 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { APP_CONFIG } from "@/config/branding";
 
 const WORKSPACE_MODES = [
   {
     id: "standard",
     name: "Standard",
-    description: "Athena's recommended workspace",
+    description: `${APP_CONFIG.shortName}'s recommended workspace`,
     icon: Sparkles,
   },
   {

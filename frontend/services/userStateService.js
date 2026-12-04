@@ -1,5 +1,15 @@
 import { usePlannerStore } from "../src/stores/plannerStore.js";
 
+const transientCacheCleaners = new Set();
+
+export const registerTransientCacheCleaner = (cleaner) => {
+  if (typeof cleaner !== "function") return () => {};
+  transientCacheCleaners.add(cleaner);
+  return () => {
+    transientCacheCleaners.delete(cleaner);
+  };
+};
+
 export const normalizeUser = (user) => {
   if (!user) return null;
   const id = user.id || user._id;
@@ -14,6 +24,14 @@ export const normalizeUser = (user) => {
 };
 
 export const clearUserTransientState = () => {
+  for (const cleaner of transientCacheCleaners) {
+    try {
+      cleaner();
+    } catch {
+      // ignore cleaner errors
+    }
+  }
+
   if (typeof window === "undefined") return;
   try {
     const keysToRemove = [];

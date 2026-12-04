@@ -1,6 +1,6 @@
 # Security
 
-Athena implements defensive engineering across authentication, input sanitization, multi-tenant isolation, and database access.
+The platform implements defensive engineering across authentication, input sanitization, multi-tenant isolation, and database access.
 
 ---
 

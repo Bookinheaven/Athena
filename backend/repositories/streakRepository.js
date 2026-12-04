@@ -30,10 +30,10 @@ export function toDomainStreak(row) {
 }
 
 class StreakRepository {
-  async findByUserId(userId) {
+  async findByUserId(userId, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return null;
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(streaks)
@@ -42,10 +42,10 @@ class StreakRepository {
     return toDomainStreak(rows[0]);
   }
 
-  async createForUser(userId, data = {}) {
+  async createForUser(userId, data = {}, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return null;
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .insert(streaks)
       .values({
@@ -69,7 +69,7 @@ class StreakRepository {
     if (rows.length > 0) {
       return toDomainStreak(rows[0]);
     }
-    return this.findByUserId(userId);
+    return this.findByUserId(userId, dbClient);
   }
 
   async update(userId, data) {

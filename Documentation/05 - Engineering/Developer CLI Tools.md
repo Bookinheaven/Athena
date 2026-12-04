@@ -6,7 +6,7 @@
 
 ## Overview
 
-Athena provides isolated command-line utilities to manage administrative permissions directly against the configured PostgreSQL database without exposing public API endpoints or modifying application-level auth middleware.
+The platform provides isolated command-line utilities to manage administrative permissions directly against the configured PostgreSQL database without exposing public API endpoints or modifying application-level auth middleware.
 
 These commands run within the `backend/` directory using npm scripts and interact directly with the `users` table via parameterized queries.
 

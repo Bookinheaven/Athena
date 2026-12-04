@@ -1,6 +1,6 @@
 # Planner
 
-The Planner (`/planner`) is Athena’s central organization and date-triage workstation. It allows users to manage unassigned tasks, schedule work across upcoming days, and access scratchpad notes.
+The Planner (`/planner`) is the platform's central organization and date-triage workstation. It allows users to manage unassigned tasks, schedule work across upcoming days, and access scratchpad notes.
 
 ---
 

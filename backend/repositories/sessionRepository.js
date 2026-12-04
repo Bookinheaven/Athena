@@ -13,6 +13,11 @@ import { normalizeUserId } from "./userRepository.js";
 import { normalizeTaskId } from "./taskRepository.js";
 import { normalizeBlockId } from "./scheduleBlockRepository.js";
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const DEFAULT_HYDRATION_BATCH_SIZE = 50;
+export const MAX_HYDRATION_BATCH_SIZE = 100;
+export const DEFAULT_HISTORY_LIMIT = 20;
+export const DEFAULT_SESSIONS_PAGE_LIMIT = 50;
+export const MAX_HISTORY_LIMIT = 100;
 
 export function normalizeSessionId(id) {
   if (!id) return null;
@@ -21,40 +26,75 @@ export function normalizeSessionId(id) {
   return null;
 }
 
-/**
- * Hydrates a session header row with its relational child records
- */
-async function hydrateSession(db, sessionRow) {
-  if (!sessionRow) return null;
-  const sId = sessionRow.id;
+function chunkArray(items, chunkSize) {
+  const cleanSize = Math.max(1, Math.min(MAX_HYDRATION_BATCH_SIZE, Number(chunkSize) || DEFAULT_HYDRATION_BATCH_SIZE));
+  const chunks = [];
+  for (let i = 0; i < items.length; i += cleanSize) {
+    chunks.push(items.slice(i, i + cleanSize));
+  }
+  return chunks;
+}
 
-  const [tasksRows, segmentsRows, pausesRows, feedbackRows] = await Promise.all([
-    db
-      .select()
-      .from(sessionTasks)
-      .where(eq(sessionTasks.sessionId, sId))
-      .orderBy(asc(sessionTasks.sortOrder)),
-    db
-      .select()
-      .from(sessionSegments)
-      .where(eq(sessionSegments.sessionId, sId))
-      .orderBy(asc(sessionSegments.segmentIndex)),
-    db
-      .select()
-      .from(sessionPauseEvents)
-      .where(eq(sessionPauseEvents.sessionId, sId))
-      .orderBy(asc(sessionPauseEvents.startTime)),
-    db
-      .select()
-      .from(sessionFeedback)
-      .where(eq(sessionFeedback.sessionId, sId))
-      .limit(1),
-  ]);
+export function parsePaginationParams(
+  query = {},
+  { defaultLimit = DEFAULT_HISTORY_LIMIT, maxLimit = MAX_HISTORY_LIMIT } = {}
+) {
+  const parsedPage = Number.parseInt(query?.page, 10);
+  const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
+
+  const parsedLimit = Number.parseInt(query?.limit, 10);
+  const effectiveDefault = Math.min(maxLimit, Math.max(1, defaultLimit));
+  const limit =
+    Number.isFinite(parsedLimit) && parsedLimit >= 1
+      ? Math.min(maxLimit, parsedLimit)
+      : effectiveDefault;
+
+  return {
+    page,
+    limit,
+    skip: (page - 1) * limit,
+  };
+}
+
+function groupRowsBySessionId(rows) {
+  const grouped = new Map();
+  for (const row of rows) {
+    const sid = row.sessionId;
+    if (!sid) continue;
+    let bucket = grouped.get(sid);
+    if (!bucket) {
+      bucket = [];
+      grouped.set(sid, bucket);
+    }
+    bucket.push(row);
+  }
+  return grouped;
+}
+
+function assembleHydratedSession(
+  sessionRow,
+  {
+    tasksBySession,
+    segmentsBySession,
+    pausesBySession,
+    feedbackBySession,
+    scheduleBlocksById,
+    routineStepsById,
+    routineOccurrencesById,
+  }
+) {
+  const sId = sessionRow.id;
+  const tasksRows = tasksBySession.get(sId) || [];
+  const segmentsRows = segmentsBySession.get(sId) || [];
+  const pausesRows = pausesBySession.get(sId) || [];
+  const fb = feedbackBySession.get(sId) || null;
 
   const clientSessionId = sessionRow.clientSessionId || sessionRow.client_session_id;
   const scheduleBlockId = sessionRow.scheduleBlockId || sessionRow.schedule_block_id;
-  const routineOccurrenceId = sessionRow.routineOccurrenceId || sessionRow.routine_occurrence_id || null;
-  const routineStepOccurrenceId = sessionRow.routineStepOccurrenceId || sessionRow.routine_step_occurrence_id || null;
+  const routineOccurrenceId =
+    sessionRow.routineOccurrenceId || sessionRow.routine_occurrence_id || null;
+  const routineStepOccurrenceId =
+    sessionRow.routineStepOccurrenceId || sessionRow.routine_step_occurrence_id || null;
   const rawSchedDate = sessionRow.snapshotScheduleDate || sessionRow.snapshot_schedule_date;
   const pDate = rawSchedDate instanceof Date
     ? rawSchedDate.toISOString().slice(0, 10)
@@ -70,16 +110,21 @@ async function hydrateSession(db, sessionRow) {
     sessionRow.snapshot_schedule_duration_minutes !== undefined
   );
 
-  let durationMinutes = sessionRow.snapshotScheduleDurationMinutes ?? sessionRow.snapshot_schedule_duration_minutes ?? null;
-  let startTime = sessionRow.snapshotScheduleStartTime || sessionRow.snapshot_schedule_start_time || null;
-  let endTime = sessionRow.snapshotScheduleEndTime || sessionRow.snapshot_schedule_end_time || null;
+  let durationMinutes =
+    sessionRow.snapshotScheduleDurationMinutes ??
+    sessionRow.snapshot_schedule_duration_minutes ??
+    null;
+  let startTime =
+    sessionRow.snapshotScheduleStartTime || sessionRow.snapshot_schedule_start_time || null;
+  let endTime =
+    sessionRow.snapshotScheduleEndTime || sessionRow.snapshot_schedule_end_time || null;
 
   if (scheduleBlockId && (!durationMinutes || durationMinutes === 0)) {
-    const blk = await db.select().from(scheduleBlocks).where(eq(scheduleBlocks.id, scheduleBlockId)).limit(1);
-    if (blk[0]) {
-      durationMinutes = blk[0].durationMinutes ?? durationMinutes ?? 0;
-      if (!startTime) startTime = blk[0].startTime;
-      if (!endTime) endTime = blk[0].endTime;
+    const blk = scheduleBlocksById.get(scheduleBlockId);
+    if (blk) {
+      durationMinutes = blk.durationMinutes ?? durationMinutes ?? 0;
+      if (!startTime) startTime = blk.startTime;
+      if (!endTime) endTime = blk.endTime;
     }
   }
 
@@ -93,7 +138,6 @@ async function hydrateSession(db, sessionRow) {
       }
     : null;
 
-  const fb = feedbackRows[0];
   const feedbackObj = fb
     ? {
         mood: fb.moodRating,
@@ -106,28 +150,12 @@ async function hydrateSession(db, sessionRow) {
       }
     : null;
 
-  let routineTitle = null;
-  let routineStepTitle = null;
-  if (routineStepOccurrenceId) {
-    try {
-      const stepRow = await db
-        .select({ title: routineStepOccurrences.title })
-        .from(routineStepOccurrences)
-        .where(eq(routineStepOccurrences.id, routineStepOccurrenceId))
-        .limit(1);
-      if (stepRow[0]) routineStepTitle = stepRow[0].title;
-    } catch (_) {}
-  }
-  if (routineOccurrenceId) {
-    try {
-      const occRow = await db
-        .select({ snapshotTitle: routineOccurrences.snapshotTitle })
-        .from(routineOccurrences)
-        .where(eq(routineOccurrences.id, routineOccurrenceId))
-        .limit(1);
-      if (occRow[0]) routineTitle = occRow[0].snapshotTitle;
-    } catch (_) {}
-  }
+  const routineTitle = routineOccurrenceId
+    ? routineOccurrencesById.get(routineOccurrenceId)?.snapshotTitle ?? null
+    : null;
+  const routineStepTitle = routineStepOccurrenceId
+    ? routineStepsById.get(routineStepOccurrenceId)?.title ?? null
+    : null;
 
   return {
     id: sessionRow.id,
@@ -157,9 +185,12 @@ async function hydrateSession(db, sessionRow) {
     updatedAt: sessionRow.updatedAt || sessionRow.updated_at,
     sessionStats: {
       pauseCount: sessionRow.pauseCount ?? sessionRow.pause_count ?? pausesRows.length,
-      totalPauseDuration: sessionRow.totalPauseDurationSeconds ?? sessionRow.total_pause_duration_seconds ?? 0,
-      focusSegmentsCompleted: sessionRow.focusSegmentsCompleted ?? sessionRow.focus_segments_completed ?? 0,
-      breakSegmentsCompleted: sessionRow.breakSegmentsCompleted ?? sessionRow.break_segments_completed ?? 0,
+      totalPauseDuration:
+        sessionRow.totalPauseDurationSeconds ?? sessionRow.total_pause_duration_seconds ?? 0,
+      focusSegmentsCompleted:
+        sessionRow.focusSegmentsCompleted ?? sessionRow.focus_segments_completed ?? 0,
+      breakSegmentsCompleted:
+        sessionRow.breakSegmentsCompleted ?? sessionRow.break_segments_completed ?? 0,
       interruptions: sessionRow.interruptions ?? 0,
     },
     taskIds: tasksRows.map((t) => t.taskId),
@@ -193,9 +224,154 @@ async function hydrateSession(db, sessionRow) {
     })),
     sessionFeedback: feedbackObj,
     feedback: feedbackObj,
-    createdAt: sessionRow.createdAt || sessionRow.created_at,
-    updatedAt: sessionRow.updatedAt || sessionRow.updated_at,
   };
+}
+
+/**
+ * Batch-hydrates an array of session header rows using bounded `inArray` child queries
+ * instead of per-session sequential queries.
+ */
+async function hydrateSessions(db, sessionRows = [], options = {}) {
+  if (!Array.isArray(sessionRows) || sessionRows.length === 0) {
+    return [];
+  }
+
+  const batchSize = options.batchSize || DEFAULT_HYDRATION_BATCH_SIZE;
+  const sessionIds = sessionRows.map((r) => r?.id).filter(Boolean);
+  if (sessionIds.length === 0) {
+    return [];
+  }
+
+  const allTasks = [];
+  const allSegments = [];
+  const allPauses = [];
+  const allFeedback = [];
+
+  for (const chunkIds of chunkArray(sessionIds, batchSize)) {
+    const [tasksRows, segmentsRows, pausesRows, feedbackRows] = await Promise.all([
+      db
+        .select()
+        .from(sessionTasks)
+        .where(inArray(sessionTasks.sessionId, chunkIds))
+        .orderBy(asc(sessionTasks.sortOrder)),
+      db
+        .select()
+        .from(sessionSegments)
+        .where(inArray(sessionSegments.sessionId, chunkIds))
+        .orderBy(asc(sessionSegments.segmentIndex)),
+      db
+        .select()
+        .from(sessionPauseEvents)
+        .where(inArray(sessionPauseEvents.sessionId, chunkIds))
+        .orderBy(asc(sessionPauseEvents.startTime)),
+      db
+        .select()
+        .from(sessionFeedback)
+        .where(inArray(sessionFeedback.sessionId, chunkIds))
+        .orderBy(asc(sessionFeedback.id)),
+    ]);
+
+    if (tasksRows?.length) allTasks.push(...tasksRows);
+    if (segmentsRows?.length) allSegments.push(...segmentsRows);
+    if (pausesRows?.length) allPauses.push(...pausesRows);
+    if (feedbackRows?.length) allFeedback.push(...feedbackRows);
+  }
+
+  const fallbackScheduleBlockIds = new Set();
+  const routineStepIds = new Set();
+  const routineOccIds = new Set();
+
+  for (const row of sessionRows) {
+    const sbId = row.scheduleBlockId || row.schedule_block_id;
+    const durationMinutes =
+      row.snapshotScheduleDurationMinutes ?? row.snapshot_schedule_duration_minutes ?? null;
+    if (sbId && (!durationMinutes || durationMinutes === 0)) {
+      fallbackScheduleBlockIds.add(sbId);
+    }
+
+    const stepId = row.routineStepOccurrenceId || row.routine_step_occurrence_id || null;
+    if (stepId) routineStepIds.add(stepId);
+
+    const occId = row.routineOccurrenceId || row.routine_occurrence_id || null;
+    if (occId) routineOccIds.add(occId);
+  }
+
+  const scheduleBlocksById = new Map();
+  if (fallbackScheduleBlockIds.size > 0) {
+    for (const chunkIds of chunkArray(Array.from(fallbackScheduleBlockIds), batchSize)) {
+      const rows = await db
+        .select()
+        .from(scheduleBlocks)
+        .where(inArray(scheduleBlocks.id, chunkIds));
+      for (const blk of rows || []) {
+        scheduleBlocksById.set(blk.id, blk);
+      }
+    }
+  }
+
+  const routineStepsById = new Map();
+  if (routineStepIds.size > 0) {
+    for (const chunkIds of chunkArray(Array.from(routineStepIds), batchSize)) {
+      try {
+        const rows = await db
+          .select({ id: routineStepOccurrences.id, title: routineStepOccurrences.title })
+          .from(routineStepOccurrences)
+          .where(inArray(routineStepOccurrences.id, chunkIds));
+        for (const stepRow of rows || []) {
+          routineStepsById.set(stepRow.id, stepRow);
+        }
+      } catch (_) {}
+    }
+  }
+
+  const routineOccurrencesById = new Map();
+  if (routineOccIds.size > 0) {
+    for (const chunkIds of chunkArray(Array.from(routineOccIds), batchSize)) {
+      try {
+        const rows = await db
+          .select({
+            id: routineOccurrences.id,
+            snapshotTitle: routineOccurrences.snapshotTitle,
+          })
+          .from(routineOccurrences)
+          .where(inArray(routineOccurrences.id, chunkIds));
+        for (const occRow of rows || []) {
+          routineOccurrencesById.set(occRow.id, occRow);
+        }
+      } catch (_) {}
+    }
+  }
+
+  const tasksBySession = groupRowsBySessionId(allTasks);
+  const segmentsBySession = groupRowsBySessionId(allSegments);
+  const pausesBySession = groupRowsBySessionId(allPauses);
+  const feedbackBySession = new Map();
+  for (const fb of allFeedback) {
+    if (fb?.sessionId && !feedbackBySession.has(fb.sessionId)) {
+      feedbackBySession.set(fb.sessionId, fb);
+    }
+  }
+
+  return sessionRows.map((row) =>
+    assembleHydratedSession(row, {
+      tasksBySession,
+      segmentsBySession,
+      pausesBySession,
+      feedbackBySession,
+      scheduleBlocksById,
+      routineStepsById,
+      routineOccurrencesById,
+    })
+  );
+}
+
+/**
+ * Hydrates a single session header row via the shared batch hydrator.
+ */
+async function hydrateSession(db, sessionRow) {
+  if (!sessionRow) return null;
+  const hydrated = await hydrateSessions(db, [sessionRow]);
+  return hydrated[0] || null;
 }
 
 class SessionRepository {
@@ -246,28 +422,88 @@ class SessionRepository {
     return hydrateSession(db, rows[0]);
   }
 
-  async findUserSessions(userId) {
+  async findUserSessions(userId, options = {}) {
     const cleanUserId = normalizeUserId(userId);
-    if (!cleanUserId) return [];
+    const shouldPaginate = Boolean(
+      options &&
+        (options.paginate === true ||
+          options.page !== undefined ||
+          options.limit !== undefined)
+    );
+
+    if (!cleanUserId) {
+      if (shouldPaginate) {
+        return {
+          sessions: [],
+          pagination: {
+            page: 1,
+            limit: DEFAULT_SESSIONS_PAGE_LIMIT,
+            total: 0,
+            totalPages: 1,
+            hasNextPage: false,
+            hasPrevPage: false,
+          },
+        };
+      }
+      return [];
+    }
+
     const db = getDrizzleDb();
+
+    if (shouldPaginate) {
+      const { page, limit, skip } = parsePaginationParams(options, {
+        defaultLimit: options.defaultLimit || DEFAULT_SESSIONS_PAGE_LIMIT,
+        maxLimit: options.maxLimit || MAX_HISTORY_LIMIT,
+      });
+
+      const whereClause = eq(sessions.userId, cleanUserId);
+      const [rows, countRes] = await Promise.all([
+        db
+          .select()
+          .from(sessions)
+          .where(whereClause)
+          .orderBy(desc(sessions.createdAt), desc(sessions.id))
+          .offset(skip)
+          .limit(limit),
+        db
+          .select({ count: sql`count(*)` })
+          .from(sessions)
+          .where(whereClause),
+      ]);
+
+      const total = Number(countRes[0]?.count) || 0;
+      const totalPages = Math.ceil(total / limit) || 1;
+      const hydratedSessions = await hydrateSessions(db, rows, {
+        batchSize: options.batchSize,
+      });
+
+      return {
+        sessions: hydratedSessions,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages,
+          hasNextPage: page < totalPages,
+          hasPrevPage: page > 1,
+        },
+      };
+    }
+
     const rows = await db
       .select()
       .from(sessions)
       .where(eq(sessions.userId, cleanUserId))
-      .orderBy(desc(sessions.createdAt));
+      .orderBy(desc(sessions.createdAt), desc(sessions.id));
 
-    const hydrated = [];
-    for (const r of rows) {
-      hydrated.push(await hydrateSession(db, r));
-    }
-    return hydrated;
+    return hydrateSessions(db, rows, { batchSize: options.batchSize });
   }
 
-  async findUserSessionsInDateRange(userId, startDate, endDate) {
+  async findUserSessionsInDateRange(userId, startDate, endDate, options = {}) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return [];
     const db = getDrizzleDb();
-    const rows = await db
+    let baseQuery = db
       .select()
       .from(sessions)
       .where(
@@ -277,13 +513,124 @@ class SessionRepository {
           lt(sessions.createdAt, new Date(endDate))
         )
       )
-      .orderBy(desc(sessions.createdAt));
+      .orderBy(desc(sessions.createdAt), desc(sessions.id));
 
-    const hydrated = [];
-    for (const r of rows) {
-      hydrated.push(await hydrateSession(db, r));
+    if (options.limit !== undefined || options.page !== undefined) {
+      const { limit, skip } = parsePaginationParams(options, {
+        defaultLimit: DEFAULT_SESSIONS_PAGE_LIMIT,
+        maxLimit: options.maxLimit || MAX_HISTORY_LIMIT,
+      });
+      baseQuery = baseQuery.offset(skip).limit(limit);
     }
-    return hydrated;
+
+    const rows = await baseQuery;
+    return hydrateSessions(db, rows, { batchSize: options.batchSize });
+  }
+
+  /**
+   * Lightweight batch aggregation returning dashboard/insights summaries across a user's
+   * history without hydrating pause events, schedule blocks, routine occurrences, or raw arrays.
+   */
+  async findUserSessionDashboardSummaries(userId, options = {}) {
+    const cleanUserId = normalizeUserId(userId);
+    if (!cleanUserId) return [];
+
+    const db = getDrizzleDb();
+    const headerRows = await db
+      .select({
+        id: sessions.id,
+        title: sessions.title,
+        createdAt: sessions.createdAt,
+        endedAt: sessions.endedAt,
+        status: sessions.status,
+        plannedDurationSeconds: sessions.plannedDurationSeconds,
+        durationSeconds: sessions.durationSeconds,
+      })
+      .from(sessions)
+      .where(eq(sessions.userId, cleanUserId))
+      .orderBy(desc(sessions.createdAt), desc(sessions.id));
+
+    if (headerRows.length === 0) {
+      return [];
+    }
+
+    const sessionIds = headerRows.map((r) => r.id);
+    const batchSize = options.batchSize || MAX_HYDRATION_BATCH_SIZE;
+    const segmentStatsBySession = new Map();
+    const taskCountBySession = new Map();
+    const feedbackBySession = new Map();
+
+    for (const chunkIds of chunkArray(sessionIds, batchSize)) {
+      const [segAggRows, taskAggRows, feedbackRows] = await Promise.all([
+        db
+          .select({
+            sessionId: sessionSegments.sessionId,
+            actualFocusDuration: sql`COALESCE(SUM(CASE WHEN ${sessionSegments.type} = 'focus' THEN ${sessionSegments.totalDurationSeconds} ELSE 0 END), 0)::int`,
+            actualBreakDuration: sql`COALESCE(SUM(CASE WHEN ${sessionSegments.type} = 'break' THEN ${sessionSegments.totalDurationSeconds} ELSE 0 END), 0)::int`,
+            completedSegments: sql`COUNT(*) FILTER (WHERE ${sessionSegments.type} = 'focus' AND ${sessionSegments.completedAt} IS NOT NULL)::int`,
+            totalSegments: sql`COUNT(*) FILTER (WHERE ${sessionSegments.type} = 'focus')::int`,
+          })
+          .from(sessionSegments)
+          .where(inArray(sessionSegments.sessionId, chunkIds))
+          .groupBy(sessionSegments.sessionId),
+        db
+          .select({
+            sessionId: sessionTasks.sessionId,
+            todosTotal: sql`COUNT(*)::int`,
+          })
+          .from(sessionTasks)
+          .where(inArray(sessionTasks.sessionId, chunkIds))
+          .groupBy(sessionTasks.sessionId),
+        db
+          .select({
+            sessionId: sessionFeedback.sessionId,
+            moodRating: sessionFeedback.moodRating,
+            focusRating: sessionFeedback.focusRating,
+            distractionsNotes: sessionFeedback.distractionsNotes,
+          })
+          .from(sessionFeedback)
+          .where(inArray(sessionFeedback.sessionId, chunkIds)),
+      ]);
+
+      for (const row of segAggRows || []) {
+        segmentStatsBySession.set(row.sessionId, row);
+      }
+      for (const row of taskAggRows || []) {
+        taskCountBySession.set(row.sessionId, Number(row.todosTotal) || 0);
+      }
+      for (const fb of feedbackRows || []) {
+        feedbackBySession.set(fb.sessionId, fb);
+      }
+    }
+
+    return headerRows.map((s) => {
+      const seg = segmentStatsBySession.get(s.id);
+      const todoCount = taskCountBySession.get(s.id) || 0;
+      const fb = feedbackBySession.get(s.id);
+      const plannedDuration = s.plannedDurationSeconds ?? 1500;
+      const duration = s.durationSeconds ?? 0;
+
+      return {
+        _isDashboardSummary: true,
+        id: s.id,
+        title: s.title,
+        createdAt: s.createdAt,
+        endedAt: s.endedAt,
+        status: s.status,
+        isDone: plannedDuration == duration,
+        plannedFocusDuration: plannedDuration || 0,
+        plannedBreakDuration: 0,
+        actualFocusDuration: Number(seg?.actualFocusDuration) || 0,
+        actualBreakDuration: Number(seg?.actualBreakDuration) || 0,
+        completedSegments: Number(seg?.completedSegments) || 0,
+        totalSegments: Number(seg?.totalSegments) || 0,
+        todosCompleted: todoCount,
+        todosTotal: todoCount,
+        feedbackMood: fb?.moodRating ?? null,
+        feedbackFocus: fb?.focusRating ?? null,
+        feedbackDistractions: fb?.distractionsNotes || "",
+      };
+    });
   }
 
   async create(userId, payload, scheduleBlock = null) {
@@ -296,15 +643,30 @@ class SessionRepository {
     try {
       await client.query("BEGIN");
 
-      // 1. Abandon existing active sessions for this user
+      // Serialize concurrent session starts per user across serverless instances
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [cleanUserId]);
+
+      const clientSessionId = String(payload.sessionId || payload.clientSessionId);
+
+      // Idempotency check under advisory lock: if this exact active session already exists, return it without abandoning it
+      const existingSameRes = await client.query(
+        `SELECT * FROM sessions WHERE user_id = $1 AND client_session_id = $2 LIMIT 1`,
+        [cleanUserId, clientSessionId]
+      );
+      if (existingSameRes.rows[0] && existingSameRes.rows[0].status === "active") {
+        await client.query("COMMIT");
+        const db = getDrizzleDb();
+        return hydrateSession(db, existingSameRes.rows[0]);
+      }
+
+      // 1. Abandon any other existing active sessions for this user to uphold the single-active invariant
       await client.query(
         `UPDATE sessions
          SET status = 'completed', completion_type = 'abandoned', ended_at = NOW(), updated_at = NOW()
-         WHERE user_id = $1 AND status = 'active'`,
-        [cleanUserId]
+         WHERE user_id = $1 AND status = 'active' AND client_session_id != $2`,
+        [cleanUserId, clientSessionId]
       );
 
-      const clientSessionId = String(payload.sessionId || payload.clientSessionId);
       const title = (payload.title || (scheduleBlock ? "Focus Session" : "Untitled Work")).slice(0, 200);
       const sessionType = payload.sessionType === "task" ? "task" : (scheduleBlock ? "task" : "quick");
       const plannedDuration = Number(payload.plannedDuration) || 1500;
@@ -754,9 +1116,10 @@ class SessionRepository {
       };
     }
 
-    const page = Math.max(1, parseInt(query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 20));
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = parsePaginationParams(query, {
+      defaultLimit: DEFAULT_HISTORY_LIMIT,
+      maxLimit: MAX_HISTORY_LIMIT,
+    });
 
     const db = getDrizzleDb();
     const conditions = [eq(sessions.userId, cleanUserId)];
@@ -822,7 +1185,7 @@ class SessionRepository {
         .select()
         .from(sessions)
         .where(whereClause)
-        .orderBy(desc(sessions.startedAt), desc(sessions.createdAt))
+        .orderBy(desc(sessions.startedAt), desc(sessions.createdAt), desc(sessions.id))
         .offset(skip)
         .limit(limit),
       db
@@ -832,7 +1195,8 @@ class SessionRepository {
     ]);
 
     const total = Number(countRes[0]?.count) || 0;
-    const hydratedSessions = await Promise.all(rows.map((r) => hydrateSession(db, r)));
+    const totalPages = Math.ceil(total / limit) || 1;
+    const hydratedSessions = await hydrateSessions(db, rows);
 
     return {
       sessions: hydratedSessions,
@@ -840,8 +1204,8 @@ class SessionRepository {
         page,
         limit,
         total,
-        totalPages: Math.ceil(total / limit) || 1,
-        hasNextPage: page < Math.ceil(total / limit),
+        totalPages,
+        hasNextPage: page < totalPages,
         hasPrevPage: page > 1,
       },
     };

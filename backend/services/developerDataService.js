@@ -341,7 +341,7 @@ export default class DeveloperDataService {
     const allDevUsers = await db
       .select()
       .from(users)
-      .where(like(users.email, "%@athena.test"));
+      .where(like(users.email, "%@seed.example.test"));
 
     const datasetsMap = new Map();
     for (const user of allDevUsers) {
@@ -860,7 +860,7 @@ export default class DeveloperDataService {
       }
     }
 
-    // 5. Recompute canonical Athena streak state and daily stats
+    // 5. Recompute canonical streak state and daily stats
     try {
       await streakService.processDailyStreak(targetUser.id, new Date(), tz);
     } catch (err) {
@@ -1201,7 +1201,7 @@ export default class DeveloperDataService {
     const allDevUsers = await db
       .select()
       .from(users)
-      .where(like(users.email, `${datasetId}-dev-%@athena.test`));
+      .where(like(users.email, `${datasetId}-dev-%@seed.example.test`));
     const userIds = allDevUsers.map((u) => u.id);
 
     if (userIds.length === 0) {
@@ -1233,7 +1233,7 @@ export default class DeveloperDataService {
 
     for (let i = 1; i <= (parseInt(numUsers, 10) || 1); i++) {
       const paddedId = i.toString().padStart(3, "0");
-      const email = `${datasetId}-dev-${paddedId}@athena.test`;
+      const email = `${datasetId}-dev-${paddedId}@seed.example.test`;
       const username = `dev_${datasetId.replace(/-/g, "_")}_${paddedId}`;
       const fullName = `Dev User ${paddedId} (${profile.replace(/_/g, " ")})`;
       const password = "developerPassword123!";

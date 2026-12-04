@@ -1,6 +1,6 @@
 # Roadmap
 
-This document outlines development milestones across Athena, categorized into completed architecture, active stabilization, and future development phases.
+This document outlines development milestones across the platform, categorized into completed architecture, active stabilization, and future development phases.
 
 ---
 

@@ -29,12 +29,7 @@ export default function TodayRoutineItem({
   onStartFocusStep,
   initiallyExpanded = false,
 }) {
-  let navigate = null;
-  try {
-    navigate = useNavigate();
-  } catch {
-    navigate = null;
-  }
+  const navigate = useNavigate();
 
   const [isExpanded, setIsExpanded] = useState(initiallyExpanded);
   const [mutatingStepId, setMutatingStepId] = useState(null);

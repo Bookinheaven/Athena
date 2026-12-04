@@ -5,6 +5,7 @@ import sessionRepository from "../repositories/sessionRepository.js";
 import generateInsights from "../utils/generateInsights.js";
 import transformSessionForDashboard from "../utils/transformSessionForDashboard.js";
 import { getStartOfDay } from "../utils/streakHelpers.js";
+import { sendSafeError } from "../utils/httpError.js";
 
 class SessionController {
   async startSession(req, res) {
@@ -12,9 +13,10 @@ class SessionController {
       const session = await SessionService.start(req.user.id, req.body);
       res.status(201).json({ success: true, session });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController",
+        fallbackMessage: "Failed to process session request.",
       });
     }
   }
@@ -39,9 +41,10 @@ class SessionController {
 
       res.json({ success: true, session });
     } catch (err) {
-      res.status(400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController.updateSession",
+        fallbackMessage: "Failed to update session.",
       });
     }
   }
@@ -55,9 +58,10 @@ class SessionController {
       });
       res.json({ success: true, session });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController",
+        fallbackMessage: "Failed to process session request.",
       });
     }
   }
@@ -76,9 +80,10 @@ class SessionController {
       });
       res.json({ success: true, session });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController",
+        fallbackMessage: "Failed to process session request.",
       });
     }
   }
@@ -97,9 +102,10 @@ class SessionController {
       });
       res.json({ success: true, session });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController",
+        fallbackMessage: "Failed to process session request.",
       });
     }
   }
@@ -110,10 +116,9 @@ class SessionController {
       const session = await SessionService.activeSessions(userId);
       res.status(200).json(session);
     } catch (error) {
-      console.error("Error in getCurrentSession:", error);
-      res.status(500).json({
-        message: "Server error while fetching active session.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getActiveSession",
+        fallbackMessage: "Server error while fetching active session.",
       });
     }
   }
@@ -121,13 +126,12 @@ class SessionController {
   async getSessions(req, res) {
     try {
       const userId = req.user.id;
-      const sessions = await SessionService.sessions(userId);
-      res.status(200).json(sessions);
+      const result = await SessionService.sessions(userId, req.query || {});
+      res.status(200).json({ success: true, ...result });
     } catch (error) {
-      console.error("Error in getSessions:", error);
-      res.status(500).json({
-        message: "Server error while fetching sessions.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getSessions",
+        fallbackMessage: "Server error while fetching sessions.",
       });
     }
   }
@@ -139,11 +143,9 @@ class SessionController {
       const history = await SessionService.history(userId, { ...req.query, timezone });
       res.status(200).json({ success: true, ...history });
     } catch (error) {
-      console.error("Error in getHistory:", error);
-      res.status(500).json({
-        success: false,
-        message: "Server error while fetching session history.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getHistory",
+        fallbackMessage: "Server error while fetching session history.",
       });
     }
   }
@@ -186,10 +188,9 @@ class SessionController {
       output.longest_focus = maxDuration;
       res.status(200).json({ insights: output });
     } catch (error) {
-      console.error(error);
-      res.status(500).json({
-        message: "Server error while generating Todays Insights.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getTodaysInsights",
+        fallbackMessage: "Server error while generating today's insights.",
       });
     }
   }
@@ -198,15 +199,15 @@ class SessionController {
     try {
       const userId = req.user?.id;
       if (!userId) return res.status(404).json({ message: "user not found" });
-      const allSessions = await sessionRepository.findUserSessions(userId);
-      const insights = await generateInsights(userId, allSessions);
-      const recentSessions = allSessions.map(transformSessionForDashboard);
+      const summaries = await SessionService.getInsights(userId);
+      const insights = await generateInsights(userId, summaries);
+      const recentLimit = Math.min(100, Math.max(1, parseInt(req.query?.limit, 10) || 50));
+      const recentSessions = summaries.slice(0, recentLimit).map(transformSessionForDashboard);
       res.status(200).json({ insights, recentSessions });
     } catch (error) {
-      console.error("Error in getInsights:", error);
-      res.status(500).json({
-        message: "Server error while generating insights.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getInsights",
+        fallbackMessage: "Server error while generating insights.",
       });
     }
   }

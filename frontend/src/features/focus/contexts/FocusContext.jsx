@@ -4,6 +4,7 @@ import { useFocusSettings } from '../hooks/useFocusSettings.js';
 import { useFocusRuntime } from '../hooks/useFocusRuntime.js';
 import { PHASES } from '../runtime/constants.js';
 import sessionService from '@services/sessionService.js';
+import { APP_EVENTS } from '@/config/events';
 
 const FocusContext = createContext(null);
 
@@ -88,7 +89,7 @@ export function FocusProvider({ children, initialContext }) {
           });
           try {
             window.dispatchEvent(
-              new CustomEvent('athena:tasks-changed', {
+              new CustomEvent(APP_EVENTS.TASKS_CHANGED, {
                 detail: {
                   taskOutcome: sessionReview.taskOutcome,
                   taskOutcomes: sessionReview.taskOutcomes,
@@ -96,7 +97,7 @@ export function FocusProvider({ children, initialContext }) {
               })
             );
             window.dispatchEvent(
-              new CustomEvent('athena:routines-changed', {
+              new CustomEvent(APP_EVENTS.ROUTINES_CHANGED, {
                 detail: {
                   routineStepOutcome: sessionReview.routineStepOutcome || sessionReview.taskOutcome,
                 },

@@ -14,38 +14,12 @@ import {
   toStartOfDayUTC,
 } from "../utils/dateUtils.js";
 
-const startLocks = new Map();
-
 class SessionService {
   async start(userId, payload) {
-    const userKey = userId?.toString ? userId.toString() : String(userId);
-    let wasConcurrent = false;
-    while (startLocks.has(userKey)) {
-      wasConcurrent = true;
-      try {
-        await startLocks.get(userKey);
-      } catch {
-        break;
-      }
-    }
-
-    let releaseLock;
-    const lockPromise = new Promise((resolve) => {
-      releaseLock = resolve;
-    });
-    startLocks.set(userKey, lockPromise);
-
-    try {
-      return await this._executeStart(userId, payload, wasConcurrent);
-    } finally {
-      releaseLock();
-      if (startLocks.get(userKey) === lockPromise) {
-        startLocks.delete(userKey);
-      }
-    }
+    return await this._executeStart(userId, payload);
   }
 
-  async _executeStart(userId, payload, wasConcurrent = false) {
+  async _executeStart(userId, payload) {
     const {
       sessionId,
       title,
@@ -195,14 +169,6 @@ class SessionService {
     // 1. If exact requested session already exists and is active, return it
     const oldSession = await this.getSession(userId, sessionId);
     if (oldSession && oldSession.status === "active") return oldSession;
-
-    // 2. Concurrency guard: if another start call was in flight concurrently for this user
-    if (wasConcurrent) {
-      const activeSession = await sessionRepository.findActiveSession(userId).catch(() => null);
-      if (activeSession) {
-        return activeSession;
-      }
-    }
 
     return await sessionRepository.create(
       userId,
@@ -585,9 +551,13 @@ class SessionService {
     return latest;
   }
 
-  async sessions(userId) {
+  async sessions(userId, query = {}) {
     if (!userId) throw new Error("User not found.");
-    return await sessionRepository.findUserSessions(userId);
+    return await sessionRepository.findUserSessions(userId, {
+      paginate: true,
+      page: query.page,
+      limit: query.limit,
+    });
   }
 
   async history(userId, query = {}) {
@@ -595,8 +565,9 @@ class SessionService {
     return await sessionRepository.findHistory(userId, query);
   }
 
-  async getInsights(userId, type = null) {
-    return {};
+  async getInsights(userId, options = {}) {
+    if (!userId) throw new Error("User not found.");
+    return await sessionRepository.findUserSessionDashboardSummaries(userId, options);
   }
 }
 

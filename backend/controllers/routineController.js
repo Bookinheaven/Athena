@@ -1,5 +1,6 @@
 import routineService from "../services/routineService.js";
 import streakService from "../services/streakService.js";
+import { sendSafeError } from "../utils/httpError.js";
 
 class RoutineController {
   async getRoutines(req, res) {
@@ -10,8 +11,10 @@ class RoutineController {
       });
       res.json(routines);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -20,8 +23,10 @@ class RoutineController {
       const routine = await routineService.getRoutineById(req.user.id, req.params.id);
       res.json(routine);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -34,8 +39,10 @@ class RoutineController {
       );
       res.status(201).json(routine);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -49,8 +56,10 @@ class RoutineController {
       );
       res.json(routine);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -65,8 +74,10 @@ class RoutineController {
       );
       res.json(routine);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -75,8 +86,10 @@ class RoutineController {
       await routineService.deleteRoutine(req.user.id, req.params.id, req.timezone);
       res.json({ success: true, message: "Routine deleted" });
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -89,8 +102,10 @@ class RoutineController {
       );
       res.json(occurrences);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -107,8 +122,10 @@ class RoutineController {
       );
       res.json(occurrences);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -131,8 +148,10 @@ class RoutineController {
 
       res.json(occurrence);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -152,8 +171,10 @@ class RoutineController {
 
       res.json(occurrence);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 
@@ -173,8 +194,10 @@ class RoutineController {
 
       res.json(occurrence);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ success: false, message: error.message });
+      sendSafeError(res, error, {
+        context: "RoutineController",
+        fallbackMessage: "Failed to process routine request.",
+      });
     }
   }
 }

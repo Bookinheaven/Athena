@@ -7,8 +7,9 @@ import LoadingSpinner from "@/components/LoadingSpinner/LoadingSpinner";
 
 const AccountSwitcherModal = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
-  const { savedAccounts, switchAccount, removeAccount, switching } = useMultiAccount();
+  const { user } = useAuth();
+  const { savedAccounts, persistentStorageAvailable, switchAccount, removeAccount, switching } =
+    useMultiAccount();
 
   if (!isOpen) return null;
 
@@ -25,7 +26,6 @@ const AccountSwitcherModal = ({ isOpen, onClose }) => {
       onClose();
       navigate("/dashboard");
     } else if (res?.requireLogin || !res?.success) {
-      await logout();
       onClose();
       navigate("/login", {
         state: {
@@ -37,8 +37,7 @@ const AccountSwitcherModal = ({ isOpen, onClose }) => {
     }
   };
 
-  const handleAddAccount = async () => {
-    await logout();
+  const handleAddAccount = () => {
     onClose();
     navigate("/login", {
       state: {
@@ -79,6 +78,11 @@ const AccountSwitcherModal = ({ isOpen, onClose }) => {
             </div>
 
             {/* Account List */}
+            {!persistentStorageAvailable && (
+              <div className="mx-3 mt-3 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-700 dark:text-amber-300">
+                Secure OS keyring encryption is unavailable on this system. Linked sessions are kept in memory only until the app closes.
+              </div>
+            )}
             <div className="p-3 max-h-72 overflow-y-auto space-y-1">
               {savedAccounts.length === 0 ? (
                 <div className="py-6 text-center text-xs text-neutral-500 dark:text-neutral-400">

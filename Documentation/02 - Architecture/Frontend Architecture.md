@@ -1,6 +1,6 @@
 # Frontend Architecture
 
-Athena's frontend is constructed with React 19 and bundled via Vite. It enforces strict separation between visual presentation, business domain hooks, and route-persistent runtime services.
+the platform's frontend is constructed with React 19 and bundled via Vite. It enforces strict separation between visual presentation, business domain hooks, and route-persistent runtime services.
 
 ---
 
@@ -30,11 +30,11 @@ frontend/src/
 
 ## Layout Hierarchy & Route Persistence
 
-A critical engineering achievement in Athena is the **Route-Persistent Execution Runtime**.
+A critical engineering achievement in the platform is the **Route-Persistent Execution Runtime**.
 
 In typical React applications, mounting a runtime inside a route page (e.g. `/focus-page`) causes the runtime, timers, and WebSockets to unmount whenever the user clicks to another tab (e.g. `/planner`).
 
-Athena solves this by embedding `FocusProvider` at the `UserLayout` level:
+The platform solves this by embedding `FocusProvider` at the `UserLayout` level:
 
 ```mermaid
 graph TD
@@ -64,7 +64,7 @@ The active focus timer, background interval, pause calculations, and uncommitted
 
 ## State Management Hierarchy
 
-Athena rejects monolithic global stores (e.g., global Redux) in favor of specialized, ownership-driven state tiers:
+The platform rejects monolithic global stores (e.g., global Redux) in favor of specialized, ownership-driven state tiers:
 
 ```mermaid
 graph TB

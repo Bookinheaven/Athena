@@ -55,7 +55,7 @@
 - [ ] Daily success / partial / neutral / failed states
 - [ ] Consistent timezone-based day handling
 - [ ] Daily task streaks
-- [ ] Overall Athena streak
+- [ ] Overall the platform streak
 - [ ] Longest streak
 - [ ] Streak calendar
 - [ ] Daily focus target

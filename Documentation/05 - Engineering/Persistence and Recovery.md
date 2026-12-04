@@ -1,6 +1,6 @@
 # Persistence and Recovery
 
-This document details how Athena guards against data loss across network disruptions, browser crashes, and route transitions.
+This document details how the platform guards against data loss across network disruptions, browser crashes, and route transitions.
 
 ---
 

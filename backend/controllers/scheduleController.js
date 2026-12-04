@@ -1,4 +1,5 @@
 import ScheduleService from "../services/scheduleService.js";
+import { sendSafeError } from "../utils/httpError.js";
 
 class ScheduleController {
   async createScheduleBlock(req, res) {
@@ -9,8 +10,10 @@ class ScheduleController {
       );
       res.status(201).json(block);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ message: error.message });
+      sendSafeError(res, error, {
+        context: "ScheduleController",
+        fallbackMessage: "Failed to process schedule request.",
+      });
     }
   }
 
@@ -22,8 +25,10 @@ class ScheduleController {
       );
       res.json(blocks);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ message: error.message });
+      sendSafeError(res, error, {
+        context: "ScheduleController",
+        fallbackMessage: "Failed to process schedule request.",
+      });
     }
   }
 
@@ -35,8 +40,10 @@ class ScheduleController {
       );
       res.json(block);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ message: error.message });
+      sendSafeError(res, error, {
+        context: "ScheduleController",
+        fallbackMessage: "Failed to process schedule request.",
+      });
     }
   }
 
@@ -49,8 +56,10 @@ class ScheduleController {
       );
       res.json(block);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ message: error.message });
+      sendSafeError(res, error, {
+        context: "ScheduleController",
+        fallbackMessage: "Failed to process schedule request.",
+      });
     }
   }
 
@@ -59,8 +68,10 @@ class ScheduleController {
       await ScheduleService.deleteScheduleBlock(req.user.id, req.params.id);
       res.json({ message: "Schedule block deleted" });
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ message: error.message });
+      sendSafeError(res, error, {
+        context: "ScheduleController",
+        fallbackMessage: "Failed to process schedule request.",
+      });
     }
   }
 
@@ -72,8 +83,10 @@ class ScheduleController {
       );
       res.json(alert);
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({ message: error.message });
+      sendSafeError(res, error, {
+        context: "ScheduleController",
+        fallbackMessage: "Failed to process schedule request.",
+      });
     }
   }
 }

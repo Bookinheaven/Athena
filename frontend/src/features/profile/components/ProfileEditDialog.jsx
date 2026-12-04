@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
 import userService from "@services/userService";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
+import { APP_CONFIG } from "@/config/branding";
 
 export const ProfileEditDialog = ({ isOpen, onClose, currentName, onUpdated }) => {
   const [fullName, setFullName] = useState(currentName || "");
@@ -69,7 +70,7 @@ export const ProfileEditDialog = ({ isOpen, onClose, currentName, onUpdated }) =
         <DialogHeader>
           <DialogTitle className="text-base font-semibold">Edit Profile</DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Update your public display name. This changes how you are addressed across Athena.
+            Update your public display name. This changes how you are addressed across {APP_CONFIG.shortName}.
           </DialogDescription>
         </DialogHeader>
 

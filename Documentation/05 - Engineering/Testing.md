@@ -1,6 +1,6 @@
 # Testing
 
-Athena enforces automated testing on core runtime components to guarantee drift-free timing and deterministic state transitions.
+The platform enforces automated testing on core runtime components to guarantee drift-free timing and deterministic state transitions.
 
 ---
 

@@ -1,10 +1,11 @@
 import express from "express";
 import scheduleController from "../controllers/scheduleController.js";
-import auth from "../middlewares/authMiddleware.js";
+import { appSessionAuth } from "../middlewares/sessionAuthMiddleware.js";
+import { appCsrfProtection } from "../middlewares/csrfMiddleware.js";
 
 const router = express.Router();
 
-router.use(auth);
+router.use(appSessionAuth, appCsrfProtection);
 
 router.get("/", scheduleController.getScheduleBlocks);
 router.get("/capacity", scheduleController.getCapacityAlert);

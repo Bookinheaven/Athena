@@ -21,8 +21,8 @@ export default function DailyProgress({
   const targetDate =
     adaptiveTarget?.evidence?.targetProductDate ||
     new Date().toISOString().slice(0, 10);
-  const dismissKey = `athena_dismiss_target_${targetDate}`;
-  const settledKey = `athena_target_settled_${targetDate}`;
+  const dismissKey = `app_dismiss_target_${targetDate}`;
+  const settledKey = `app_target_settled_${targetDate}`;
 
   const [adaptiveEnabled, setAdaptiveEnabled] = useState(true);
 
@@ -30,7 +30,7 @@ export default function DailyProgress({
     try {
       const dismissed = localStorage.getItem(dismissKey);
       const settled = localStorage.getItem(settledKey);
-      const enabled = localStorage.getItem("athena_adaptive_target_enabled");
+      const enabled = localStorage.getItem("app_adaptive_target_enabled");
       setIsDismissed(Boolean(dismissed));
       setIsSettled(Boolean(settled));
       if (enabled !== null) {

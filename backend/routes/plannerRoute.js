@@ -1,9 +1,9 @@
 import express from "express";
 import plannerController from "../controllers/plannerController.js";
-import auth from "../middlewares/authMiddleware.js";
+import { appSessionAuth } from "../middlewares/sessionAuthMiddleware.js";
 
 const router = express.Router();
 
-router.get("/", auth, plannerController.getPlannerData);
+router.get("/", appSessionAuth, plannerController.getPlannerData);
 
 export default router;

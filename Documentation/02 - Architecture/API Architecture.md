@@ -1,6 +1,6 @@
 # API Architecture
 
-Athena exposes a JSON RESTful HTTP API mounted under `/api`. Endpoints communicate via standard HTTP methods and JSON request/response bodies.
+The platform exposes a JSON RESTful HTTP API mounted under `/api`. Endpoints communicate via standard HTTP methods and JSON request/response bodies.
 
 ---
 

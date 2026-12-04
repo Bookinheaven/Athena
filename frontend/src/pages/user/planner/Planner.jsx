@@ -18,6 +18,7 @@ import {
 import { AlertCircle, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 import { Skeleton } from "@/components/ui/skeleton.jsx";
+import { APP_CONFIG } from "@/config/branding";
 
 export default function Planner() {
   const navigate = useNavigate();
@@ -73,7 +74,7 @@ export default function Planner() {
               Couldn't load planner
             </h2>
             <p className="text-sm text-muted-foreground">
-              An error occurred while connecting to Athena services.
+              An error occurred while connecting to {APP_CONFIG.shortName} services.
             </p>
           </div>
           <Button

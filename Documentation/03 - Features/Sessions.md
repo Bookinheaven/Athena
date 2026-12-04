@@ -55,6 +55,6 @@ graph TD
 
 ## Multiple Sessions on a Single Task
 
-Athena supports an arbitrary number of focus sessions on the same task. 
+The platform supports an arbitrary number of focus sessions on the same task. 
 - A task with `_id: "67a..."` can be linked across 10 distinct session documents.
 - Sessions do not overwrite task data; they accumulate independent execution histories.

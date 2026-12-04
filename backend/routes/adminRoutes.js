@@ -1,28 +1,38 @@
-import express from 'express';
-import AdminController from '../controllers/adminController.js';
-import { registerValidation } from '../middlewares/validation.js';
-import adminAuth from '../middlewares/adminMiddleware.js';
+import express from "express";
+import AdminController from "../controllers/adminController.js";
+import { adminCreateUserValidation } from "../middlewares/validation.js";
+import { appAdminAuth, appSessionAuth } from "../middlewares/sessionAuthMiddleware.js";
+import { appCsrfProtection } from "../middlewares/csrfMiddleware.js";
 
-const router = express.Router();
+const passThrough = (_req, _res, next) => next();
 
-// User
-router.get('/users', adminAuth, AdminController.getUsers);
-router.get('/users/:id', adminAuth, AdminController.getUserDetails);
-router.get('/users/:id/data', adminAuth, AdminController.getUserFullData);
-router.post('/add', adminAuth , AdminController.addUsers);
-router.post('/delete', adminAuth , AdminController.removeUsers);
-router.post('/update', adminAuth , AdminController.updateUser);
+export function createAdminRouter(limiters = {}) {
+  const router = express.Router();
+  const { adminExpensiveLimiter = passThrough } = limiters;
 
-// Sessions
-router.get('/userSessions', adminAuth, AdminController.getSessions);
+  router.use(appSessionAuth, appAdminAuth, appCsrfProtection);
 
-// Developer Data
-router.get('/developer-data/datasets', adminAuth, AdminController.getDeveloperDatasets);
-router.post('/developer-data/preview', adminAuth, AdminController.previewDeveloperData);
-router.post('/developer-data/generate', adminAuth, AdminController.generateDeveloperData);
-router.post('/developer-data/add-to-user', adminAuth, AdminController.addDataToUser);
-router.post('/developer-data/validate', adminAuth, AdminController.validateDeveloperData);
-router.post('/developer-data/cleanup-user', adminAuth, AdminController.cleanupDeveloperData);
-router.delete('/developer-data/datasets/:id', adminAuth, AdminController.deleteDeveloperDataset);
+  // User
+  router.get("/users", AdminController.getUsers);
+  router.get("/users/:id", AdminController.getUserDetails);
+  router.get("/users/:id/data", adminExpensiveLimiter, AdminController.getUserFullData);
+  router.post("/add", adminCreateUserValidation, AdminController.addUsers);
+  router.post("/delete", adminExpensiveLimiter, AdminController.removeUsers);
+  router.post("/update", AdminController.updateUser);
 
-export default router;
+  // Sessions
+  router.get("/userSessions", AdminController.getSessions);
+
+  // Developer Data (expensive operations protected by dedicated admin limiter)
+  router.get("/developer-data/datasets", AdminController.getDeveloperDatasets);
+  router.post("/developer-data/preview", AdminController.previewDeveloperData);
+  router.post("/developer-data/generate", adminExpensiveLimiter, AdminController.generateDeveloperData);
+  router.post("/developer-data/add-to-user", adminExpensiveLimiter, AdminController.addDataToUser);
+  router.post("/developer-data/validate", adminExpensiveLimiter, AdminController.validateDeveloperData);
+  router.post("/developer-data/cleanup-user", adminExpensiveLimiter, AdminController.cleanupDeveloperData);
+  router.delete("/developer-data/datasets/:id", adminExpensiveLimiter, AdminController.deleteDeveloperDataset);
+
+  return router;
+}
+
+export default createAdminRouter();

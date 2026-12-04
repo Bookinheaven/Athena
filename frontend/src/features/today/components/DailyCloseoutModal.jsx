@@ -28,6 +28,7 @@ import {
   getTomorrowProductDate,
   formatDisplayDate,
 } from "@/utils/dateUtils.js";
+import { APP_EVENTS } from "@/config/events";
 import { formatMinutes } from "../hooks/useTodayData.js";
 
 const PRIORITY_BADGES = {
@@ -120,7 +121,7 @@ export default function DailyCloseoutModal({
         });
 
         // Broadcast change so Today, Planner, and History update
-        window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
 
         setTimeout(() => {
           onOpenChange(false);
@@ -151,7 +152,7 @@ export default function DailyCloseoutModal({
         next.delete(taskId);
         return next;
       });
-      window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
     } catch (err) {
       console.error("Failed to mark task completed:", err);
     }
@@ -169,7 +170,7 @@ export default function DailyCloseoutModal({
         next.delete(taskId);
         return next;
       });
-      window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
     } catch (err) {
       console.error("Failed to unschedule task:", err);
     }
@@ -184,7 +185,7 @@ export default function DailyCloseoutModal({
         next.delete(taskId);
         return next;
       });
-      window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
     } catch (err) {
       console.error("Failed to cancel task:", err);
     }

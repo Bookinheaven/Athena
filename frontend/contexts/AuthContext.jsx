@@ -1,7 +1,15 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import authService from "../services/authService";
+import {
+  clearInMemoryAuthState,
+  setActiveAccountId,
+  setOnUnauthorizedHandler,
+} from "../services/requestService";
 import { normalizeUser, clearUserTransientState } from "../services/userStateService";
+import { rlTrackingService } from "../services/rlTrackingService";
 import { useUIStore } from "@/stores/uiStore";
+
+export const AUTH_BROADCAST_CHANNEL = "app-auth";
 
 export const AuthContext = createContext();
 
@@ -13,36 +21,132 @@ export const useAuth = () => {
   return context;
 };
 
+function purgeLegacyLocalStorageTokens() {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    localStorage.removeItem("app_saved_accounts");
+    const keysToDelete = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("app_token_")) {
+        keysToDelete.push(k);
+      }
+    }
+    keysToDelete.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage access issues
+  }
+}
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const channelRef = useRef(null);
+
+  const applyAuthenticatedUser = useCallback((rawUser) => {
+    const normalized = normalizeUser(rawUser);
+    setUser(normalized);
+    setActiveAccountId(normalized?.id ?? null);
+    rlTrackingService.setActiveUser(normalized?.id ?? null);
+    useUIStore.getState().initSidebarForUser(normalized?.id ?? null);
+    return normalized;
+  }, []);
+
+  const clearClientSession = useCallback((clearGroup = false) => {
+    clearUserTransientState();
+    clearInMemoryAuthState({ clearGroup });
+    setUser(null);
+    rlTrackingService.setActiveUser(null);
+    useUIStore.getState().initSidebarForUser(null);
+  }, []);
+
+  const broadcastAuthEvent = useCallback((type, payload = {}) => {
+    try {
+      channelRef.current?.postMessage({ type, ...payload, ts: Date.now() });
+    } catch {
+      // ignore closed/unsupported channel errors
+    }
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    try {
+      const userData = await authService.getCurrentUser();
+      if (!userData) {
+        clearClientSession(false);
+        return null;
+      }
+      return applyAuthenticatedUser(userData);
+    } catch {
+      clearClientSession(false);
+      return null;
+    }
+  }, [applyAuthenticatedUser, clearClientSession]);
 
   useEffect(() => {
+    purgeLegacyLocalStorageTokens();
+
     const checkAuth = async () => {
       try {
         const userData = await authService.getCurrentUser();
-        const normalized = normalizeUser(userData);
-        setUser(normalized);
-        useUIStore.getState().initSidebarForUser(normalized?.id);
-      } catch (error) {
-        setUser(null);
-        clearUserTransientState();
-        useUIStore.getState().initSidebarForUser(null);
+        if (userData) {
+          applyAuthenticatedUser(userData);
+        } else {
+          clearClientSession(false);
+        }
+      } catch {
+        clearClientSession(false);
       } finally {
         setLoading(false);
       }
     };
     checkAuth();
-  }, []);
+  }, [applyAuthenticatedUser, clearClientSession]);
+
+  useEffect(() => {
+    setOnUnauthorizedHandler(({ status, code }) => {
+      if (status === 409 && code === "ACCOUNT_MISMATCH") {
+        refreshUser();
+      } else if (status === 401) {
+        clearClientSession(false);
+      }
+    });
+
+    return () => setOnUnauthorizedHandler(null);
+  }, [clearClientSession, refreshUser]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") {
+      return undefined;
+    }
+
+    const channel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL);
+    channelRef.current = channel;
+
+    channel.onmessage = (event) => {
+      const msgType = event?.data?.type;
+      if (msgType === "logout" || msgType === "logout-all" || msgType === "password-changed") {
+        clearClientSession(msgType !== "logout");
+      } else if (msgType === "login" || msgType === "switch-account") {
+        refreshUser();
+      }
+    };
+
+    return () => {
+      channelRef.current = null;
+      channel.close();
+    };
+  }, [clearClientSession, refreshUser]);
 
   const login = async (credentials) => {
     clearUserTransientState();
-    const userData = await authService.login(credentials);
-    const normalized = normalizeUser(userData.user);
-    setUser(normalized);
-    useUIStore.getState().initSidebarForUser(normalized?.id);
+    const res = await authService.login(credentials);
+    if (!res?.success || !res?.user) {
+      return res;
+    }
+    const normalized = applyAuthenticatedUser(res.user);
+    broadcastAuthEvent("login", { userId: normalized?.id });
     return {
-      ...userData,
+      ...res,
       user: normalized,
     };
   };
@@ -67,13 +171,12 @@ export const AuthProvider = ({ children }) => {
     return await authService.resetPassword(email, otp, newPassword);
   };
 
-  const switchSession = async (token) => {
+  const switchSession = async (targetUserId) => {
     clearUserTransientState();
-    const res = await authService.switchAccount(token);
+    const res = await authService.switchAccount(targetUserId);
     if (res?.success && res.user) {
-      const normalized = normalizeUser(res.user);
-      setUser(normalized);
-      useUIStore.getState().initSidebarForUser(normalized?.id);
+      const normalized = applyAuthenticatedUser(res.user);
+      broadcastAuthEvent("switch-account", { userId: normalized?.id });
       return {
         ...res,
         user: normalized,
@@ -82,29 +185,27 @@ export const AuthProvider = ({ children }) => {
     return res;
   };
 
-  const refreshUser = async () => {
-    try {
-      const userData = await authService.getCurrentUser();
-      const normalized = normalizeUser(userData);
-      setUser(normalized);
-      if (normalized?.id) {
-        useUIStore.getState().initSidebarForUser(normalized.id);
-      }
-      return normalized;
-    } catch (err) {
-      console.error("Failed to refresh user:", err);
-      return null;
-    }
-  };
-
   const logout = async () => {
     try {
       await authService.logout();
     } finally {
-      clearUserTransientState();
-      setUser(null);
-      useUIStore.getState().initSidebarForUser(null);
+      clearClientSession(false);
+      broadcastAuthEvent("logout");
     }
+  };
+
+  const logoutAll = async () => {
+    try {
+      await authService.logoutAll();
+    } finally {
+      clearClientSession(true);
+      broadcastAuthEvent("logout-all");
+    }
+  };
+
+  const notifyPasswordChanged = () => {
+    clearClientSession(true);
+    broadcastAuthEvent("password-changed");
   };
 
   const value = {
@@ -120,6 +221,8 @@ export const AuthProvider = ({ children }) => {
     requestPasswordReset,
     resetPassword,
     logout,
+    logoutAll,
+    notifyPasswordChanged,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

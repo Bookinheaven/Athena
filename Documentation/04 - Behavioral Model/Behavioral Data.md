@@ -1,6 +1,6 @@
 # Behavioral Data
 
-This document inventories what behavioral signals Athena is capable of observing today versus telemetry required for future analytical models.
+This document inventories what behavioral signals the platform is capable of observing today versus telemetry required for future analytical models.
 
 ---
 
@@ -19,7 +19,7 @@ This document inventories what behavioral signals Athena is capable of observing
 
 ## 2. Telemetry Required for Future Adaptive Models
 
-Before Athena can power adaptive planning or AI interventions (see [[AI Direction]]), the following data gaps must be filled:
+Before the platform can power adaptive planning or AI interventions (see [[AI Direction]]), the following data gaps must be filled:
 
 1. **Task Execution Ratios:**
    - Recording `Task.completedAt` to measure elapsed days between creation, plan, and completion.

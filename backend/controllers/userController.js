@@ -1,5 +1,6 @@
 import UserService from "../services/userService.js";
 import { validationResult } from "express-validator";
+import { sendSafeError } from "../utils/httpError.js";
 
 class UserController {
     async getProfile(req, res) {
@@ -11,9 +12,10 @@ class UserController {
                 user
             });
         } catch (err) {
-            res.status(400).json({
-                success: false,
-                message: err.message
+            sendSafeError(res, err, {
+                defaultStatus: 400,
+                context: "UserController",
+                fallbackMessage: "Failed to process user request."
             });
         }
     }
@@ -36,9 +38,10 @@ class UserController {
                 user: updatedUser
             });
         } catch (err) {
-            res.status(400).json({
-                success: false,
-                message: err.message
+            sendSafeError(res, err, {
+                defaultStatus: 400,
+                context: "UserController",
+                fallbackMessage: "Failed to process user request."
             });
         }
     }
@@ -53,9 +56,10 @@ class UserController {
                 settings: settings || {}
             });
         } catch (err) {
-            res.status(400).json({
-                success: false,
-                message: err.message
+            sendSafeError(res, err, {
+                defaultStatus: 400,
+                context: "UserController",
+                fallbackMessage: "Failed to process user request."
             });
         }
     }
@@ -71,9 +75,10 @@ class UserController {
                 settings: settings 
             });
         } catch (err) {
-            res.status(400).json({
-                success: false,
-                message: err.message
+            sendSafeError(res, err, {
+                defaultStatus: 400,
+                context: "UserController",
+                fallbackMessage: "Failed to process user request."
             });
         }
     }
@@ -88,9 +93,10 @@ class UserController {
                 settings
             });
         } catch (err) {
-            res.status(400).json({
-                success: false,
-                message: err.message
+            sendSafeError(res, err, {
+                defaultStatus: 400,
+                context: "UserController",
+                fallbackMessage: "Failed to process user request."
             });
         }
     }

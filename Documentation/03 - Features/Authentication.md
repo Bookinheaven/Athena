@@ -1,6 +1,6 @@
 # Authentication
 
-Athena implements secure, stateless authentication using JSON Web Tokens (JWT) distributed exclusively via HTTP-only cookies.
+The platform implements secure, stateless authentication using JSON Web Tokens (JWT) distributed exclusively via HTTP-only cookies.
 
 ---
 
@@ -55,7 +55,7 @@ The authentication cookie is generated with the following security flags:
 
 ## Multi-Account Management (`MultiAccountContext`)
 
-Athena supports instant switching between multiple authenticated profiles on the same workstation:
+The platform supports instant switching between multiple authenticated profiles on the same workstation:
 - `MultiAccountProvider` stores accounts in client memory/storage.
 - When an account switch is triggered, credentials for the selected account re-authenticate, resetting user-scoped cached state.
 - **Invariant:** Switching accounts explicitly resets all `userStateService` scopes, ensuring no data bleed between accounts (see [[Multi Account Isolation]]).

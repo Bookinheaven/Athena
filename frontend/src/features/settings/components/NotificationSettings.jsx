@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Volume2, ShieldCheck, Check } from "lucide-react";
 import { useAuth } from "@contexts/AuthContext";
 import { useFocusSettings } from "@/features/focus/hooks/useFocusSettings";
+import { APP_CONFIG } from "@/config/branding";
 
 export const NotificationSettings = () => {
   const { user } = useAuth();
@@ -111,7 +112,7 @@ export const NotificationSettings = () => {
           <span>Distraction-Free Architecture</span>
         </div>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          Athena prioritizes deep uninterrupted work. Operating system push popups and browser desktop notifications are omitted by design to protect flow state from external interruptions.
+          {APP_CONFIG.shortName} prioritizes deep uninterrupted work. Operating system push popups and browser desktop notifications are omitted by design to protect flow state from external interruptions.
         </p>
       </div>
     </div>

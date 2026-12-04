@@ -115,7 +115,7 @@ export function computeFocusStatistics(values = []) {
 }
 
 /**
- * Pure decision engine for Athena's Adaptive Daily Focus Target.
+ * Pure decision engine for Adaptive Daily Focus Target.
  *
  * @param {Array<object>} dailyStatsList Historical daily stats
  * @param {string} targetProductDate Canonical product date "YYYY-MM-DD" being planned/evaluated

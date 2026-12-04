@@ -1,4 +1,5 @@
 import StreakService from "../services/streakService.js";
+import { sendSafeError } from "../utils/httpError.js";
 
 class StreakController {
   async getSummary(req, res) {
@@ -63,10 +64,9 @@ class StreakController {
         recommendation,
       });
     } catch (err) {
-      console.error("Adaptive target error:", err);
-      res.status(500).json({
-        success: false,
-        message: err.message || "Failed to evaluate adaptive target",
+      sendSafeError(res, err, {
+        context: "StreakController.getAdaptiveTarget",
+        fallbackMessage: "Failed to evaluate adaptive target.",
       });
     }
   }
@@ -85,9 +85,10 @@ class StreakController {
         ...result,
       });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message || "Failed to apply adaptive target",
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "StreakController.applyAdaptiveTarget",
+        fallbackMessage: "Failed to apply adaptive target.",
       });
     }
   }
@@ -102,9 +103,10 @@ class StreakController {
         streak: updated,
       });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message || "Failed to update target settings",
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "StreakController.updateTargetSettings",
+        fallbackMessage: "Failed to update target settings.",
       });
     }
   }

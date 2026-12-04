@@ -22,6 +22,20 @@
       "when": 1792040205373,
       "tag": "0002_tough_kate_bishop",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796292691306,
+      "tag": "0003_session_single_active_invariant",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796358772330,
+      "tag": "0004_auth_sessions_and_user_auth_version",
+      "breakpoints": true
     }
   ]
 }

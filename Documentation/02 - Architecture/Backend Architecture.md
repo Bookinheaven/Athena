@@ -1,6 +1,6 @@
 # Backend Architecture
 
-Athena’s backend is an Express 5 Node.js service adhering to a layered architectural pattern:
+the platform's backend is an Express 5 Node.js service adhering to a layered architectural pattern:
 
 $$\text{Route} \longrightarrow \text{Middleware} \longrightarrow \text{Controller} \longrightarrow \text{Service} \longrightarrow \text{Repository} \longrightarrow \text{PostgreSQL / Drizzle ORM}$$
 

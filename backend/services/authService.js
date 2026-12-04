@@ -1,55 +1,37 @@
 import crypto from "crypto";
-import jwt from "jsonwebtoken";
+import { getDrizzleDb } from "../db/index.js";
 import userRepository from "../repositories/userRepository.js";
 import streakRepository from "../repositories/streakRepository.js";
+import authSessionRepository from "../repositories/authSessionRepository.js";
+import sessionStore from "../infrastructure/redis/sessionStore.js";
 import EmailService from "./emailService.js";
-import env from "../config/env.js";
+import otpStore, {
+  computeOtpHmac,
+  verifyOtpHmacConstantTime,
+} from "../infrastructure/redis/otpStore.js";
+import sessionAuthService from "./sessionAuthService.js";
 
-// Ephemeral in-memory OTP cache with TTL to avoid polluting relational PostgreSQL schema
-const otpCache = new Map();
+function createServiceError(message, statusCode = 400) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
 
 class AuthService {
   static generateOTP() {
     return crypto.randomInt(100000, 1000000).toString();
   }
 
-  static hashOTP(otp) {
-    return crypto.createHash("sha256").update(String(otp)).digest("hex");
+  static hashOTP(otp, { purpose = "verify", email = "" } = {}) {
+    return computeOtpHmac({ purpose, email, otp });
   }
 
-  static verifyOTPHash(storedHash, plainOtp) {
-    if (!storedHash || !plainOtp) return false;
-    const computedHash = this.hashOTP(plainOtp);
-    const storedBuffer = Buffer.from(storedHash, "utf-8");
-    const computedBuffer = Buffer.from(computedHash, "utf-8");
-    if (storedBuffer.length !== computedBuffer.length) return false;
-    return crypto.timingSafeEqual(storedBuffer, computedBuffer);
-  }
-
-  static setOtp(key, otp, ttlMs = 10 * 60 * 1000) {
-    otpCache.set(key, {
-      hash: this.hashOTP(otp),
-      expires: Date.now() + ttlMs,
-    });
-  }
-
-  static getValidOtpHash(key) {
-    const entry = otpCache.get(key);
-    if (!entry) return null;
-    if (Date.now() > entry.expires) {
-      otpCache.delete(key);
-      return null;
-    }
-    return entry.hash;
-  }
-
-  static clearOtp(key) {
-    otpCache.delete(key);
-  }
-
-  static generateToken(userId) {
-    return jwt.sign({ userId }, env.JWT_SECRET, {
-      expiresIn: env.JWT_EXPIRES_IN,
+  static verifyOTPHash(storedHash, plainOtp, { purpose = "verify", email = "" } = {}) {
+    return verifyOtpHmacConstantTime({
+      storedHash,
+      purpose,
+      email,
+      otp: plainOtp,
     });
   }
 
@@ -59,31 +41,57 @@ class AuthService {
 
     const existingByEmail = await userRepository.findByEmail(email);
     if (existingByEmail) {
-      throw new Error("Email already registered");
+      throw createServiceError("Email already registered", 400);
     }
 
     const existingByUsername = await userRepository.findByUsernameLower(usernameLower);
     if (existingByUsername) {
-      throw new Error("Username already taken");
+      throw createServiceError("Username already taken", 400);
     }
 
     const otp = this.generateOTP();
-    this.setOtp(`verify:${email.toLowerCase()}`, otp);
 
-    const user = await userRepository.create({
-      username,
+    // Issue OTP in Redis first so registration fails closed before creating DB rows if Redis is down
+    await otpStore.issueOtp({
+      purpose: "verify",
       email,
-      password,
-      fullName,
-      isEmailVerified: false,
+      otp,
+      enforceCooldown: false,
     });
 
-    await streakRepository.createForUser(user.id);
+    let user;
+    try {
+      const db = getDrizzleDb();
+      user = await db.transaction(async (tx) => {
+        const createdUser = await userRepository.create(
+          {
+            username,
+            email,
+            password,
+            fullName,
+            isEmailVerified: false,
+          },
+          tx
+        );
+
+        await streakRepository.createForUser(createdUser.id, {}, tx);
+        return createdUser;
+      });
+    } catch (dbErr) {
+      await otpStore.revokeOtp({ purpose: "verify", email }).catch(() => null);
+      throw dbErr;
+    }
 
     try {
       await EmailService.sendVerificationOTP(email, otp, fullName);
-    } catch (error) {
-      console.warn(error);
+    } catch (emailError) {
+      console.error("[AuthService] Verification email delivery failed during registration:", emailError?.message);
+      await otpStore.revokeOtp({ purpose: "verify", email }).catch(() => null);
+      await userRepository.delete(user.id).catch(() => null);
+      throw createServiceError(
+        "Unable to send verification email right now. Please try again later.",
+        503
+      );
     }
 
     return {
@@ -105,85 +113,133 @@ class AuthService {
     }
 
     const otp = this.generateOTP();
-    this.setOtp(`verify:${email.toLowerCase()}`, otp);
+    await otpStore.issueOtp({
+      purpose: "verify",
+      email,
+      otp,
+      enforceCooldown: true,
+    });
 
     try {
       await EmailService.sendVerificationOTP(email, otp, fullName || user.fullName);
-    } catch (error) {
-      console.warn(error);
+    } catch (emailError) {
+      console.error("[AuthService] Verification resend email failed:", emailError?.message);
+      await otpStore.revokeOtp({ purpose: "verify", email }).catch(() => null);
+      throw createServiceError(
+        "Unable to send verification email right now. Please try again later.",
+        503
+      );
     }
+
     return { message: "Please check your email for verification code." };
   }
 
   static async verifyEmail(email, otp) {
     if (!email || !otp) {
-      throw new Error("Invalid or expired verification code");
+      throw createServiceError("Invalid or expired verification code", 400);
     }
 
-    const key = `verify:${email.toLowerCase()}`;
-    const storedHash = this.getValidOtpHash(key);
+    const outcome = await otpStore.verifyAndConsumeOtp({
+      purpose: "verify",
+      email,
+      otp,
+    });
 
-    if (!storedHash || !this.verifyOTPHash(storedHash, otp)) {
-      throw new Error("Invalid or expired verification code");
+    if (outcome === "MAX_ATTEMPTS") {
+      throw createServiceError(
+        "Too many failed verification attempts. Please request a new code.",
+        429
+      );
+    }
+
+    if (outcome !== "OK") {
+      throw createServiceError("Invalid or expired verification code", 400);
     }
 
     const user = await userRepository.findByEmail(email);
     if (!user) {
-      throw new Error("Invalid or expired verification code");
+      throw createServiceError("Invalid or expired verification code", 400);
     }
 
     await userRepository.update(user.id, { isEmailVerified: true });
-    this.clearOtp(key);
 
     return { message: "Email verified successfully" };
   }
 
-  static async loginUser(usernameOrEmail, password) {
+  static toPublicUser(user) {
+    if (!user) return null;
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      fullName: user.fullName,
+      createdAt: user.createdAt,
+      lastLogin: user.lastLogin,
+      type: user.type,
+      accountType: user.accountType || user.type || "user",
+      settings: user.settings,
+    };
+  }
+
+  static async authenticateCredentials(usernameOrEmail, password) {
     const user = await userRepository.findByEmailOrUsername(usernameOrEmail);
 
     if (!user || !(await user.comparePassword(password))) {
-      throw new Error("Invalid credentials");
+      throw createServiceError("Invalid credentials", 401);
+    }
+
+    if (!user.isActive) {
+      throw createServiceError("Account is inactive.", 401);
     }
 
     if (!user.isEmailVerified) {
       return {
-        success: false,
+        authenticated: false,
+        requiresEmailVerification: true,
         message: "Please verify your email before logging in",
         userData: { fullName: user.fullName, email: user.email },
       };
     }
 
-    await userRepository.updateLastLogin(user.id);
-    const token = this.generateToken(user.id);
-
+    const updatedUser = (await userRepository.updateLastLogin(user.id)) || user;
     return {
-      success: true,
-      token,
-      user: {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        fullName: user.fullName,
-        createdAt: user.createdAt,
-        lastLogin: user.lastLogin,
-        type: user.type,
-        settings: user.settings,
-      },
+      authenticated: true,
+      user: updatedUser,
     };
   }
 
   static async requestPasswordReset(email) {
+    if (!email || typeof email !== "string" || !email.trim()) {
+      return {
+        message:
+          "If an account exists with this email address, a password reset code has been sent.",
+      };
+    }
+
+    // Apply cooldown uniformly per email before user lookup to prevent account enumeration
+    await otpStore.acquireCooldown({ purpose: "reset", email });
+
     const user = await userRepository.findByEmail(email);
 
     if (user && user.isActive) {
       const otp = this.generateOTP();
-      this.setOtp(`reset:${email.toLowerCase()}`, otp);
+      await otpStore.issueOtp({
+        purpose: "reset",
+        email,
+        otp,
+        cooldownSeconds: 0, // Cooldown already acquired uniformly above
+        enforceCooldown: false,
+      });
 
-      // Send reset email with plain OTP
       try {
         await EmailService.sendPasswordResetOTP(email, otp, user.fullName);
-      } catch (error) {
-        console.warn(error);
+      } catch (emailError) {
+        console.error("[AuthService] Password reset email failed:", emailError?.message);
+        await otpStore.revokeOtp({ purpose: "reset", email }).catch(() => null);
+        throw createServiceError(
+          "Unable to send password reset email right now. Please try again later.",
+          503
+        );
       }
     }
 
@@ -195,23 +251,50 @@ class AuthService {
 
   static async resetPassword(email, otp, newPassword) {
     if (!email || !otp || !newPassword) {
-      throw new Error("Invalid or expired reset code");
+      throw createServiceError("Invalid or expired reset code", 400);
     }
 
-    const key = `reset:${email.toLowerCase()}`;
-    const storedHash = this.getValidOtpHash(key);
+    const outcome = await otpStore.verifyAndConsumeOtp({
+      purpose: "reset",
+      email,
+      otp,
+    });
 
-    if (!storedHash || !this.verifyOTPHash(storedHash, otp)) {
-      throw new Error("Invalid or expired reset code");
+    if (outcome === "MAX_ATTEMPTS") {
+      throw createServiceError(
+        "Too many failed reset attempts. Please request a new code.",
+        429
+      );
+    }
+
+    if (outcome !== "OK") {
+      throw createServiceError("Invalid or expired reset code", 400);
     }
 
     const user = await userRepository.findByEmail(email);
     if (!user) {
-      throw new Error("Invalid or expired reset code");
+      throw createServiceError("Invalid or expired reset code", 400);
     }
 
-    await userRepository.update(user.id, { password: newPassword });
-    this.clearOtp(key);
+    const db = getDrizzleDb();
+    await db.transaction(async (tx) => {
+      await userRepository.update(
+        user.id,
+        { password: newPassword, incrementAuthVersion: true },
+        tx
+      );
+      await authSessionRepository.markAllRevokedForUser(
+        user.id,
+        "password_reset",
+        {},
+        tx
+      );
+    });
+
+    // Global revocation: PG authVersion already committed as immediate backstop; clean Redis best-effort
+    await sessionStore.revokeAllForUser(user.id).catch((err) => {
+      console.error("[AuthService] Non-fatal Redis cleanup error during resetPassword:", err?.message);
+    });
 
     return { message: "Password reset successfully" };
   }
@@ -220,34 +303,18 @@ class AuthService {
   static async getUserById(userId) {
     const user = await userRepository.findById(userId);
     if (!user) {
-      throw new Error("User not found");
+      throw createServiceError("User not found", 404);
     }
     return user;
   }
 
-  // Change authenticated password
+  // Change authenticated password (global revocation via SessionAuthService)
   static async changePassword(userId, currentPassword, newPassword) {
-    if (!currentPassword || !newPassword) {
-      throw new Error("Current password and new password are required");
-    }
-
-    const user = await userRepository.findById(userId);
-    if (!user) {
-      throw new Error("User not found");
-    }
-
-    const isMatch = await user.comparePassword(currentPassword);
-    if (!isMatch) {
-      throw new Error("Current password is incorrect");
-    }
-
-    if (currentPassword === newPassword) {
-      throw new Error("New password must be different from current password");
-    }
-
-    await userRepository.update(user.id, { password: newPassword });
-
-    return { message: "Password changed successfully" };
+    return sessionAuthService.changePassword({
+      userId,
+      currentPassword,
+      newPassword,
+    });
   }
 }
 

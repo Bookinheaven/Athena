@@ -5,7 +5,7 @@ Timeline provides a day-grid calendar interface for allocating explicit clock ti
 ---
 ## Task vs. ScheduleBlock Distinction
 
-A fundamental architectural principle in Athena is that **a Task is not a ScheduleBlock**:
+A fundamental architectural principle in the platform is that **a Task is not a ScheduleBlock**:
 
 | Attribute | Task (`Task` Model) | ScheduleBlock (`ScheduleBlock` Model) |
 | :--- | :--- | :--- |

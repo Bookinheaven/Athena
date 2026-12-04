@@ -21,6 +21,7 @@ import {
   Command as CommandIcon,
 } from "lucide-react";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
+import { APP_CONFIG } from "@/config/branding";
 
 const CommandPalette = ({
   isOpen,
@@ -119,7 +120,7 @@ const CommandPalette = ({
         id: "act-switch-acc",
         category: "System & Accounts",
         title: "Switch Account",
-        subtitle: "Jump between saved Athena sessions",
+        subtitle: `Jump between saved ${APP_CONFIG.shortName} sessions`,
         icon: Users,
         shortcut: "⌥S",
         action: () => {
@@ -372,7 +373,7 @@ const CommandPalette = ({
             </div>
             <div className="flex items-center gap-1.5 font-medium text-neutral-500 dark:text-neutral-400">
               <CommandIcon className="w-3 h-3" />
-              <span>Athena Desktop</span>
+              <span>{APP_CONFIG.shortName} Desktop</span>
             </div>
           </div>
         </motion.div>

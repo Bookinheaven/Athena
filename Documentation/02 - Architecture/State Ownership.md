@@ -2,7 +2,7 @@
 
 A primary cause of software regressions in complex productivity tools is ambiguous state ownership—where two subsystems both believe they own the canonical version of an entity. 
 
-Athena enforces strict, non-overlapping ownership boundaries.
+The platform enforces strict, non-overlapping ownership boundaries.
 
 ---
 
@@ -17,8 +17,8 @@ Athena enforces strict, non-overlapping ownership boundaries.
 | **Task Items** | Backend Task Service | Feature hooks (`useState`)| None | MongoDB `Task` |
 | **Schedule Blocks** | Backend Schedule Svc | `useTimeline` hook | None | MongoDB `ScheduleBlock` |
 | **Streaks & Daily Stats**| Backend Streak Svc | Derived summary | None | MongoDB `Streak`, `DailyStats`|
-| **Theme Token** | User Profile (`User.settings`) | `ThemeContext` | `localStorage: athena_theme_<userId>` | MongoDB `User.settings.theme` |
-| **Sidebar State** | Local Workspace Cache | `uiStore` (Zustand) | `localStorage: athena_sidebar_collapsed_<userId>` | None (Local only) |
+| **Theme Token** | User Profile (`User.settings`) | `ThemeContext` | `localStorage: app-theme_<userId>` | MongoDB `User.settings.theme` |
+| **Sidebar State** | Local Workspace Cache | `uiStore` (Zustand) | `localStorage: app_sidebar_collapsed_<userId>` | None (Local only) |
 | **Custom Workspace Layout**| Local Workspace Cache | `useState` | `localStorage: focus_custom_layout_v3_<userId>` | None (Local only) |
 
 ---
@@ -57,7 +57,7 @@ graph LR
   1. User selects theme in UI.
   2. `ThemeContext` updates React state immediately (optimistic).
   3. `ThemeContext` sets `document.documentElement.setAttribute('data-theme', theme)`.
-  4. Writes to user-scoped `localStorage` (`athena_theme_${userId}`).
+  4. Writes to user-scoped `localStorage` (`app-theme_<userId>`).
   5. Asynchronously sends `userService.updateSettings({ theme })` to update MongoDB `User.settings.theme`.
 - **Read Path on Startup:**
   - Fast-read from user-scoped `localStorage` to avoid flash-of-unstyled-content (FOUC).

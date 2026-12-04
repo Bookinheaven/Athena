@@ -1,5 +1,6 @@
 import {
-  BrowserRouter as Router,
+  BrowserRouter,
+  HashRouter,
   Routes,
   Route,
   Navigate,
@@ -30,6 +31,10 @@ import RoleRoute from "@/components/RouteRole";
 import Titlebar from "@/components/Desktop/Titlebar";
 import GlobalShortcutsManager from "@/components/GlobalShortcutsManager";
 import ThemeSelectorModal from "@/components/customs/ThemeSelectorModal";
+
+const isPackagedDesktop =
+  typeof window !== "undefined" && window.location?.protocol === "file:";
+const Router = isPackagedDesktop ? HashRouter : BrowserRouter;
 
 function App() {
   return (

@@ -20,6 +20,7 @@ export const users = pgTable(
     fullName: varchar("full_name", { length: 50 }).notNull(),
     isEmailVerified: boolean("is_email_verified").notNull().default(false),
     isActive: boolean("is_active").notNull().default(true),
+    authVersion: integer("auth_version").notNull().default(1),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 
     // Preferences & Temporal Settings

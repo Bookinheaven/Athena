@@ -1,6 +1,6 @@
 # Settings
 
-Athena provides a consolidated settings module organized into functional categories, backed by local user-scoped storage and persistent profile settings.
+The platform provides a consolidated settings module organized into functional categories, backed by local user-scoped storage and persistent profile settings.
 
 ---
 ## Setting Categories

@@ -1,6 +1,6 @@
 # Data Collection Audit
 
-Prior to migrating databases or training adaptive intelligence models, Athena will conduct a formal Data Collection Audit across all runtime events.
+Prior to migrating databases or training adaptive intelligence models, the platform will conduct a formal Data Collection Audit across all runtime events.
 
 ---
 

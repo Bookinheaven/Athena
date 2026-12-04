@@ -1,6 +1,6 @@
 # Focus Runtime
 
-The Focus Runtime is the architectural core of Athena’s execution engine. It coordinates timer accuracy, state machine transitions, background synchronization, and crash recovery.
+The Focus Runtime is the architectural core of the platform's execution engine. It coordinates timer accuracy, state machine transitions, background synchronization, and crash recovery.
 
 ---
 
