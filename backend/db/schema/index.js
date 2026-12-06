@@ -14,6 +14,7 @@ export * from "./notes.js";
 
 export * from "./dailyStats.js";
 export * from "./streaks.js";
+export * from "./adaptiveRecommendations.js";
 
 export * from "./routines.js";
 export * from "./routineSteps.js";

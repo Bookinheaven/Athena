@@ -75,10 +75,25 @@ export const useTodayData = () => {
           }),
         ]);
 
+      let resolvedStreak = streakData || null;
+      if (
+        resolvedStreak?.adaptiveTarget?.status === "recommended" &&
+        !resolvedStreak.adaptiveTarget.recommendationId &&
+        resolvedStreak.adaptiveTargetEnabled !== false
+      ) {
+        const ensured = await StreakService.ensureAdaptiveRecommendation().catch(() => null);
+        if (ensured?.recommendation) {
+          resolvedStreak = {
+            ...resolvedStreak,
+            adaptiveTarget: ensured.recommendation,
+          };
+        }
+      }
+
       const nextData = {
         tasks: Array.isArray(tasksData) ? tasksData : [],
         goals: Array.isArray(goalsData) ? goalsData : [],
-        streak: streakData || null,
+        streak: resolvedStreak,
         insights: todaysInsights?.insights || null,
       };
       setData(nextData);
@@ -307,18 +322,50 @@ export const useTodayData = () => {
   );
 
   const handleApplyTarget = useCallback(
-    async (targetMinutes = null) => {
+    async (targetMinutes = null, recommendationId = null) => {
       try {
-        await StreakService.applyAdaptiveTarget(targetMinutes);
+        if (recommendationId) {
+          await StreakService.decideRecommendation(
+            recommendationId,
+            "accepted",
+            targetMinutes
+          );
+        } else {
+          await StreakService.applyAdaptiveTarget(targetMinutes);
+        }
         await loadData();
-        return true;
+        return { ok: true };
       } catch (err) {
         console.error("Failed to apply adaptive target:", err);
-        return false;
+        return { ok: false, error: err?.message || "Failed to update daily target." };
       }
     },
     [loadData]
   );
+
+  const handleDismissTarget = useCallback(
+    async (recommendationId = null) => {
+      if (!recommendationId) return { ok: true };
+      try {
+        await StreakService.decideRecommendation(recommendationId, "dismissed");
+        await loadData();
+        return { ok: true };
+      } catch (err) {
+        console.error("Failed to dismiss adaptive target:", err);
+        return { ok: false, error: err?.message || "Failed to dismiss recommendation." };
+      }
+    },
+    [loadData]
+  );
+
+  const handlePresentTarget = useCallback(async (recommendationId = null) => {
+    if (!recommendationId) return;
+    try {
+      await StreakService.markRecommendationPresented(recommendationId);
+    } catch {
+      /* non-fatal presentation telemetry failure */
+    }
+  }, []);
 
   const handleCompleteRoutineStep = useCallback(
     async (occurrenceId, stepId, isCompleted = true) => {
@@ -487,6 +534,7 @@ export const useTodayData = () => {
       progressPercent,
       remainingMinutes,
       adaptiveTarget: data.streak?.adaptiveTarget || null,
+      adaptiveTargetEnabled: data.streak?.adaptiveTargetEnabled ?? true,
     },
     streak: {
       streakDays,
@@ -500,6 +548,8 @@ export const useTodayData = () => {
       handleToggleTaskStatus,
       handleQuickAddTask,
       handleApplyTarget,
+      handleDismissTarget,
+      handlePresentTarget,
       handleCompleteRoutineStep,
       handleSkipRoutineOccurrence,
       handleUnskipRoutineOccurrence,

@@ -56,7 +56,10 @@ const UserDashboard = () => {
                 progressPercent={progress.progressPercent}
                 remainingMinutes={progress.remainingMinutes}
                 adaptiveTarget={progress.adaptiveTarget}
+                adaptiveTargetEnabled={progress.adaptiveTargetEnabled}
                 onApplyTarget={actions.handleApplyTarget}
+                onDismissTarget={actions.handleDismissTarget}
+                onPresentTarget={actions.handlePresentTarget}
               />
               <StreakSummary
                 streakDays={streak.streakDays}

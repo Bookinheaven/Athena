@@ -31,20 +31,12 @@ export const FocusSettings = () => {
           if (data.dailyTargetMinutes) setTargetMinutes(data.dailyTargetMinutes);
           if (data.minTargetMinutes) setMinTargetMinutes(data.minTargetMinutes);
           if (data.maxTargetMinutes) setMaxTargetMinutes(data.maxTargetMinutes);
+          if (typeof data.adaptiveTargetEnabled === "boolean") {
+            setAdaptiveEnabled(data.adaptiveTargetEnabled);
+          }
         }
       })
       .catch(() => {});
-
-    try {
-      const stored =
-        localStorage.getItem("app_adaptive_target_enabled") ||
-        (userId ? localStorage.getItem(`app_adaptive_target_enabled_${userId}`) : null);
-      if (stored !== null) {
-        setAdaptiveEnabled(stored === "true");
-      }
-    } catch {
-      /* ignore */
-    }
   }, [userId]);
 
   const handleTargetChange = async (minutes) => {
@@ -96,18 +88,27 @@ export const FocusSettings = () => {
     }
   };
 
-  const handleAdaptiveToggle = () => {
-    const next = !adaptiveEnabled;
+  const handleAdaptiveToggle = async () => {
+    const prev = adaptiveEnabled;
+    const next = !prev;
     setAdaptiveEnabled(next);
     try {
-      localStorage.setItem("app_adaptive_target_enabled", String(next));
-      if (userId) {
-        localStorage.setItem(`app_adaptive_target_enabled_${userId}`, String(next));
+      await streakService.updateTargetSettings({
+        adaptiveTargetEnabled: next,
+      });
+      try {
+        localStorage.setItem("app_adaptive_target_enabled", String(next));
+        if (userId) {
+          localStorage.setItem(`app_adaptive_target_enabled_${userId}`, String(next));
+        }
+      } catch {
+        /* ignore */
       }
-    } catch {
-      /* ignore */
+      triggerSaveFeedback();
+    } catch (err) {
+      console.error("Failed to update adaptive target preference:", err);
+      setAdaptiveEnabled(prev);
     }
-    triggerSaveFeedback();
   };
 
   const handleToggle = (key) => {
@@ -148,8 +149,6 @@ export const FocusSettings = () => {
       setShowResetModal(false);
     }
   };
-
-  const breakDurationMinutes = Math.round((settings.breakDuration || 300) / 60);
 
   return (
     <>

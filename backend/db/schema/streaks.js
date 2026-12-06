@@ -2,6 +2,7 @@ import {
   pgTable,
   uuid,
   integer,
+  boolean,
   date,
   timestamp,
   pgEnum,
@@ -33,6 +34,9 @@ export const streaks = pgTable(
     dailyTargetMinutes: integer("daily_target_minutes").notNull().default(25),
     minTargetMinutes: integer("min_target_minutes").notNull().default(20),
     maxTargetMinutes: integer("max_target_minutes").notNull().default(90),
+    adaptiveTargetEnabled: boolean("adaptive_target_enabled")
+      .notNull()
+      .default(true),
     lastTargetReason: streakTargetReasonEnum("last_target_reason")
       .notNull()
       .default("no_change"),

@@ -36,6 +36,13 @@
       "when": 1796358772330,
       "tag": "0004_auth_sessions_and_user_auth_version",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796388100761,
+      "tag": "0005_adaptive_recommendation_telemetry",
+      "breakpoints": true
     }
   ]
 }

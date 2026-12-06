@@ -45,15 +45,15 @@ process.env.REDIS_URL = process.env.REDIS_URL || "redis://127.0.0.1:6379";
 const dbModule = await import("../db/index.js");
 const schema = await import("../db/schema/index.js");
 const { createApp } = await import("../app.js");
-const { initRedis, closeRedis, getRedisClient } = await import(
-  "../infrastructure/redis/redisClient.js"
-);
+const { createRedisAdapter } = await import("../infrastructure/redis/redisClient.js");
+const sessionStoreDefault = (await import("../infrastructure/redis/sessionStore.js")).default;
+const { AuthSessionRepository } = await import("../repositories/authSessionRepository.js");
 const {
   default: userRepository,
   parseAdminUsersPagination,
 } = await import("../repositories/userRepository.js");
-const { default: sessionAuthService } = await import("../services/sessionAuthService.js");
-const { COOKIE_NAMES } = await import("../utils/cookieConfig.js");
+
+const TEST_PREFIX = `test_p4d3_${crypto.randomUUID().slice(0, 8)}`;
 
 function instrumentPoolQueries(pool) {
   const executed = [];
@@ -82,26 +82,34 @@ function instrumentPoolQueries(pool) {
 describe("Phase 4D.3 — Admin User Query Projection, Bounded Pagination & AuthZ", () => {
   let pool;
   let db;
+  let redisClient;
   let server;
   let baseUrl;
   let adminUser;
   let standardUser;
   let adminSessionCookie;
   let userSessionCookie;
+  const origSessionStoreClient = sessionStoreDefault.getClient;
+  const origSessionStorePrefix = sessionStoreDefault.keyPrefix;
   const equalTsIds = [];
   const TOTAL_USERS = 125;
 
   before(async () => {
+    redisClient = createRedisAdapter({
+      NODE_ENV: "development",
+      REDIS_URL: process.env.REDIS_URL,
+    });
+    assert.equal(await redisClient.ping(), "PONG");
+
     pool = dbModule.getPgPool();
     db = dbModule.getDrizzleDb();
     await migrate(db, {
       migrationsFolder: path.resolve(__dirname, "../db/migrations"),
     });
 
-    await initRedis();
-    const redis = getRedisClient();
-    const ping = await redis.ping();
-    assert.equal(ping, "PONG");
+    sessionStoreDefault.getClient = () => redisClient;
+    sessionStoreDefault.keyPrefix = TEST_PREFIX;
+    const authSessionRepo = new AuthSessionRepository({ getDb: () => db });
 
     // 1. Create empty-table verification before seeding users
     const emptyPage = await userRepository.findPaginated({ page: 1, limit: 50 });
@@ -182,37 +190,57 @@ describe("Phase 4D.3 — Admin User Query Projection, Bounded Pagination & AuthZ
     }
     assert.equal(equalTsIds.length, 15);
 
-    const [adminSess, stdSess] = await Promise.all([
-      sessionAuthService.issueSession({
-        user: adminUser,
-        clientType: "web",
-        userAgent: "test-agent",
-        ipAddress: "127.0.0.1",
-      }),
-      sessionAuthService.issueSession({
-        user: standardUser,
-        clientType: "web",
-        userAgent: "test-agent",
-        ipAddress: "127.0.0.1",
-      }),
-    ]);
-
-    adminSessionCookie = `${COOKIE_NAMES.sessionWeb}=${adminSess.rawSessionToken}`;
-    userSessionCookie = `${COOKIE_NAMES.sessionWeb}=${stdSess.rawSessionToken}`;
-
-    const app = createApp();
+    const app = createApp({
+      env: {
+        NODE_ENV: "test",
+        CLIENT_URL: "http://localhost:5173",
+        ALLOWED_ORIGINS: "http://localhost:5173",
+        SESSION_HMAC_SECRET: process.env.SESSION_HMAC_SECRET,
+        OTP_HMAC_SECRET: process.env.OTP_HMAC_SECRET,
+        REDIS_KEY_PREFIX: TEST_PREFIX,
+        SESSION_RENEWAL_INTERVAL_SECONDS: 900,
+      },
+      getRedisClient: () => redisClient,
+      getPool: () => pool,
+      getDb: () => db,
+      userRepository,
+      authSessionRepository: authSessionRepo,
+      redisKeyPrefix: TEST_PREFIX,
+    });
     server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const addr = server.address();
     baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    const loginForCookie = async (usernameOrEmail, password) => {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "Mozilla/5.0 Chrome/129.0 Linux",
+        },
+        body: JSON.stringify({ usernameOrEmail, password, rememberMe: false }),
+      });
+      assert.equal(res.status, 200);
+      const cookies = res.headers.getSetCookie();
+      return cookies.map((c) => c.split(";")[0]).join("; ");
+    };
+
+    [adminSessionCookie, userSessionCookie] = await Promise.all([
+      loginForCookie("p4d3_admin@test.local", "AdminPassword1!"),
+      loginForCookie("p4d3_user@test.local", "UserPassword1!"),
+    ]);
   });
 
   after(async () => {
+    sessionStoreDefault.getClient = origSessionStoreClient;
+    sessionStoreDefault.keyPrefix = origSessionStorePrefix;
+
     if (server) {
       await new Promise((resolve) => server.close(resolve));
     }
     try {
-      await closeRedis();
+      await redisClient?.close();
     } catch {}
     try {
       await dbModule.closeDbConnections();

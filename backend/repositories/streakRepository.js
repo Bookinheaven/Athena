@@ -21,6 +21,7 @@ export function toDomainStreak(row) {
     dailyTargetMinutes: row.dailyTargetMinutes ?? 25,
     minTargetMinutes: row.minTargetMinutes ?? 20,
     maxTargetMinutes: row.maxTargetMinutes ?? 90,
+    adaptiveTargetEnabled: row.adaptiveTargetEnabled ?? true,
     lastTargetReason: row.lastTargetReason || "no_change",
     lastProcessedDate: row.lastProcessedDate,
     lastCountedDate: row.lastCountedDate,
@@ -59,6 +60,10 @@ class StreakRepository {
         dailyTargetMinutes: data.dailyTargetMinutes ?? 25,
         minTargetMinutes: data.minTargetMinutes ?? 20,
         maxTargetMinutes: data.maxTargetMinutes ?? 90,
+        adaptiveTargetEnabled:
+          typeof data.adaptiveTargetEnabled === "boolean"
+            ? data.adaptiveTargetEnabled
+            : true,
         lastTargetReason: data.lastTargetReason || "no_change",
         lastProcessedDate: data.lastProcessedDate || null,
         lastCountedDate: data.lastCountedDate || null,
@@ -89,6 +94,9 @@ class StreakRepository {
     if (data.dailyTargetMinutes !== undefined) fieldsToSet.dailyTargetMinutes = data.dailyTargetMinutes;
     if (data.minTargetMinutes !== undefined) fieldsToSet.minTargetMinutes = data.minTargetMinutes;
     if (data.maxTargetMinutes !== undefined) fieldsToSet.maxTargetMinutes = data.maxTargetMinutes;
+    if (typeof data.adaptiveTargetEnabled === "boolean") {
+      fieldsToSet.adaptiveTargetEnabled = data.adaptiveTargetEnabled;
+    }
     if (data.lastTargetReason !== undefined) fieldsToSet.lastTargetReason = data.lastTargetReason;
     if (data.lastProcessedDate !== undefined) fieldsToSet.lastProcessedDate = data.lastProcessedDate;
     if (data.lastCountedDate !== undefined) fieldsToSet.lastCountedDate = data.lastCountedDate;

@@ -1,6 +1,9 @@
 import { sql } from "drizzle-orm";
 import { getDrizzleDb } from "../db/index.js";
 import streakRepository from "../repositories/streakRepository.js";
+import adaptiveRecommendationRepository, {
+  normalizeRecommendationId,
+} from "../repositories/adaptiveRecommendationRepository.js";
 import dailyStatsRepository from "../repositories/dailyStatsRepository.js";
 import taskOccurrenceRepository from "../repositories/taskOccurrenceRepository.js";
 import routineOccurrenceRepository from "../repositories/routineOccurrenceRepository.js";
@@ -11,6 +14,14 @@ import {
   formatTargetRecommendation,
   getPrecedingDateWindow,
 } from "../utils/targetEngine.js";
+import {
+  BASELINE_ALGORITHM_KEY,
+  BASELINE_ALGORITHM_VERSION,
+  buildBoundedBehavioralContext,
+  computeRecommendationMetrics,
+  evaluateDismissalCooldown,
+  evaluateShadowCandidates,
+} from "../utils/shadowTargetEngine.js";
 import {
   getProductDate,
   resolveUserTimezone,
@@ -25,6 +36,7 @@ const DEFAULT_STREAK_FIELDS = Object.freeze({
   dailyTargetMinutes: 25,
   minTargetMinutes: 20,
   maxTargetMinutes: 90,
+  adaptiveTargetEnabled: true,
   lastTargetReason: "no_change",
   lastCountedDate: null,
   lastProcessedDate: null,
@@ -519,6 +531,7 @@ class StreakService {
       dailyTargetMinutes: streak.dailyTargetMinutes ?? 25,
       minTargetMinutes: streak.minTargetMinutes ?? 20,
       maxTargetMinutes: streak.maxTargetMinutes ?? 90,
+      adaptiveTargetEnabled: streak.adaptiveTargetEnabled ?? true,
       lastTargetReason: streak.lastTargetReason ?? "no_change",
       lastCountedDate,
       adaptiveTarget,
@@ -935,8 +948,8 @@ class StreakService {
   }
 
   /**
-   * Evaluates the adaptive focus target recommendation based on historical consistency.
-   * Read-only: performs zero database writes.
+   * Read-only evaluation of Adaptive Daily Focus Target combined with persisted
+   * opt-out, dismissal cooldown, and active recommendation state.
    *
    * @param {string} userId
    * @param {Date | string} [asOfDate=new Date()]
@@ -944,41 +957,383 @@ class StreakService {
    * @returns {Promise<object>}
    */
   async evaluateAdaptiveTarget(userId, asOfDate = new Date(), timezone = null) {
+    const asOf = asOfDate instanceof Date ? asOfDate : new Date(asOfDate);
     const tz = timezone || (await resolveUserTimezone(userId));
-    const targetProductDate = getProductDate(asOfDate, tz);
+    const targetProductDate = getProductDate(asOf, tz);
 
     const streak = (await streakRepository.findByUserId(userId).catch(() => null)) || {
       dailyTargetMinutes: 25,
       minTargetMinutes: 20,
       maxTargetMinutes: 90,
+      adaptiveTargetEnabled: true,
       lastTargetReason: "no_change",
     };
 
+    const currentTarget = streak.dailyTargetMinutes ?? 25;
+    const minTarget = streak.minTargetMinutes ?? 20;
+    const maxTarget = streak.maxTargetMinutes ?? 90;
+    const adaptiveEnabled = streak.adaptiveTargetEnabled ?? true;
+
     const { windowStart, windowEnd } = getPrecedingDateWindow(targetProductDate, 14);
-    const pastStats = await dailyStatsRepository
-      .findByUserAndDateRange(userId, windowStart, windowEnd)
-      .catch(() => []);
+    const [pastStats, recentRecs] = await Promise.all([
+      dailyStatsRepository.findByUserAndDateRange(userId, windowStart, windowEnd).catch(() => []),
+      adaptiveRecommendationRepository.listRecentForUser(userId, { limit: 30 }).catch(() => []),
+    ]);
 
     const decision = calculateAdaptiveTarget(pastStats, targetProductDate, {
-      currentTargetMinutes: streak.dailyTargetMinutes ?? 25,
-      minTargetMinutes: streak.minTargetMinutes ?? 20,
-      maxTargetMinutes: streak.maxTargetMinutes ?? 90,
+      currentTargetMinutes: currentTarget,
+      minTargetMinutes: minTarget,
+      maxTargetMinutes: maxTarget,
     });
-
     const projection = formatTargetRecommendation(decision);
+    const cooldown = evaluateDismissalCooldown(recentRecs, targetProductDate);
+
+    if (!adaptiveEnabled) {
+      return {
+        ...decision,
+        status: "disabled",
+        proposedTargetMinutes: currentTarget,
+        direction: "none",
+        reason: "user_opted_out",
+        summary: "Adaptive target recommendations paused",
+        explanation: "You opted out of adaptive target suggestions in Focus Settings.",
+        badgeText: "Disabled",
+        adaptiveTargetEnabled: false,
+        recommendationId: null,
+        recommendationStatus: null,
+        cooldown,
+        lastTargetReason: streak.lastTargetReason || "no_change",
+      };
+    }
+
+    const openRec = recentRecs.find(
+      (r) =>
+        (r.status === "generated" || r.status === "presented") &&
+        r.productDate === targetProductDate &&
+        new Date(r.expiresAt).getTime() > asOf.getTime()
+    );
+
+    if (
+      openRec &&
+      openRec.previousTargetMinutes === currentTarget &&
+      openRec.proposedTargetMinutes === decision.proposedTargetMinutes &&
+      openRec.direction === decision.direction &&
+      decision.status === "recommended"
+    ) {
+      return {
+        ...decision,
+        ...projection,
+        adaptiveTargetEnabled: true,
+        recommendationId: openRec.id,
+        recommendationStatus: openRec.status,
+        expiresAt: openRec.expiresAt,
+        cooldown,
+        lastTargetReason: streak.lastTargetReason || "no_change",
+      };
+    }
+
+    if (cooldown.settledToday) {
+      const todayRec = recentRecs.find((r) => r.id === cooldown.todayResolvedId) || null;
+      return {
+        ...decision,
+        ...projection,
+        status: "settled",
+        proposedTargetMinutes: currentTarget,
+        direction: "none",
+        reason: "settled_today",
+        summary: "Today's adaptive target settled",
+        explanation:
+          cooldown.todayResolvedStatus === "accepted"
+            ? `Your target was updated to ${todayRec?.appliedTargetMinutes ?? currentTarget}m today.`
+            : "Today's target recommendation was already resolved.",
+        badgeText:
+          cooldown.todayResolvedStatus === "accepted" ? "Applied Today" : "Resolved",
+        adaptiveTargetEnabled: true,
+        recommendationId: cooldown.todayResolvedId,
+        recommendationStatus: cooldown.todayResolvedStatus,
+        settledTargetMinutes: todayRec?.appliedTargetMinutes ?? null,
+        cooldown,
+        lastTargetReason: streak.lastTargetReason || "no_change",
+      };
+    }
+
+    if (cooldown.cooldownActive && decision.status === "recommended") {
+      return {
+        ...decision,
+        ...projection,
+        status: "cooldown",
+        proposedTargetMinutes: currentTarget,
+        direction: "none",
+        reason: cooldown.cooldownReason || "recent_dismissal_cooldown",
+        summary: "Target paused briefly after recent dismissal",
+        explanation:
+          "Giving your current focus target a few settled days before suggesting another adjustment.",
+        badgeText: "Cooldown",
+        adaptiveTargetEnabled: true,
+        recommendationId: null,
+        recommendationStatus: null,
+        cooldown,
+        lastTargetReason: streak.lastTargetReason || "no_change",
+      };
+    }
 
     return {
       ...decision,
       ...projection,
+      adaptiveTargetEnabled: true,
+      recommendationId: null,
+      recommendationStatus: null,
+      cooldown,
       lastTargetReason: streak.lastTargetReason || "no_change",
     };
   }
 
   /**
-   * Applies or accepts the adaptive daily target recommendation.
-   *
-   * SAFETY GUARANTEE:
-   * Target changes are strictly rejected if an active focus session is running.
+   * Server-owned generation/retrieval of today's persisted adaptive recommendation and
+   * paired shadow candidate evaluations. Strictly idempotent per user/productDate.
+   */
+  async ensureAdaptiveRecommendation(userId, asOfDate = new Date(), timezone = null) {
+    const asOf = asOfDate instanceof Date ? asOfDate : new Date(asOfDate);
+    const tz = timezone || (await resolveUserTimezone(userId));
+    const targetProductDate = getProductDate(asOf, tz);
+
+    let streak = await streakRepository.findByUserId(userId);
+    if (!streak) {
+      streak = await streakRepository.createForUser(userId);
+    }
+
+    const adaptiveEnabled = streak?.adaptiveTargetEnabled ?? true;
+    await adaptiveRecommendationRepository.expireStaleForUser(
+      userId,
+      asOf,
+      targetProductDate
+    );
+
+    if (!adaptiveEnabled) {
+      await adaptiveRecommendationRepository.supersedeOpenForUser(
+        userId,
+        "user_opted_out",
+        asOf
+      );
+      const view = await this.evaluateAdaptiveTarget(userId, asOf, tz);
+      return {
+        created: false,
+        recommendation: null,
+        adaptiveTarget: view,
+        shadowCount: 0,
+      };
+    }
+
+    const currentTarget = streak.dailyTargetMinutes ?? 25;
+    const minTarget = streak.minTargetMinutes ?? 20;
+    const maxTarget = streak.maxTargetMinutes ?? 90;
+
+    const { windowStart, windowEnd } = getPrecedingDateWindow(targetProductDate, 14);
+    const { windowStart: execStart, windowEnd: execEnd } = getPrecedingDateWindow(
+      targetProductDate,
+      7
+    );
+
+    const [pastStats, recentRecs, boundedExec] = await Promise.all([
+      dailyStatsRepository.findByUserAndDateRange(userId, windowStart, windowEnd),
+      adaptiveRecommendationRepository.listRecentForUser(userId, { limit: 30 }),
+      adaptiveRecommendationRepository
+        .getBoundedExecutionSummary(userId, execStart, execEnd)
+        .catch(() => ({ sessionSummary7d: {}, scheduleSummary7d: {} })),
+    ]);
+
+    const decision = calculateAdaptiveTarget(pastStats, targetProductDate, {
+      currentTargetMinutes: currentTarget,
+      minTargetMinutes: minTarget,
+      maxTargetMinutes: maxTarget,
+    });
+    const cooldown = evaluateDismissalCooldown(recentRecs, targetProductDate);
+    const contextSnapshot = buildBoundedBehavioralContext({
+      decision,
+      dailyStats: pastStats,
+      sessionSummary7d: boundedExec.sessionSummary7d,
+      scheduleSummary7d: boundedExec.scheduleSummary7d,
+      cooldown,
+    });
+
+    let recommendation = null;
+    let created = false;
+
+    if (
+      decision.status === "recommended" &&
+      !cooldown.settledToday &&
+      !cooldown.cooldownActive
+    ) {
+      const expiresAt = new Date(asOf.getTime() + 24 * 60 * 60 * 1000);
+      const res = await adaptiveRecommendationRepository.createOrReturnActive({
+        userId,
+        productDate: targetProductDate,
+        algorithmKey: BASELINE_ALGORITHM_KEY,
+        algorithmVersion: BASELINE_ALGORITHM_VERSION,
+        direction: decision.direction,
+        reasonCode: decision.reason,
+        previousTargetMinutes: currentTarget,
+        proposedTargetMinutes: decision.proposedTargetMinutes,
+        confidence: decision.confidence,
+        contextSnapshot,
+        expiresAt,
+        now: asOf,
+      });
+      recommendation = res.recommendation;
+      created = Boolean(res.created);
+    }
+
+    // Record shadow candidates strictly separately when active-day threshold is met (never modifies settings!)
+    let shadowCount = 0;
+    if ((decision.evidence?.activeDaysCount ?? 0) >= 5) {
+      const shadowCandidates = evaluateShadowCandidates(contextSnapshot, {
+        dailyStats: pastStats,
+      });
+      const insertedShadows = await adaptiveRecommendationRepository
+        .insertShadowBatch(
+          shadowCandidates.map((cand) => ({
+            ...cand,
+            baselineRecommendationId: recommendation?.id || null,
+            userId,
+            productDate: targetProductDate,
+            contextSnapshot,
+          }))
+        )
+        .catch(() => []);
+      shadowCount = insertedShadows.length;
+    }
+
+    const view = await this.evaluateAdaptiveTarget(userId, asOf, tz);
+    return {
+      created,
+      recommendation,
+      adaptiveTarget: view,
+      shadowCount,
+    };
+  }
+
+  /**
+   * Marks a server recommendation as presented idempotently (enforces ownership).
+   */
+  async markRecommendationPresented(userId, recommendationId, asOfDate = new Date()) {
+    const cleanId = normalizeRecommendationId(recommendationId);
+    if (!cleanId) {
+      const err = new Error("Invalid recommendation ID.");
+      err.statusCode = 400;
+      throw err;
+    }
+    const asOf = asOfDate instanceof Date ? asOfDate : new Date(asOfDate);
+    const result = await adaptiveRecommendationRepository.markPresented(
+      userId,
+      cleanId,
+      asOf
+    );
+    if (result.notFound) {
+      const err = new Error("Recommendation not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+    return result;
+  }
+
+  /**
+   * Idempotently and atomically decides ('accepted' | 'rejected' | 'dismissed') a recommendation.
+   */
+  async decideRecommendation(
+    userId,
+    recommendationId,
+    { decision, targetMinutes = null } = {},
+    timezone = null,
+    asOfDate = new Date()
+  ) {
+    if (!["accepted", "rejected", "dismissed"].includes(decision)) {
+      const err = new Error("Decision must be one of: accepted, rejected, dismissed.");
+      err.statusCode = 400;
+      throw err;
+    }
+    const cleanId = normalizeRecommendationId(recommendationId);
+    if (!cleanId) {
+      const err = new Error("Invalid recommendation ID.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const asOf = asOfDate instanceof Date ? asOfDate : new Date(asOfDate);
+    const tz = timezone || (await resolveUserTimezone(userId));
+    const productDate = getProductDate(asOf, tz);
+
+    const outcome = await adaptiveRecommendationRepository.resolveDecisionTransactional({
+      userId,
+      recId: cleanId,
+      decision,
+      requestedTargetMinutes: targetMinutes,
+      productDate,
+      now: asOf,
+      hasActiveSessionFn: async (uid) =>
+        Boolean(await sessionRepository.findActiveSession(uid).catch(() => null)),
+    });
+
+    const updatedView = await this.evaluateAdaptiveTarget(userId, asOf, tz);
+    return {
+      ...outcome,
+      recommendationView: updatedView,
+    };
+  }
+
+  /**
+   * Reads a user's persisted adaptive recommendation history, optional shadow records, and evaluation metrics.
+   */
+  async getRecommendationHistoryAndMetrics(
+    userId,
+    { days = 30, includeShadow = false } = {},
+    timezone = null,
+    asOfDate = new Date()
+  ) {
+    const safeDays = Math.max(1, Math.min(90, Math.round(Number(days) || 30)));
+    const asOf = asOfDate instanceof Date ? asOfDate : new Date(asOfDate);
+    const tz = timezone || (await resolveUserTimezone(userId));
+    const todayDate = getProductDate(asOf, tz);
+    const { windowStart } = getPrecedingDateWindow(todayDate, safeDays);
+
+    const [streak, dailyStatsList, recommendations, shadowRecommendations] =
+      await Promise.all([
+        streakRepository.findByUserId(userId).catch(() => null),
+        dailyStatsRepository
+          .findByUserAndDateRange(userId, windowStart, todayDate)
+          .catch(() => []),
+        adaptiveRecommendationRepository.listRecentForUser(userId, {
+          limit: 100,
+          startDate: windowStart,
+          endDate: todayDate,
+        }),
+        adaptiveRecommendationRepository.listShadowsForUser(userId, {
+          limit: 200,
+          startDate: windowStart,
+          endDate: todayDate,
+        }),
+      ]);
+
+    const metrics = computeRecommendationMetrics({
+      recommendations,
+      shadowRecommendations,
+      dailyStats: dailyStatsList,
+      streak: streak || DEFAULT_STREAK_FIELDS,
+    });
+
+    return {
+      windowDays: safeDays,
+      windowStart,
+      windowEnd: todayDate,
+      recommendations,
+      shadowRecommendations: includeShadow ? shadowRecommendations : undefined,
+      metrics,
+    };
+  }
+
+  /**
+   * Backwards-compatible adaptive-target application endpoint.
+   * Delegates strictly through the canonical ensure + decideRecommendation lifecycle
+   * so legacy callers cannot bypass opt-out, dismissal cooldown, or transactional checks.
    *
    * @param {string} userId
    * @param {number|null} [requestedTarget=null]
@@ -987,119 +1342,68 @@ class StreakService {
    */
   async applyAdaptiveTarget(userId, requestedTarget = null, timezone = null) {
     const tz = timezone || (await resolveUserTimezone(userId));
+    const now = new Date();
+    const ensured = await this.ensureAdaptiveRecommendation(userId, now, tz);
 
-    // Safety guard: Reject changes during active Focus sessions
-    const activeSession = await sessionRepository.findActiveSession(userId).catch(() => null);
-    if (activeSession) {
-      const err = new Error("Daily focus target cannot be modified during an active Focus session.");
+    if (!ensured.adaptiveTarget?.adaptiveTargetEnabled) {
+      const err = new Error("Adaptive target recommendations are disabled for this user.");
       err.statusCode = 409;
+      err.code = "ADAPTIVE_TARGET_DISABLED";
       throw err;
     }
 
-    let streak = await streakRepository.findByUserId(userId);
-    if (!streak) {
-      streak = await streakRepository.createForUser(userId);
+    const activeRec = ensured.recommendation;
+    if (!activeRec || !["generated", "presented"].includes(activeRec.status)) {
+      const status = ensured.adaptiveTarget?.status;
+      const err = new Error(
+        status === "settled"
+          ? "Today's adaptive recommendation has already been resolved."
+          : "No active adaptive recommendation is available to apply; use manual target settings instead."
+      );
+      err.statusCode = 409;
+      err.code =
+        status === "settled"
+          ? "RECOMMENDATION_ALREADY_RESOLVED"
+          : "RECOMMENDATION_NOT_ACTIVE";
+      throw err;
     }
 
-    let newTarget;
-    let reason;
-
-    if (requestedTarget === null || requestedTarget === undefined) {
-      const recommendation = await this.evaluateAdaptiveTarget(userId, new Date(), tz);
-      newTarget = recommendation.proposedTargetMinutes;
-      reason =
-        recommendation.direction === "increase"
-          ? "increase_consistency"
-          : recommendation.direction === "decrease"
-          ? "decrease_burnout"
-          : "no_change";
-    } else {
-      const targetNum = Math.round(Number(requestedTarget));
-      if (isNaN(targetNum) || targetNum <= 0) {
-        const err = new Error("Target minutes must be a positive integer.");
-        err.statusCode = 400;
-        throw err;
-      }
-      const min = streak.minTargetMinutes ?? 20;
-      const max = streak.maxTargetMinutes ?? 90;
-      newTarget = Math.max(min, Math.min(targetNum, max));
-      reason =
-        newTarget > streak.dailyTargetMinutes
-          ? "increase_consistency"
-          : newTarget < streak.dailyTargetMinutes
-          ? "decrease_burnout"
-          : "no_change";
-    }
-
-    const updatedStreak = await streakRepository.update(userId, {
-      dailyTargetMinutes: newTarget,
-      lastTargetReason: reason,
-    });
-
-    // Synchronize today's DailyStats if it exists
-    const todayProductDate = getProductDate(new Date(), tz);
-    await dailyStatsRepository.upsert(userId, todayProductDate, {
-      dailyTargetMinutes: newTarget,
-    });
-
-    const recommendation = await this.evaluateAdaptiveTarget(userId, new Date(), tz);
+    const outcome = await this.decideRecommendation(
+      userId,
+      activeRec.id,
+      {
+        decision: "accepted",
+        targetMinutes: requestedTarget,
+      },
+      tz,
+      now
+    );
 
     return {
-      streak: updatedStreak,
-      dailyTargetMinutes: newTarget,
-      lastTargetReason: reason,
-      recommendation,
+      streak: outcome.streak,
+      dailyTargetMinutes: outcome.streak?.dailyTargetMinutes,
+      lastTargetReason: outcome.streak?.lastTargetReason || "no_change",
+      recommendation: outcome.recommendationView,
+      recommendationRecord: outcome.recommendation,
     };
   }
 
   /**
-   * User-controlled target configuration (bounds & current target).
+   * User-controlled target configuration (bounds, current target & adaptive opt-in/out).
+   * Runs inside one transaction with consistent lock order and supersedes open prompts.
    *
    * @param {string} userId
    * @param {object} settings
    * @returns {Promise<object>}
    */
   async updateTargetSettings(userId, settings = {}) {
-    const activeSession = await sessionRepository.findActiveSession(userId).catch(() => null);
-    if (activeSession) {
-      const err = new Error("Target settings cannot be modified during an active Focus session.");
-      err.statusCode = 409;
-      throw err;
-    }
-
-    let streak = await streakRepository.findByUserId(userId);
-    if (!streak) {
-      streak = await streakRepository.createForUser(userId);
-    }
-
-    const updatePayload = {};
-
-    let min = settings.minTargetMinutes !== undefined
-      ? Math.max(5, Math.round(Number(settings.minTargetMinutes)))
-      : (streak.minTargetMinutes ?? 20);
-
-    let max = settings.maxTargetMinutes !== undefined
-      ? Math.max(min, Math.round(Number(settings.maxTargetMinutes)))
-      : (streak.maxTargetMinutes ?? 90);
-
-    if (min > max) {
-      const err = new Error("Minimum target cannot be greater than maximum target.");
-      err.statusCode = 400;
-      throw err;
-    }
-
-    updatePayload.minTargetMinutes = min;
-    updatePayload.maxTargetMinutes = max;
-
-    if (settings.dailyTargetMinutes !== undefined) {
-      const requested = Math.round(Number(settings.dailyTargetMinutes));
-      updatePayload.dailyTargetMinutes = Math.max(min, Math.min(requested, max));
-    } else {
-      updatePayload.dailyTargetMinutes = Math.max(min, Math.min(streak.dailyTargetMinutes, max));
-    }
-
-    const updated = await streakRepository.update(userId, updatePayload);
-    return updated;
+    return await adaptiveRecommendationRepository.updateTargetSettingsTransactional({
+      userId,
+      settings,
+      hasActiveSessionFn: async (uid) =>
+        Boolean(await sessionRepository.findActiveSession(uid).catch(() => null)),
+      now: new Date(),
+    });
   }
 }
 

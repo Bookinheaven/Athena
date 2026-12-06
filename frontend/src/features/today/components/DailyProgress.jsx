@@ -1,9 +1,55 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Card, CardContent } from "@/components/ui/card.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import { formatMinutes } from "../hooks/useTodayData.js";
-import { Sparkles, TrendingUp, TrendingDown, Check, X, Loader2 } from "lucide-react";
+import { Sparkles, TrendingUp, TrendingDown, Check, X, Loader2, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+export const TERMINAL_REC_STATUSES = new Set([
+  "accepted",
+  "rejected",
+  "dismissed",
+  "superseded",
+  "expired",
+]);
+
+export function shouldDisplayAdaptiveRecommendation({
+  adaptiveEnabled = true,
+  adaptiveTarget = null,
+  targetMinutes = 25,
+  isDismissed = false,
+  isSettled = false,
+  justApplied = false,
+} = {}) {
+  const recEnabled =
+    adaptiveEnabled !== false &&
+    adaptiveTarget?.adaptiveTargetEnabled !== false;
+  const recStatus = adaptiveTarget?.recommendationStatus || null;
+  return Boolean(
+    recEnabled &&
+      adaptiveTarget &&
+      adaptiveTarget.status === "recommended" &&
+      adaptiveTarget.direction !== "none" &&
+      adaptiveTarget.proposedTargetMinutes !== targetMinutes &&
+      !TERMINAL_REC_STATUSES.has(recStatus) &&
+      !isDismissed &&
+      !isSettled &&
+      !justApplied
+  );
+}
+
+export async function runAdaptiveAction(fn, ...args) {
+  if (!fn) return { ok: true };
+  try {
+    const res = await fn(...args);
+    if (res === false || (res && res.ok === false)) {
+      return { ok: false, error: res?.error || "Action failed." };
+    }
+    return { ok: true, res };
+  } catch (err) {
+    return { ok: false, error: err?.message || "Action failed." };
+  }
+}
 
 export default function DailyProgress({
   focusMinutes = 0,
@@ -11,45 +57,56 @@ export default function DailyProgress({
   progressPercent = 0,
   remainingMinutes = 0,
   adaptiveTarget = null,
+  adaptiveTargetEnabled = true,
   onApplyTarget = null,
+  onDismissTarget = null,
+  onPresentTarget = null,
 }) {
   const [isApplying, setIsApplying] = useState(false);
+  const [isDismissing, setIsDismissing] = useState(false);
   const [justApplied, setJustApplied] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
   const [isSettled, setIsSettled] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const presentedIdsRef = useRef(new Set());
 
-  const targetDate =
-    adaptiveTarget?.evidence?.targetProductDate ||
-    new Date().toISOString().slice(0, 10);
-  const dismissKey = `app_dismiss_target_${targetDate}`;
-  const settledKey = `app_target_settled_${targetDate}`;
-
-  const [adaptiveEnabled, setAdaptiveEnabled] = useState(true);
+  const recommendationId = adaptiveTarget?.recommendationId || null;
+  const recommendationStatus = adaptiveTarget?.recommendationStatus || null;
+  const adaptiveEnabled =
+    adaptiveTargetEnabled !== false &&
+    adaptiveTarget?.adaptiveTargetEnabled !== false;
 
   useEffect(() => {
-    try {
-      const dismissed = localStorage.getItem(dismissKey);
-      const settled = localStorage.getItem(settledKey);
-      const enabled = localStorage.getItem("app_adaptive_target_enabled");
-      setIsDismissed(Boolean(dismissed));
-      setIsSettled(Boolean(settled));
-      if (enabled !== null) {
-        setAdaptiveEnabled(enabled === "true");
-      }
-    } catch {
-      setIsDismissed(false);
+    setActionError("");
+    if (TERMINAL_REC_STATUSES.has(recommendationStatus)) {
+      setIsSettled(recommendationStatus === "accepted");
+      setIsDismissed(
+        recommendationStatus === "dismissed" ||
+          recommendationStatus === "rejected"
+      );
+    } else if (adaptiveTarget?.status === "recommended") {
       setIsSettled(false);
-      setAdaptiveEnabled(true);
+      setIsDismissed(false);
     }
-  }, [dismissKey, settledKey]);
+  }, [recommendationId, recommendationStatus, adaptiveTarget?.status]);
 
-  const handleDismiss = () => {
+  const handleDismiss = async () => {
+    if (isDismissing || isApplying) return;
+    setActionError("");
+    setIsDismissing(true);
     try {
-      localStorage.setItem(dismissKey, "true");
-    } catch {
-      /* ignore */
+      const outcome = await runAdaptiveAction(
+        onDismissTarget && recommendationId ? onDismissTarget : null,
+        recommendationId
+      );
+      if (!outcome.ok) {
+        setActionError(outcome.error || "Could not dismiss recommendation.");
+        return;
+      }
+      setIsDismissed(true);
+    } finally {
+      setIsDismissing(false);
     }
-    setIsDismissed(true);
   };
 
   const currentTarget = targetMinutes || 25;
@@ -103,45 +160,45 @@ export default function DailyProgress({
 
   const handleApply = async (targetToApply = selectedTarget) => {
     const finalTarget = Number(targetToApply) || proposed;
-    if (!onApplyTarget || !finalTarget) return;
+    if (!onApplyTarget || !finalTarget || isApplying || isDismissing) return;
+    setActionError("");
     setIsApplying(true);
     try {
-      await onApplyTarget(finalTarget);
-      try {
-        localStorage.setItem(settledKey, String(finalTarget));
-      } catch {
-        /* ignore */
+      const outcome = await runAdaptiveAction(onApplyTarget, finalTarget, recommendationId);
+      if (!outcome.ok) {
+        console.error("Failed to apply recommended target:", outcome.error);
+        setActionError(outcome.error || "Failed to update daily target.");
+        return;
       }
       setIsSettled(true);
       setJustApplied(true);
       setTimeout(() => setJustApplied(false), 5000);
-    } catch (err) {
-      console.error("Failed to apply recommended target:", err);
     } finally {
       setIsApplying(false);
     }
   };
 
-  const handleReopen = () => {
-    try {
-      localStorage.removeItem(settledKey);
-      localStorage.removeItem(dismissKey);
-    } catch {
-      /* ignore */
-    }
-    setIsSettled(false);
-    setIsDismissed(false);
-  };
+  const hasRecommendation = shouldDisplayAdaptiveRecommendation({
+    adaptiveEnabled,
+    adaptiveTarget,
+    targetMinutes,
+    isDismissed,
+    isSettled,
+    justApplied,
+  });
 
-  const hasRecommendation =
-    adaptiveEnabled &&
-    adaptiveTarget &&
-    adaptiveTarget.status === "recommended" &&
-    adaptiveTarget.direction !== "none" &&
-    adaptiveTarget.proposedTargetMinutes !== targetMinutes &&
-    !isDismissed &&
-    !isSettled &&
-    !justApplied;
+  useEffect(() => {
+    if (
+      hasRecommendation &&
+      onPresentTarget &&
+      recommendationId &&
+      recommendationStatus === "generated" &&
+      !presentedIdsRef.current.has(recommendationId)
+    ) {
+      presentedIdsRef.current.add(recommendationId);
+      onPresentTarget(recommendationId);
+    }
+  }, [hasRecommendation, onPresentTarget, recommendationId, recommendationStatus]);
 
   return (
     <Card className="md:col-span-7 lg:col-span-8 border-border bg-card shadow-xs rounded-2xl overflow-hidden transition-all">
@@ -188,13 +245,6 @@ export default function DailyProgress({
                 Daily target set to {formatMinutes(targetMinutes)} for today.
               </span>
             </div>
-            <button
-              type="button"
-              onClick={handleReopen}
-              className="text-[11px] font-medium underline underline-offset-2 opacity-80 hover:opacity-100 cursor-pointer"
-            >
-              Change
-            </button>
           </div>
         )}
 
@@ -252,9 +302,10 @@ export default function DailyProgress({
                 variant="ghost"
                 size="sm"
                 onClick={handleDismiss}
+                disabled={isDismissing || isApplying}
                 className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer shrink-0 -mr-1"
               >
-                Dismiss
+                {isDismissing ? "Dismissing..." : "Dismiss"}
               </Button>
             </div>
 
@@ -325,7 +376,7 @@ export default function DailyProgress({
               <Button
                 size="sm"
                 onClick={() => handleApply(selectedTarget ?? proposed)}
-                disabled={isApplying}
+                disabled={isApplying || isDismissing}
                 className={cn(
                   "h-7 px-3 text-[11px] font-medium cursor-pointer rounded-md shadow-2xs transition-all ml-auto",
                   isIncrease
@@ -341,6 +392,16 @@ export default function DailyProgress({
                 {`Accept ${selectedTarget ?? proposed}m`}
               </Button>
             </div>
+
+            {actionError && (
+              <div
+                role="alert"
+                className="flex items-center gap-1.5 text-[11px] text-destructive font-medium pt-1"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
           </div>
         )}
       </CardContent>

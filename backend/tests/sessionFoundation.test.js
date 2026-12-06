@@ -281,8 +281,8 @@ describe("PostgreSQL Schema & Clean Migration Verification (0000 -> 0004) Agains
       .where(eq(schema.authSessions.userId, createdUser.id));
     assert.equal(remaining.length, 0);
 
-    // Sanity check migrations table recorded all 5 entries (0000..0004)
+    // Sanity check migrations table recorded baseline entries (0000..0004) plus any subsequent forward migrations
     const migCount = await testPool.query(`SELECT count(*)::int AS cnt FROM drizzle.__drizzle_migrations`);
-    assert.equal(migCount.rows[0].cnt, 5);
+    assert.ok(migCount.rows[0].cnt >= 5);
   });
 });
