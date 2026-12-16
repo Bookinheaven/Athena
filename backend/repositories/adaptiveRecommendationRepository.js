@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, lte, ne, or, sql } from "drizzle-orm";
 import { getDrizzleDb } from "../db/index.js";
 import {
   adaptiveRecommendations,
@@ -10,6 +10,13 @@ import { streaks } from "../db/schema/streaks.js";
 import { dailyStats } from "../db/schema/dailyStats.js";
 import { normalizeUserId } from "./userRepository.js";
 import { toDomainStreak } from "./streakRepository.js";
+import {
+  isValidTimezone,
+  normalizeTimezone,
+  productDateToStart,
+  productDateToEnd,
+  resolveUserTimezone,
+} from "../utils/dateUtils.js";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -792,15 +799,44 @@ class AdaptiveRecommendationRepository {
 
   /**
    * Returns strictly minimized numerical execution totals over recent days (zero PII / text).
+   * Uses the user's IANA timezone product-date boundaries, focus-only seconds, and non-skipped blocks.
    */
-  async getBoundedExecutionSummary(userId, startDateStr, endDateStr, dbClient = null) {
+  async getBoundedExecutionSummary(
+    userId,
+    startDateStr,
+    endDateStr,
+    dbClientOrOptions = null,
+    maybeDbClient = null
+  ) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) {
       return { sessionSummary7d: {}, scheduleSummary7d: {} };
     }
-    const db = dbClient || getDrizzleDb();
-    const startTs = new Date(`${String(startDateStr).slice(0, 10)}T00:00:00.000Z`);
-    const endTs = new Date(`${String(endDateStr).slice(0, 10)}T23:59:59.999Z`);
+
+    let db = maybeDbClient || null;
+    let explicitTz = null;
+    if (typeof dbClientOrOptions === "string") {
+      explicitTz = dbClientOrOptions;
+    } else if (
+      dbClientOrOptions &&
+      typeof dbClientOrOptions === "object" &&
+      ("timezone" in dbClientOrOptions || "dbClient" in dbClientOrOptions)
+    ) {
+      explicitTz = dbClientOrOptions.timezone || null;
+      db = dbClientOrOptions.dbClient || db;
+    } else if (dbClientOrOptions) {
+      db = dbClientOrOptions;
+    }
+    db = db || getDrizzleDb();
+
+    const tz = isValidTimezone(explicitTz)
+      ? normalizeTimezone(explicitTz)
+      : await resolveUserTimezone(cleanUserId, db);
+
+    const startPDate = String(startDateStr).slice(0, 10);
+    const endPDate = String(endDateStr).slice(0, 10);
+    const startTs = productDateToStart(startPDate, tz);
+    const endTs = productDateToEnd(endPDate, tz);
 
     const [sessRows, schedRows] = await Promise.all([
       db
@@ -808,7 +844,7 @@ class AdaptiveRecommendationRepository {
           totalSessions: sql`COUNT(*)::int`,
           completedSessions: sql`SUM(CASE WHEN ${sessions.completionType} = 'completed' THEN 1 ELSE 0 END)::int`,
           totalPauseSeconds: sql`COALESCE(SUM(${sessions.totalPauseDurationSeconds}), 0)::int`,
-          totalFocusSeconds: sql`COALESCE(SUM(${sessions.durationSeconds}), 0)::int`,
+          totalFocusSeconds: sql`COALESCE(SUM(${sessions.totalFocusSeconds}), 0)::int`,
           totalInterruptions: sql`COALESCE(SUM(${sessions.interruptions}), 0)::int`,
         })
         .from(sessions)
@@ -828,8 +864,9 @@ class AdaptiveRecommendationRepository {
         .where(
           and(
             eq(scheduleBlocks.userId, cleanUserId),
-            gte(scheduleBlocks.productDate, String(startDateStr).slice(0, 10)),
-            lte(scheduleBlocks.productDate, String(endDateStr).slice(0, 10))
+            ne(scheduleBlocks.status, "skipped"),
+            gte(scheduleBlocks.productDate, startPDate),
+            lte(scheduleBlocks.productDate, endPDate)
           )
         ),
     ]);

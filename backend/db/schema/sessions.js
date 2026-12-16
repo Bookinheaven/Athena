@@ -9,6 +9,7 @@ import {
   unique,
   uniqueIndex,
   index,
+  check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { users } from "./users.js";
@@ -68,6 +69,8 @@ export const sessions = pgTable(
       .notNull()
       .default(1500),
     durationSeconds: integer("duration_seconds").notNull().default(0),
+    totalFocusSeconds: integer("total_focus_seconds").notNull().default(0),
+    totalBreakSeconds: integer("total_break_seconds").notNull().default(0),
     totalFocusMinutes: integer("total_focus_minutes").notNull().default(0),
     totalBreakMinutes: integer("total_break_minutes").notNull().default(0),
 
@@ -113,5 +116,7 @@ export const sessions = pgTable(
     index("idx_sessions_schedule_block").on(table.scheduleBlockId),
     index("idx_sessions_routine_occ").on(table.routineOccurrenceId),
     index("idx_sessions_routine_step_occ").on(table.routineStepOccurrenceId),
+    check("chk_sessions_focus_seconds_non_neg", sql`total_focus_seconds >= 0`),
+    check("chk_sessions_break_seconds_non_neg", sql`total_break_seconds >= 0`),
   ]
 );

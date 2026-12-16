@@ -25,13 +25,15 @@ class SessionController {
         sessionId: req.params.id,
       });
       if (transitionedToCompleted) {
+        const focusSeconds = Number(session.totalFocusSeconds ?? 0);
+        const eventDate = session.endedAt || new Date();
         await StreakService.dailyStreakUpdate(
           userId,
-          session.duration / 60,
-          new Date(),
+          focusSeconds / 60,
+          eventDate,
           req.timezone
         );
-        await StreakService.processDailyStreak(userId, new Date(), req.timezone);
+        await StreakService.processDailyStreak(userId, eventDate, req.timezone);
       }
 
       res.json({ success: true, session });

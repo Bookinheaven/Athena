@@ -705,6 +705,8 @@ export default class DeveloperDataService {
         const clientSessionId = `dev-data-${targetUser.id.substring(0, 8)}-${pDate.replace(/-/g, "")}-${s}-${Math.floor(rand() * 9999)}`;
         let createdSession = null;
 
+        const focusSegSec = Math.floor(actualDurationSec * 0.85);
+        const breakSegSec = isAbandoned ? 0 : (actualDurationSec - focusSegSec);
         try {
           const [sess] = await db
             .insert(sessions)
@@ -720,9 +722,11 @@ export default class DeveloperDataService {
               startedAt: sessionStartTime,
               endedAt: actualEndTime,
               plannedDurationSeconds: durationSeconds,
-              durationSeconds: actualDurationSec,
-              totalFocusMinutes: focusMins,
-              totalBreakMinutes: Math.floor(durationMinutes * 0.18),
+              durationSeconds: focusSegSec + breakSegSec,
+              totalFocusSeconds: focusSegSec,
+              totalBreakSeconds: breakSegSec,
+              totalFocusMinutes: Math.floor(focusSegSec / 60),
+              totalBreakMinutes: Math.floor(breakSegSec / 60),
               pauseCount: behavior === "deep_worker" ? 0 : rand() > 0.7 ? 1 : 0,
               totalPauseDurationSeconds: behavior === "deep_worker" ? 0 : rand() > 0.7 ? 60 : 0,
               focusSegmentsCompleted: Math.max(1, Math.floor(focusMins / 25)),
@@ -1330,6 +1334,8 @@ export default class DeveloperDataService {
           endedAt: sessionEnd,
           plannedDurationSeconds: durationSeconds,
           durationSeconds: durationSeconds,
+          totalFocusSeconds: durationSeconds,
+          totalBreakSeconds: 0,
           totalFocusMinutes: durationMinutes,
           totalBreakMinutes: 0,
           snapshotScheduleDate: pDate,

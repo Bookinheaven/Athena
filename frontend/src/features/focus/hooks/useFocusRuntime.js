@@ -93,21 +93,32 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
         });
         break;
 
-      case 'segment_complete':
+      case 'segment_complete': {
+        const completedSeg = state.segments?.[payload.segmentIndex];
         await sessionService.updateProgress({
           ...base,
           segment: {
             segmentIndex: payload.segmentIndex,
-            completedAt: new Date(),
+            duration: completedSeg?.duration ?? completedSeg?.totalDuration ?? 0,
+            completedAt: completedSeg?.completedAt || new Date().toISOString(),
           },
         });
         break;
+      }
 
       case 'complete':
         await sessionService.updateProgress({
           ...base,
           status: 'completed',
           duration: state.segments.reduce((s, seg) => s + (seg.duration || 0), 0),
+          sessionSegments: (state.segments || []).map((seg, idx) => ({
+            segmentIndex: idx,
+            type: seg.type,
+            duration: seg.duration || 0,
+            totalDuration: seg.totalDuration,
+            startedAt: seg.startedAt,
+            completedAt: seg.completedAt,
+          })),
           sessionStats: payload?.sessionStats || state.sessionStats,
           pauseEvents: state.pauseEvents,
         });
@@ -142,6 +153,18 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
             segmentIndex: payload.segmentIndex,
             duration: payload.elapsedSeconds,
           } : undefined,
+          sessionSegments: (state.segments || []).map((seg, idx) => ({
+            segmentIndex: idx,
+            type: seg.type,
+            duration:
+              idx === payload?.segmentIndex
+                ? Math.max(seg.duration || 0, Number(payload.elapsedSeconds) || 0)
+                : seg.duration || 0,
+            totalDuration: seg.totalDuration,
+            startedAt: seg.startedAt,
+            completedAt: seg.completedAt,
+          })),
+          pauseEvents: state.pauseEvents,
           sessionStats: payload?.sessionStats || state.sessionStats,
         });
         break;
@@ -363,10 +386,8 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
           sessionType: state.sessionType,
           taskIds: state.taskIds || [],
           sessionSegments: state.segments,
-          totalBreakMinutes:
-            state.segments.filter((s) => s.type === 'break').length,
-          totalFocusMinutes:
-            state.segments.filter((s) => s.type === 'focus').length,
+          totalBreakMinutes: 0,
+          totalFocusMinutes: 0,
           pauseEvents: [],
         };
 

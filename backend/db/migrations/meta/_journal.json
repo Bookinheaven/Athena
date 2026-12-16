@@ -43,6 +43,13 @@
       "when": 1796388100761,
       "tag": "0005_adaptive_recommendation_telemetry",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797395165470,
+      "tag": "0006_focus_accounting_and_telemetry",
+      "breakpoints": true
     }
   ]
 }

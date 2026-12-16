@@ -1211,7 +1211,7 @@ class StreakService {
     let contextSnapshot = null;
     if (shouldEnsureProductionRec || needsShadowInsert) {
       const boundedExec = await adaptiveRecommendationRepository
-        .getBoundedExecutionSummary(userId, execStart, execEnd)
+        .getBoundedExecutionSummary(userId, execStart, execEnd, { timezone: tz })
         .catch(() => ({ sessionSummary7d: {}, scheduleSummary7d: {} }));
       contextSnapshot = buildBoundedBehavioralContext({
         decision,
