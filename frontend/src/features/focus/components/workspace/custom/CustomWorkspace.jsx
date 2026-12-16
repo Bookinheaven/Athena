@@ -5,6 +5,7 @@ import { WorkspaceWidget } from "./WorkspaceWidget.jsx";
 import { WIDGET_METADATA } from "./WidgetPalette.jsx";
 import {
   SNAP_GRID,
+  snapToGrid,
   findNearestFreePosition,
   constrainResize,
 } from "./layoutEngine.js";
@@ -30,6 +31,30 @@ export const DEFAULT_CUSTOM_LAYOUT = [
   { id: "distractions", visible: false, x: 752, y: 640, width: 432, height: 256, zIndex: 1 },
   { id: "motivation", visible: false, x: 16, y: 816, width: 1168, height: 96, zIndex: 1 },
 ];
+
+const NOOP = () => {};
+
+function getMaxZIndex(items) {
+  let max = 1;
+  for (let i = 0; i < items.length; i++) {
+    const z = items[i]?.zIndex || 1;
+    if (z > max) max = z;
+  }
+  return max;
+}
+
+function isAlreadyUniquelyOnTop(items, widgetId) {
+  const maxZ = getMaxZIndex(items);
+  let targetZ = 0;
+  let countAtMax = 0;
+  for (let i = 0; i < items.length; i++) {
+    const w = items[i];
+    const z = w?.zIndex || 1;
+    if (z === maxZ) countAtMax += 1;
+    if (w?.id === widgetId) targetZ = z;
+  }
+  return targetZ === maxZ && countAtMax === 1;
+}
 
 function sanitizeLayout(rawLayout) {
   if (!Array.isArray(rawLayout) || rawLayout.length === 0) return DEFAULT_CUSTOM_LAYOUT;
@@ -76,9 +101,9 @@ export const CustomWorkspace = ({
   const [isEditMode, setIsEditMode] = useState(false);
   const [selectedWidgetId, setSelectedWidgetId] = useState(null);
 
-  // Dragging state and collision-free drop preview
-  const [draggedWidgetId, setDraggedWidgetId] = useState(null);
-  const [dropPreview, setDropPreview] = useState(null);
+  // Transient drag & resize previews separated from committed layout state
+  const [dragPreview, setDragPreview] = useState(null);
+  const [resizePreview, setResizePreview] = useState(null);
 
   const [isMobile, setIsMobile] = useState(
     typeof window !== "undefined" ? window.innerWidth < 768 : false
@@ -131,22 +156,24 @@ export const CustomWorkspace = ({
     return DEFAULT_CUSTOM_LAYOUT;
   });
 
-  // Re-read if user changes
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        setLayout(sanitizeLayout(parsed));
-        return;
-      }
-    } catch {}
-    setLayout(DEFAULT_CUSTOM_LAYOUT);
-  }, [storageKey]);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
 
-  // Persist layout to storage
-  const saveLayoutToStorage = useCallback(
+  const containerWidthRef = useRef(containerWidth);
+  containerWidthRef.current = containerWidth;
+
+  const activeInteractionCleanupRef = useRef(null);
+  const debounceTimerRef = useRef(null);
+  const pendingSaveLayoutRef = useRef(null);
+
+  // Pure storage write helper (never invoked inside a React state updater)
+  const persistLayoutNow = useCallback(
     (newLayout) => {
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      pendingSaveLayoutRef.current = null;
       try {
         localStorage.setItem(storageKey, JSON.stringify(newLayout));
       } catch (err) {
@@ -156,226 +183,467 @@ export const CustomWorkspace = ({
     [storageKey]
   );
 
-  // Bring selected widget to front
+  const scheduleDebouncedSave = useCallback(
+    (newLayout) => {
+      pendingSaveLayoutRef.current = newLayout;
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        const toSave = pendingSaveLayoutRef.current;
+        pendingSaveLayoutRef.current = null;
+        if (!toSave) return;
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(toSave));
+        } catch (err) {
+          console.error("Failed to save custom layout:", err);
+        }
+      }, 250);
+    },
+    [storageKey]
+  );
+
+  // Re-read if user changes
+  useEffect(() => {
+    activeInteractionCleanupRef.current?.({ cancel: true });
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    pendingSaveLayoutRef.current = null;
+
+    let next = DEFAULT_CUSTOM_LAYOUT;
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        next = sanitizeLayout(parsed);
+      }
+    } catch {}
+    layoutRef.current = next;
+    setLayout(next);
+  }, [storageKey]);
+
+  // Cancel active drag/resize listeners & flush pending debounced writes on unmount
+  useEffect(() => {
+    return () => {
+      activeInteractionCleanupRef.current?.({ cancel: true });
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (pendingSaveLayoutRef.current) {
+        const latest = pendingSaveLayoutRef.current;
+        pendingSaveLayoutRef.current = null;
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(latest));
+        } catch {
+          // ignore storage failure on unmount
+        }
+      }
+    };
+  }, [storageKey]);
+
+  // Bring selected widget to front (pure state update + debounced persistence)
   const bringToFront = useCallback(
     (widgetId) => {
-      setLayout((prev) => {
-        const maxZ = prev.reduce((max, w) => Math.max(max, w.zIndex || 1), 1);
-        const updated = prev.map((w) =>
-          w.id === widgetId ? { ...w, zIndex: maxZ + 1 } : w
-        );
-        saveLayoutToStorage(updated);
-        return updated;
-      });
+      const prev = layoutRef.current;
+      if (isAlreadyUniquelyOnTop(prev, widgetId)) return;
+      const maxZ = getMaxZIndex(prev);
+      const updated = prev.map((w) =>
+        w.id === widgetId ? { ...w, zIndex: maxZ + 1 } : w
+      );
+      layoutRef.current = updated;
+      setLayout(updated);
+      scheduleDebouncedSave(updated);
     },
-    [saveLayoutToStorage]
+    [scheduleDebouncedSave]
   );
 
   // Toggle widget visibility with automatic collision-free placement
   const handleToggleWidget = useCallback(
     (widgetId) => {
-      setLayout((prev) => {
-        const target = prev.find((w) => w.id === widgetId);
-        if (!target) return prev;
+      const prev = layoutRef.current;
+      const target = prev.find((w) => w.id === widgetId);
+      if (!target) return;
 
-        const willBeVisible = !target.visible;
-        let nextPos = { x: target.x, y: target.y };
+      const willBeVisible = !target.visible;
+      let nextPos = { x: target.x, y: target.y };
 
-        if (willBeVisible) {
-          // Find nearest available free position
-          const otherVisible = prev.filter((w) => w.visible && w.id !== widgetId);
-          nextPos = findNearestFreePosition({
-            targetX: target.x || SNAP_GRID,
-            targetY: target.y || SNAP_GRID,
-            width: target.width,
-            height: target.height,
-            otherWidgets: otherVisible,
-            containerWidth,
-          });
-        }
+      if (willBeVisible) {
+        const otherVisible = prev.filter((w) => w.visible && w.id !== widgetId);
+        nextPos = findNearestFreePosition({
+          targetX: target.x || SNAP_GRID,
+          targetY: target.y || SNAP_GRID,
+          width: target.width,
+          height: target.height,
+          otherWidgets: otherVisible,
+          containerWidth: containerWidthRef.current,
+        });
+      }
 
-        const updated = prev.map((w) =>
-          w.id === widgetId
-            ? { ...w, visible: willBeVisible, x: nextPos.x, y: nextPos.y }
-            : w
-        );
-        saveLayoutToStorage(updated);
-        return updated;
-      });
+      const updated = prev.map((w) =>
+        w.id === widgetId
+          ? { ...w, visible: willBeVisible, x: nextPos.x, y: nextPos.y }
+          : w
+      );
+      layoutRef.current = updated;
+      setLayout(updated);
+      persistLayoutNow(updated);
     },
-    [saveLayoutToStorage, containerWidth]
+    [persistLayoutNow]
   );
 
   // Reset to default layout
   const handleResetLayout = useCallback(() => {
     if (window.confirm("Reset custom workspace back to default layout?")) {
+      activeInteractionCleanupRef.current?.({ cancel: true });
+      layoutRef.current = DEFAULT_CUSTOM_LAYOUT;
       setLayout(DEFAULT_CUSTOM_LAYOUT);
-      saveLayoutToStorage(DEFAULT_CUSTOM_LAYOUT);
+      persistLayoutNow(DEFAULT_CUSTOM_LAYOUT);
       toast.success("Workspace reset to default layout");
     }
-  }, [saveLayoutToStorage]);
+  }, [persistLayoutNow]);
 
-  // Drag and drop with collision detection
-  const handleDragStart = (widgetId, e) => {
-    if (!isEditMode) return;
-    e.preventDefault();
-    e.stopPropagation();
+  const handleSelectWidget = useCallback(
+    (widgetId) => {
+      setSelectedWidgetId(widgetId);
+      bringToFront(widgetId);
+    },
+    [bringToFront]
+  );
 
-    setSelectedWidgetId(widgetId);
-    setDraggedWidgetId(widgetId);
-    bringToFront(widgetId);
+  // RAF-coalesced drag and drop with snapped-cell collision deduplication
+  const handleDragStart = useCallback(
+    (widgetId, e) => {
+      if (!isEditMode) return;
+      e.preventDefault();
+      e.stopPropagation();
 
-    const startPointerX = e.clientX;
-    const startPointerY = e.clientY;
-    const targetWidget = layout.find((w) => w.id === widgetId);
-    if (!targetWidget) return;
+      activeInteractionCleanupRef.current?.({ cancel: true });
 
-    const initialX = targetWidget.x;
-    const initialY = targetWidget.y;
-    const otherVisible = layout.filter((w) => w.visible && w.id !== widgetId);
+      const currentLayout = layoutRef.current;
+      const targetWidget = currentLayout.find((w) => w.id === widgetId);
+      if (!targetWidget) return;
 
-    // Initial preview at current spot
-    setDropPreview({
-      x: initialX,
-      y: initialY,
-      width: targetWidget.width,
-      height: targetWidget.height,
-    });
+      setSelectedWidgetId(widgetId);
 
-    let currentBestFreePos = { x: initialX, y: initialY };
+      const startPointerX = e.clientX;
+      const startPointerY = e.clientY;
+      const initialX = targetWidget.x;
+      const initialY = targetWidget.y;
+      const widgetW = targetWidget.width;
+      const widgetH = targetWidget.height;
+      const widthLimit = containerWidthRef.current;
+      const maxVisualX = Math.max(SNAP_GRID, widthLimit - widgetW - SNAP_GRID);
+      const otherVisible = currentLayout.filter((w) => w.visible && w.id !== widgetId);
 
-    const handlePointerMove = (moveEvent) => {
-      const dx = moveEvent.clientX - startPointerX;
-      const dy = moveEvent.clientY - startPointerY;
+      let latestPointerX = startPointerX;
+      let latestPointerY = startPointerY;
+      let lastVisualX = initialX;
+      let lastVisualY = initialY;
+      let lastSnappedX = snapToGrid(initialX);
+      let lastSnappedY = snapToGrid(initialY);
+      let currentBestFreePos = { x: initialX, y: initialY };
+      let rafId = null;
+      let finished = false;
 
-      const rawX = initialX + dx;
-      const rawY = initialY + dy;
-
-      // Keep dragged visual directly tracking cursor
-      const boundedVisualX = Math.max(
-        SNAP_GRID,
-        Math.min(containerWidth - targetWidget.width - SNAP_GRID, rawX)
-      );
-      const boundedVisualY = Math.max(SNAP_GRID, rawY);
-
-      // Dynamically calculate nearest valid free drop position
-      const freePos = findNearestFreePosition({
-        targetX: boundedVisualX,
-        targetY: boundedVisualY,
-        width: targetWidget.width,
-        height: targetWidget.height,
-        otherWidgets: otherVisible,
-        containerWidth,
+      setDragPreview({
+        widgetId,
+        offset: { x: 0, y: 0 },
+        drop: {
+          x: initialX,
+          y: initialY,
+          width: widgetW,
+          height: widgetH,
+        },
       });
 
-      currentBestFreePos = freePos;
+      const computeFrame = () => {
+        const dx = latestPointerX - startPointerX;
+        const dy = latestPointerY - startPointerY;
 
-      // Update drop preview box
-      setDropPreview({
-        x: freePos.x,
-        y: freePos.y,
-        width: targetWidget.width,
-        height: targetWidget.height,
-      });
+        const boundedVisualX = Math.max(SNAP_GRID, Math.min(maxVisualX, initialX + dx));
+        const boundedVisualY = Math.max(SNAP_GRID, initialY + dy);
 
-      // Update dragged item visual position during drag
-      setLayout((prev) =>
-        prev.map((w) =>
-          w.id === widgetId
-            ? { ...w, x: boundedVisualX, y: boundedVisualY }
-            : w
-        )
-      );
-    };
+        if (boundedVisualX === lastVisualX && boundedVisualY === lastVisualY) {
+          return;
+        }
+        lastVisualX = boundedVisualX;
+        lastVisualY = boundedVisualY;
 
-    const handlePointerUp = () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
+        const snappedX = snapToGrid(boundedVisualX);
+        const snappedY = snapToGrid(boundedVisualY);
 
-      setDraggedWidgetId(null);
-      setDropPreview(null);
+        if (snappedX !== lastSnappedX || snappedY !== lastSnappedY) {
+          lastSnappedX = snappedX;
+          lastSnappedY = snappedY;
+          currentBestFreePos = findNearestFreePosition({
+            targetX: boundedVisualX,
+            targetY: boundedVisualY,
+            width: widgetW,
+            height: widgetH,
+            otherWidgets: otherVisible,
+            containerWidth: widthLimit,
+          });
+        }
 
-      // Snap to the verified non-overlapping free position
-      setLayout((prev) => {
-        const updated = prev.map((w) =>
+        setDragPreview({
+          widgetId,
+          offset: {
+            x: boundedVisualX - initialX,
+            y: boundedVisualY - initialY,
+          },
+          drop: {
+            x: currentBestFreePos.x,
+            y: currentBestFreePos.y,
+            width: widgetW,
+            height: widgetH,
+          },
+        });
+      };
+
+      const flushFrame = () => {
+        rafId = null;
+        if (!finished) {
+          computeFrame();
+        }
+      };
+
+      const handlePointerMove = (moveEvent) => {
+        if (finished) return;
+        latestPointerX = moveEvent.clientX;
+        latestPointerY = moveEvent.clientY;
+        if (rafId === null) {
+          rafId = requestAnimationFrame(flushFrame);
+        }
+      };
+
+      const detach = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", handlePointerUp);
+        window.removeEventListener("pointercancel", handleCancel);
+        window.removeEventListener("keydown", handleEscape);
+        if (activeInteractionCleanupRef.current === cleanup) {
+          activeInteractionCleanupRef.current = null;
+        }
+      };
+
+      const handleCancel = () => {
+        if (finished) return;
+        finished = true;
+        detach();
+        setDragPreview(null);
+      };
+
+      const handleEscape = (keyEvent) => {
+        if (keyEvent.key === "Escape") {
+          handleCancel();
+        }
+      };
+
+      const handlePointerUp = (upEvent) => {
+        if (finished) return;
+        if (typeof upEvent?.clientX === "number" && typeof upEvent?.clientY === "number") {
+          latestPointerX = upEvent.clientX;
+          latestPointerY = upEvent.clientY;
+        }
+        computeFrame();
+        finished = true;
+        detach();
+        setDragPreview(null);
+
+        const latest = layoutRef.current;
+        const maxZ = getMaxZIndex(latest);
+        const alreadyTop = isAlreadyUniquelyOnTop(latest, widgetId);
+        const updated = latest.map((w) =>
           w.id === widgetId
             ? {
                 ...w,
                 x: currentBestFreePos.x,
                 y: currentBestFreePos.y,
+                zIndex: alreadyTop ? w.zIndex : maxZ + 1,
               }
             : w
         );
-        saveLayoutToStorage(updated);
-        return updated;
+        layoutRef.current = updated;
+        setLayout(updated);
+        persistLayoutNow(updated);
+      };
+
+      const cleanup = ({ cancel = false } = {}) => {
+        if (cancel) {
+          handleCancel();
+        } else {
+          detach();
+        }
+      };
+
+      activeInteractionCleanupRef.current = cleanup;
+      window.addEventListener("pointermove", handlePointerMove);
+      window.addEventListener("pointerup", handlePointerUp);
+      window.addEventListener("pointercancel", handleCancel);
+      window.addEventListener("keydown", handleEscape);
+    },
+    [isEditMode, persistLayoutNow]
+  );
+
+  // RAF-coalesced resize with snapped constraint deduplication
+  const handleResizeStart = useCallback(
+    (widgetId, e) => {
+      if (!isEditMode) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      activeInteractionCleanupRef.current?.({ cancel: true });
+
+      const currentLayout = layoutRef.current;
+      const targetWidget = currentLayout.find((w) => w.id === widgetId);
+      if (!targetWidget) return;
+
+      setSelectedWidgetId(widgetId);
+
+      const startPointerX = e.clientX;
+      const startPointerY = e.clientY;
+      const initialW = targetWidget.width;
+      const initialH = targetWidget.height;
+      const meta = WIDGET_METADATA[widgetId] || {};
+      const minW = meta.minWidth || 280;
+      const minH = meta.minHeight || 120;
+      const widthLimit = containerWidthRef.current;
+      const otherVisible = currentLayout.filter((w) => w.visible && w.id !== widgetId);
+
+      let latestPointerX = startPointerX;
+      let latestPointerY = startPointerY;
+      let lastW = initialW;
+      let lastH = initialH;
+      let rafId = null;
+      let finished = false;
+
+      setResizePreview({
+        widgetId,
+        size: { width: initialW, height: initialH },
       });
-    };
 
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-  };
+      const computeFrame = () => {
+        const dx = latestPointerX - startPointerX;
+        const dy = latestPointerY - startPointerY;
 
-  // Resize with collision constraints
-  const handleResizeStart = (widgetId, e) => {
-    if (!isEditMode) return;
-    e.preventDefault();
-    e.stopPropagation();
+        const constrained = constrainResize({
+          targetWidget,
+          intendedWidth: initialW + dx,
+          intendedHeight: initialH + dy,
+          otherWidgets: otherVisible,
+          containerWidth: widthLimit,
+          minWidth: minW,
+          minHeight: minH,
+        });
 
-    setSelectedWidgetId(widgetId);
-    bringToFront(widgetId);
+        if (constrained.width === lastW && constrained.height === lastH) {
+          return;
+        }
+        lastW = constrained.width;
+        lastH = constrained.height;
 
-    const startPointerX = e.clientX;
-    const startPointerY = e.clientY;
-    const targetWidget = layout.find((w) => w.id === widgetId);
-    if (!targetWidget) return;
+        setResizePreview({
+          widgetId,
+          size: { width: constrained.width, height: constrained.height },
+        });
+      };
 
-    const initialW = targetWidget.width;
-    const initialH = targetWidget.height;
-    const meta = WIDGET_METADATA[widgetId] || {};
-    const minW = meta.minWidth || 280;
-    const minH = meta.minHeight || 120;
-    const otherVisible = layout.filter((w) => w.visible && w.id !== widgetId);
+      const flushFrame = () => {
+        rafId = null;
+        if (!finished) {
+          computeFrame();
+        }
+      };
 
-    const handlePointerMove = (moveEvent) => {
-      const dx = moveEvent.clientX - startPointerX;
-      const dy = moveEvent.clientY - startPointerY;
+      const handlePointerMove = (moveEvent) => {
+        if (finished) return;
+        latestPointerX = moveEvent.clientX;
+        latestPointerY = moveEvent.clientY;
+        if (rafId === null) {
+          rafId = requestAnimationFrame(flushFrame);
+        }
+      };
 
-      const rawW = initialW + dx;
-      const rawH = initialH + dy;
+      const detach = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", handlePointerUp);
+        window.removeEventListener("pointercancel", handleCancel);
+        window.removeEventListener("keydown", handleEscape);
+        if (activeInteractionCleanupRef.current === cleanup) {
+          activeInteractionCleanupRef.current = null;
+        }
+      };
 
-      // Constrain resize so it never collides with neighboring widgets
-      const constrained = constrainResize({
-        targetWidget,
-        intendedWidth: rawW,
-        intendedHeight: rawH,
-        otherWidgets: otherVisible,
-        containerWidth,
-        minWidth: minW,
-        minHeight: minH,
-      });
+      const handleCancel = () => {
+        if (finished) return;
+        finished = true;
+        detach();
+        setResizePreview(null);
+      };
 
-      setLayout((prev) =>
-        prev.map((w) =>
+      const handleEscape = (keyEvent) => {
+        if (keyEvent.key === "Escape") {
+          handleCancel();
+        }
+      };
+
+      const handlePointerUp = (upEvent) => {
+        if (finished) return;
+        if (typeof upEvent?.clientX === "number" && typeof upEvent?.clientY === "number") {
+          latestPointerX = upEvent.clientX;
+          latestPointerY = upEvent.clientY;
+        }
+        computeFrame();
+        finished = true;
+        detach();
+        setResizePreview(null);
+
+        const latest = layoutRef.current;
+        const maxZ = getMaxZIndex(latest);
+        const alreadyTop = isAlreadyUniquelyOnTop(latest, widgetId);
+        const updated = latest.map((w) =>
           w.id === widgetId
-            ? { ...w, width: constrained.width, height: constrained.height }
+            ? {
+                ...w,
+                width: lastW,
+                height: lastH,
+                zIndex: alreadyTop ? w.zIndex : maxZ + 1,
+              }
             : w
-        )
-      );
-    };
+        );
+        layoutRef.current = updated;
+        setLayout(updated);
+        persistLayoutNow(updated);
+      };
 
-    const handlePointerUp = () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
+      const cleanup = ({ cancel = false } = {}) => {
+        if (cancel) {
+          handleCancel();
+        } else {
+          detach();
+        }
+      };
 
-      setLayout((latest) => {
-        saveLayoutToStorage(latest);
-        return latest;
-      });
-    };
-
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-  };
+      activeInteractionCleanupRef.current = cleanup;
+      window.addEventListener("pointermove", handlePointerMove);
+      window.addEventListener("pointerup", handlePointerUp);
+      window.addEventListener("pointercancel", handleCancel);
+      window.addEventListener("keydown", handleEscape);
+    },
+    [isEditMode, persistLayoutNow]
+  );
 
   // Dynamic canvas height to ensure all widgets have full breathing room
   const canvasHeight = useMemo(() => {
@@ -596,7 +864,47 @@ export const CustomWorkspace = ({
     }
   };
 
-  const visibleWidgets = layout.filter((w) => w.visible);
+  const visibleWidgets = useMemo(
+    () => layout.filter((w) => w.visible),
+    [layout]
+  );
+
+  const visibleIdsKey = visibleWidgets.map((w) => w.id).join("|");
+  const handleSaveManual = useCallback(
+    () => persistLayoutNow(layoutRef.current),
+    [persistLayoutNow]
+  );
+
+  const widgetContentById = useMemo(
+    () => ({
+      task: renderWidgetContent("task"),
+      stats: renderWidgetContent("stats"),
+      timer: renderWidgetContent("timer"),
+      controls: renderWidgetContent("controls"),
+      checklist: renderWidgetContent("checklist"),
+      notes: renderWidgetContent("notes"),
+      progress: renderWidgetContent("progress"),
+      distractions: renderWidgetContent("distractions"),
+      motivation: renderWidgetContent("motivation"),
+    }),
+    // Only recompute widget content elements when data props or visible widget set changes,
+    // never during active drag/resize preview updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      visibleIdsKey,
+      runtime,
+      todos,
+      newTodo,
+      notesProps,
+      sessionReview,
+      selectedDuration,
+      activeTaskTitle,
+      totalFocusSegments,
+      completedFocusSegments,
+      totalBreakSegments,
+      completedBreakSegments,
+    ]
+  );
 
   return (
     <div className="w-full max-w-7xl mx-auto px-2 sm:px-6 py-4 flex flex-col animate-in fade-in duration-300">
@@ -607,7 +915,7 @@ export const CustomWorkspace = ({
         layout={layout}
         onToggleWidget={handleToggleWidget}
         onResetLayout={handleResetLayout}
-        onSaveLayout={() => saveLayoutToStorage(layout)}
+        onSaveLayout={handleSaveManual}
       />
 
       {/* Mobile stacked layout */}
@@ -621,12 +929,12 @@ export const CustomWorkspace = ({
               isSelected={false}
               isDragging={false}
               isMobile={true}
-              onSelect={() => {}}
-              onDragStart={() => {}}
-              onResizeStart={() => {}}
-              onHide={() => handleToggleWidget(widget.id)}
+              onSelect={NOOP}
+              onDragStart={NOOP}
+              onResizeStart={NOOP}
+              onHide={handleToggleWidget}
             >
-              {renderWidgetContent(widget.id)}
+              {widgetContentById[widget.id]}
             </WorkspaceWidget>
           ))}
         </div>
@@ -657,14 +965,14 @@ export const CustomWorkspace = ({
           )}
 
           {/* Real-time Collision-Free Drop Preview Ghost Box */}
-          {draggedWidgetId && dropPreview && (
+          {dragPreview && (
             <div
               style={{
                 position: "absolute",
-                left: `${dropPreview.x}px`,
-                top: `${dropPreview.y}px`,
-                width: `${dropPreview.width}px`,
-                height: `${dropPreview.height}px`,
+                left: `${dragPreview.drop.x}px`,
+                top: `${dragPreview.drop.y}px`,
+                width: `${dragPreview.drop.width}px`,
+                height: `${dragPreview.drop.height}px`,
                 zIndex: 4,
               }}
               className="rounded-3xl border-2 border-dashed border-primary/70 bg-primary/10 shadow-inner pointer-events-none transition-all duration-75 flex items-center justify-center"
@@ -676,25 +984,29 @@ export const CustomWorkspace = ({
           )}
 
           {/* Render Active Widgets */}
-          {visibleWidgets.map((widget) => (
-            <WorkspaceWidget
-              key={widget.id}
-              widget={widget}
-              isEditMode={isEditMode}
-              isSelected={selectedWidgetId === widget.id}
-              isDragging={draggedWidgetId === widget.id}
-              isMobile={false}
-              onSelect={() => {
-                setSelectedWidgetId(widget.id);
-                bringToFront(widget.id);
-              }}
-              onDragStart={(e) => handleDragStart(widget.id, e)}
-              onResizeStart={(e) => handleResizeStart(widget.id, e)}
-              onHide={() => handleToggleWidget(widget.id)}
-            >
-              {renderWidgetContent(widget.id)}
-            </WorkspaceWidget>
-          ))}
+          {visibleWidgets.map((widget) => {
+            const isDragging = dragPreview?.widgetId === widget.id;
+            const isResizing = resizePreview?.widgetId === widget.id;
+            return (
+              <WorkspaceWidget
+                key={widget.id}
+                widget={widget}
+                isEditMode={isEditMode}
+                isSelected={selectedWidgetId === widget.id}
+                isDragging={isDragging}
+                isResizing={isResizing}
+                dragOffset={isDragging ? dragPreview.offset : null}
+                resizePreview={isResizing ? resizePreview.size : null}
+                isMobile={false}
+                onSelect={handleSelectWidget}
+                onDragStart={handleDragStart}
+                onResizeStart={handleResizeStart}
+                onHide={handleToggleWidget}
+              >
+                {widgetContentById[widget.id]}
+              </WorkspaceWidget>
+            );
+          })}
         </div>
       )}
     </div>
