@@ -65,7 +65,8 @@ export default function TimelineView({
   goals = [],
   onOpenCreateTask,
 }) {
-  const { selectedDate, setSelectedDate } = usePlannerStore();
+  const selectedDate = usePlannerStore((state) => state.selectedDate);
+  const setSelectedDate = usePlannerStore((state) => state.setSelectedDate);
   const [mobileView, setMobileView] = useState("timeline"); // 'timeline' | 'tasks'
 
   const {

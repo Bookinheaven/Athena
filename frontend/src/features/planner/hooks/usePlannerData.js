@@ -58,8 +58,9 @@ export const usePlannerData = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const currentUserId = (user?.id || user?._id)?.toString() || null;
-  const { setSelectedTaskId, setSelectedGoalId, setSelectedNoteId } =
-    usePlannerStore();
+  const setSelectedTaskId = usePlannerStore((state) => state.setSelectedTaskId);
+  const setSelectedGoalId = usePlannerStore((state) => state.setSelectedGoalId);
+  const setSelectedNoteId = usePlannerStore((state) => state.setSelectedNoteId);
 
   const [instanceId] = useState(() => createEventSourceId("planner"));
   const mountedRef = useRef(true);

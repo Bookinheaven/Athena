@@ -31,17 +31,15 @@ export default function Planner() {
   const dateParam = searchParams.get("date");
   const tabParam = searchParams.get("tab");
 
-  const {
-    activeTab,
-    setActiveTab,
-    selectedTaskId,
-    setSelectedTaskId,
-    selectedGoalId,
-    setSelectedGoalId,
-    selectedNoteId,
-    setSelectedNoteId,
-    setSelectedDate,
-  } = usePlannerStore();
+  const activeTab = usePlannerStore((state) => state.activeTab);
+  const setActiveTab = usePlannerStore((state) => state.setActiveTab);
+  const selectedTaskId = usePlannerStore((state) => state.selectedTaskId);
+  const setSelectedTaskId = usePlannerStore((state) => state.setSelectedTaskId);
+  const selectedGoalId = usePlannerStore((state) => state.selectedGoalId);
+  const setSelectedGoalId = usePlannerStore((state) => state.setSelectedGoalId);
+  const selectedNoteId = usePlannerStore((state) => state.selectedNoteId);
+  const setSelectedNoteId = usePlannerStore((state) => state.setSelectedNoteId);
+  const setSelectedDate = usePlannerStore((state) => state.setSelectedDate);
 
   useEffect(() => {
     if (dateParam) {

@@ -1,3 +1,4 @@
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   BrowserRouter,
   HashRouter,
@@ -6,9 +7,10 @@ import {
   Navigate,
 } from "react-router-dom";
 import { MotionConfig } from "framer-motion";
-import { ThemeProvider } from "@contexts/ThemeContext";
+import { ThemeProvider, useTheme } from "@contexts/ThemeContext";
 import { AuthProvider } from "@contexts/AuthContext";
 import { MultiAccountProvider } from "@contexts/MultiAccountContext";
+import { lazyRoute, LazyRouteErrorBoundary } from "@/components/RouteFallback";
 
 import AuthLayout from "@/pages/common/auth/AuthLayout";
 import Login from "@/pages/common/auth/pages/SignIn";
@@ -18,20 +20,42 @@ import ForgotPassword from "@/pages/common/auth/pages/ForgotPassword";
 import ResetPassword from "@/pages/common/auth/pages/ResetPassword";
 
 import ProtectedRoute from "@/components/ProtectedRoute";
-
-import FocusSession from "@/pages/user/focus/FocusSession";
-import Profile from "@/pages/user/profile/Profile";
-import Settings from "@/pages/user/settings/Settings";
-import Planner from "@/pages/user/planner/Planner";
 import UserLayout from "@/pages/layouts/UserLayout";
 import AdminLayout from "@/pages/layouts/AdminLayout";
-import UserDashboard from "@/pages/user/dashboard/UserDashboard";
-import AdminDashboard from "@/pages/admin/dashboard/AdminDashboard";
-import SessionHistory from "@/pages/user/sessions/SessionHistory";
 import RoleRoute from "@/components/RouteRole";
 import Titlebar from "@/components/Desktop/Titlebar";
 import GlobalShortcutsManager from "@/components/GlobalShortcutsManager";
-import ThemeSelectorModal from "@/components/customs/ThemeSelectorModal";
+
+const ThemeSelectorModal = lazy(() => import("@/components/customs/ThemeSelectorModal"));
+
+export function ThemeSelectorModalHost() {
+  const { showThemeModal } = useTheme();
+  const [hasOpened, setHasOpened] = useState(false);
+
+  useEffect(() => {
+    if (showThemeModal) {
+      setHasOpened(true);
+    }
+  }, [showThemeModal]);
+
+  if (!showThemeModal && !hasOpened) return null;
+
+  return (
+    <LazyRouteErrorBoundary>
+      <Suspense fallback={null}>
+        <ThemeSelectorModal />
+      </Suspense>
+    </LazyRouteErrorBoundary>
+  );
+}
+
+const FocusSession = lazyRoute(() => import("@/pages/user/focus/FocusSession"));
+const Profile = lazyRoute(() => import("@/pages/user/profile/Profile"));
+const Settings = lazyRoute(() => import("@/pages/user/settings/Settings"));
+const Planner = lazyRoute(() => import("@/pages/user/planner/Planner"));
+const UserDashboard = lazyRoute(() => import("@/pages/user/dashboard/UserDashboard"));
+const AdminDashboard = lazyRoute(() => import("@/pages/admin/dashboard/AdminDashboard"));
+const SessionHistory = lazyRoute(() => import("@/pages/user/sessions/SessionHistory"));
 
 const isPackagedDesktop =
   typeof window !== "undefined" && window.location?.protocol === "file:";
@@ -45,7 +69,7 @@ function App() {
         <MultiAccountProvider>
           <Router>
             <GlobalShortcutsManager />
-            <ThemeSelectorModal />
+            <ThemeSelectorModalHost />
             <div className="flex flex-col h-screen max-h-screen w-full overflow-hidden bg-white dark:bg-[#0c0c0e]">
               <Titlebar />
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden">

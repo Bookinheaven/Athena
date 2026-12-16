@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import authService from "../services/authService";
 import {
   clearInMemoryAuthState,
@@ -166,7 +166,7 @@ export const AuthProvider = ({ children }) => {
     };
   }, [clearClientSession, refreshUser]);
 
-  const login = async (credentials) => {
+  const login = useCallback(async (credentials) => {
     clearUserTransientState();
     const res = await authService.login(credentials);
     if (!res?.success || !res?.user) {
@@ -178,29 +178,29 @@ export const AuthProvider = ({ children }) => {
       ...res,
       user: normalized,
     };
-  };
+  }, [applyAuthenticatedUser, broadcastAuthEvent]);
 
-  const register = async (userData) => {
+  const register = useCallback(async (userData) => {
     return await authService.register(userData);
-  };
+  }, []);
 
-  const verifyEmail = async (email, otp) => {
+  const verifyEmail = useCallback(async (email, otp) => {
     return await authService.verifyEmail(email, otp);
-  };
+  }, []);
 
-  const requestPasswordReset = async (email) => {
+  const requestPasswordReset = useCallback(async (email) => {
     return await authService.requestPasswordReset(email);
-  };
+  }, []);
 
-  const resendOTPCode = async (userData) => {
+  const resendOTPCode = useCallback(async (userData) => {
     return await authService.resendCode(userData);
-  };
+  }, []);
 
-  const resetPassword = async (email, otp, newPassword) => {
+  const resetPassword = useCallback(async (email, otp, newPassword) => {
     return await authService.resetPassword(email, otp, newPassword);
-  };
+  }, []);
 
-  const switchSession = async (targetUserId) => {
+  const switchSession = useCallback(async (targetUserId) => {
     clearUserTransientState();
     const res = await authService.switchAccount(targetUserId);
     if (res?.success && res.user) {
@@ -212,47 +212,64 @@ export const AuthProvider = ({ children }) => {
       };
     }
     return res;
-  };
+  }, [applyAuthenticatedUser, broadcastAuthEvent]);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     try {
       await authService.logout();
     } finally {
       clearClientSession(false);
       broadcastAuthEvent("logout");
     }
-  };
+  }, [clearClientSession, broadcastAuthEvent]);
 
-  const logoutAll = async () => {
+  const logoutAll = useCallback(async () => {
     try {
       await authService.logoutAll();
     } finally {
       clearClientSession(true);
       broadcastAuthEvent("logout-all");
     }
-  };
+  }, [clearClientSession, broadcastAuthEvent]);
 
-  const notifyPasswordChanged = () => {
+  const notifyPasswordChanged = useCallback(() => {
     clearClientSession(true);
     broadcastAuthEvent("password-changed");
-  };
+  }, [clearClientSession, broadcastAuthEvent]);
 
-  const value = {
-    user,
-    setUser,
-    loading,
-    refreshUser,
-    login,
-    switchSession,
-    register,
-    resendOTPCode,
-    verifyEmail,
-    requestPasswordReset,
-    resetPassword,
-    logout,
-    logoutAll,
-    notifyPasswordChanged,
-  };
+  const value = useMemo(
+    () => ({
+      user,
+      setUser,
+      loading,
+      refreshUser,
+      login,
+      switchSession,
+      register,
+      resendOTPCode,
+      verifyEmail,
+      requestPasswordReset,
+      resetPassword,
+      logout,
+      logoutAll,
+      notifyPasswordChanged,
+    }),
+    [
+      user,
+      loading,
+      refreshUser,
+      login,
+      switchSession,
+      register,
+      resendOTPCode,
+      verifyEmail,
+      requestPasswordReset,
+      resetPassword,
+      logout,
+      logoutAll,
+      notifyPasswordChanged,
+    ]
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

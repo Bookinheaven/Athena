@@ -73,7 +73,9 @@ export const Topbar = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const { setShowThemeModal } = useTheme();
-  const { sidebarCollapsed, toggleSidebarCollapsed, toggleMobileNav } = useUIStore();
+  const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
+  const toggleSidebarCollapsed = useUIStore((state) => state.toggleSidebarCollapsed);
+  const toggleMobileNav = useUIStore((state) => state.toggleMobileNav);
   const userId = user?.id;
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);

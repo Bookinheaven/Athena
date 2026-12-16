@@ -1,20 +1,8 @@
-import lightCss from "./light.css?raw";
-import vercelCss from "./vercel.css?raw";
-import darkCss from "./dark.css?raw";
-import midnightCss from "./midnight.css?raw";
-import cyberpunkCss from "./cyberpunk.css?raw";
-import nordCss from "./nord.css?raw";
-import forestCss from "./forest.css?raw";
-import sunsetCss from "./sunset.css?raw";
-import solarizedCss from "./solarized.css?raw";
-import draculaCss from "./dracula.css?raw";
-import monokaiCss from "./monokai.css?raw";
-import amethystCss from "./amethyst.css?raw";
-import coffeeCss from "./coffee.css?raw";
+import THEME_TOKENS from "virtual:theme-tokens";
 
 /**
- * Extracts CSS custom property values from a single theme stylesheet so
- * UI preview metadata stays synchronized with the CSS source of truth.
+ * Extracts CSS custom property values from a single theme stylesheet.
+ * Used by theme verification tests to validate the CSS source of truth.
  */
 export function parseCssThemeTokens(cssText) {
   const tokens = {};
@@ -24,28 +12,8 @@ export function parseCssThemeTokens(cssText) {
   return tokens;
 }
 
-const CSS_SOURCES = {
-  light: lightCss,
-  vercel: vercelCss,
-  dark: darkCss,
-  midnight: midnightCss,
-  cyberpunk: cyberpunkCss,
-  nord: nordCss,
-  forest: forestCss,
-  sunset: sunsetCss,
-  solarized: solarizedCss,
-  dracula: draculaCss,
-  monokai: monokaiCss,
-  amethyst: amethystCss,
-  coffee: coffeeCss,
-};
-
-const PARSED_TOKENS = Object.fromEntries(
-  Object.entries(CSS_SOURCES).map(([id, css]) => [id, parseCssThemeTokens(css)])
-);
-
 function buildCssThemeEntry({ id, name, description, isPremium }) {
-  const tokens = PARSED_TOKENS[id];
+  const tokens = THEME_TOKENS[id];
   return {
     id,
     name,
@@ -64,10 +32,10 @@ export const AVAILABLE_THEMES = [
     id: "system",
     name: "System Default",
     description: "Follow your operating system light or dark preference automatically",
-    color: PARSED_TOKENS.light["muted-foreground"],
-    accent: PARSED_TOKENS.dark.primary,
-    accentForeground: PARSED_TOKENS.dark["primary-foreground"],
-    cardColor: PARSED_TOKENS.dark.card,
+    color: THEME_TOKENS.light["muted-foreground"],
+    accent: THEME_TOKENS.dark.primary,
+    accentForeground: THEME_TOKENS.dark["primary-foreground"],
+    cardColor: THEME_TOKENS.dark.card,
     isDark: null,
     isPremium: false,
   },

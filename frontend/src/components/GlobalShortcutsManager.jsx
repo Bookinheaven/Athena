@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import CommandPalette from "@/components/CommandPalette";
@@ -6,6 +6,25 @@ import ShortcutsCheatSheet from "@/components/ShortcutsCheatSheet";
 import AccountSwitcherModal from "@/components/AccountSwitcherModal";
 import { useTheme } from "@contexts/ThemeContext";
 import { useAuth } from "@contexts/AuthContext";
+
+const AUTH_PATHS = new Set([
+  "/login",
+  "/register",
+  "/verify-email",
+  "/forgot-password",
+  "/reset-password",
+  "/",
+]);
+
+const SEQUENCE_ROUTES = {
+  d: "/dashboard",
+  t: "/dashboard",
+  p: "/planner",
+  f: "/focus-page",
+  h: "/sessions",
+  u: "/profile",
+  s: "/settings",
+};
 
 const GlobalShortcutsManager = () => {
   const navigate = useNavigate();
@@ -17,98 +36,111 @@ const GlobalShortcutsManager = () => {
   const [pendingG, setPendingG] = useState(false);
   const { toggleTheme } = useTheme();
 
-  const isAuthPage =
-    [
-      "/login",
-      "/register",
-      "/verify-email",
-      "/forgot-password",
-      "/reset-password",
-      "/",
-    ].includes(location.pathname) || !user;
+  const isAuthPage = AUTH_PATHS.has(location.pathname) || !user;
+
+  const pendingGRef = useRef(false);
+  pendingGRef.current = pendingG;
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const toggleThemeRef = useRef(toggleTheme);
+  toggleThemeRef.current = toggleTheme;
+  const modalStateRef = useRef({ showPalette, showCheatSheet, showSwitcher });
+  modalStateRef.current = { showPalette, showCheatSheet, showSwitcher };
 
   // Reset sequential G key timeout after 1.5 seconds
   useEffect(() => {
-    if (!pendingG) return;
-    const timer = setTimeout(() => setPendingG(false), 1500);
+    if (!pendingG) return undefined;
+    const timer = setTimeout(() => {
+      pendingGRef.current = false;
+      setPendingG(false);
+    }, 1500);
     return () => clearTimeout(timer);
   }, [pendingG]);
 
-  // Handle sequential G -> [key] navigation
+  // Clear pending G sequence when leaving authenticated workspace
   useEffect(() => {
+    if (isAuthPage && pendingGRef.current) {
+      pendingGRef.current = false;
+      setPendingG(false);
+    }
+  }, [isAuthPage]);
+
+  // Handle sequential G -> [key] navigation without re-attaching listener per state change
+  useEffect(() => {
+    if (isAuthPage) return undefined;
+
     const handleSeqKey = (e) => {
-      if (isAuthPage) return;
       const target = e.target;
+      const tagName = target?.tagName;
       const isInput =
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable;
+        tagName === "INPUT" ||
+        tagName === "TEXTAREA" ||
+        tagName === "SELECT" ||
+        Boolean(target?.isContentEditable) ||
+        Boolean(target?.closest?.(".ProseMirror"));
       if (isInput) return;
 
-      if (!pendingG) {
+      const key = e.key?.toLowerCase();
+      if (!key) return;
+
+      if (!pendingGRef.current) {
         if (
-          e.key.toLowerCase() === "g" &&
+          key === "g" &&
           !e.metaKey &&
           !e.ctrlKey &&
           !e.altKey &&
           !e.shiftKey
         ) {
+          pendingGRef.current = true;
           setPendingG(true);
         }
-      } else {
-        const key = e.key.toLowerCase();
-        if (key === "d" || key === "t") {
-          e.preventDefault();
-          navigate("/dashboard");
-          setPendingG(false);
-        } else if (key === "p") {
-          e.preventDefault();
-          navigate("/planner");
-          setPendingG(false);
-        } else if (key === "f") {
-          e.preventDefault();
-          navigate("/focus-page");
-          setPendingG(false);
-        } else if (key === "h") {
-          e.preventDefault();
-          navigate("/sessions");
-          setPendingG(false);
-        } else if (key === "u") {
-          e.preventDefault();
-          navigate("/profile");
-          setPendingG(false);
-        } else if (key === "s") {
-          e.preventDefault();
-          navigate("/settings");
-          setPendingG(false);
-        } else if (e.key === "Escape") {
-          setPendingG(false);
-        } else {
-          setPendingG(false);
-        }
+        return;
       }
+
+      // Protect browser/OS modifier shortcuts even if pressed mid-sequence
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        pendingGRef.current = false;
+        setPendingG(false);
+        return;
+      }
+
+      const route = SEQUENCE_ROUTES[key];
+      if (route) {
+        e.preventDefault();
+        navigateRef.current(route);
+      }
+
+      pendingGRef.current = false;
+      setPendingG(false);
     };
+
     window.addEventListener("keydown", handleSeqKey);
     return () => window.removeEventListener("keydown", handleSeqKey);
-  }, [pendingG, navigate, isAuthPage]);
+  }, [isAuthPage]);
 
-  useShortcuts({
-    disabled: isAuthPage,
-    onToggleCommandPalette: () => {
-      setShowPalette((prev) => !prev);
-      setShowCheatSheet(false);
-    },
-    onToggleCheatSheet: () => {
-      setShowCheatSheet((prev) => !prev);
-      setShowPalette(false);
-    },
-    onEscape: () => {
-      if (showPalette) setShowPalette(false);
-      if (showCheatSheet) setShowCheatSheet(false);
-      if (showSwitcher) setShowSwitcher(false);
-      if (pendingG) setPendingG(false);
-    },
-    customShortcuts: [
+  const handleToggleCommandPalette = useCallback(() => {
+    setShowPalette((prev) => !prev);
+    setShowCheatSheet(false);
+  }, []);
+
+  const handleToggleCheatSheet = useCallback(() => {
+    setShowCheatSheet((prev) => !prev);
+    setShowPalette(false);
+  }, []);
+
+  const handleEscape = useCallback(() => {
+    const modals = modalStateRef.current;
+    if (modals.showPalette) setShowPalette(false);
+    if (modals.showCheatSheet) setShowCheatSheet(false);
+    if (modals.showSwitcher) setShowSwitcher(false);
+    if (pendingGRef.current) {
+      pendingGRef.current = false;
+      setPendingG(false);
+    }
+  }, []);
+
+  const customShortcuts = useMemo(
+    () => [
       {
         key: "s",
         alt: true,
@@ -118,11 +150,26 @@ const GlobalShortcutsManager = () => {
         key: "t",
         alt: true,
         action: () => {
-          if (toggleTheme) toggleTheme();
+          if (toggleThemeRef.current) toggleThemeRef.current();
         },
       },
     ],
+    []
+  );
+
+  useShortcuts({
+    disabled: isAuthPage,
+    onToggleCommandPalette: handleToggleCommandPalette,
+    onToggleCheatSheet: handleToggleCheatSheet,
+    onEscape: handleEscape,
+    customShortcuts,
   });
+
+  const closePalette = useCallback(() => setShowPalette(false), []);
+  const openSwitcher = useCallback(() => setShowSwitcher(true), []);
+  const openCheatSheet = useCallback(() => setShowCheatSheet(true), []);
+  const closeCheatSheet = useCallback(() => setShowCheatSheet(false), []);
+  const closeSwitcher = useCallback(() => setShowSwitcher(false), []);
 
   if (isAuthPage) return null;
 
@@ -130,18 +177,18 @@ const GlobalShortcutsManager = () => {
     <>
       <CommandPalette
         isOpen={showPalette}
-        onClose={() => setShowPalette(false)}
-        onOpenAccountSwitcher={() => setShowSwitcher(true)}
-        onOpenCheatSheet={() => setShowCheatSheet(true)}
+        onClose={closePalette}
+        onOpenAccountSwitcher={openSwitcher}
+        onOpenCheatSheet={openCheatSheet}
         onToggleTheme={toggleTheme}
       />
       <ShortcutsCheatSheet
         isOpen={showCheatSheet}
-        onClose={() => setShowCheatSheet(false)}
+        onClose={closeCheatSheet}
       />
       <AccountSwitcherModal
         isOpen={showSwitcher}
-        onClose={() => setShowSwitcher(false)}
+        onClose={closeSwitcher}
       />
       {pendingG && (
         <div className="fixed bottom-6 right-6 z-50 bg-white/95 dark:bg-[#131317]/95 backdrop-blur-xl text-neutral-900 dark:text-white text-xs font-mono px-4 py-2.5 rounded-xl border border-neutral-200/80 dark:border-white/10 shadow-[0_10px_30px_-5px_rgba(0,0,0,0.5)] flex items-center gap-3 animate-in fade-in slide-in-from-bottom-2 duration-200">

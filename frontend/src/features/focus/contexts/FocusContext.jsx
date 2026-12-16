@@ -7,6 +7,7 @@ import sessionService from '@services/sessionService.js';
 import { APP_EVENTS } from '@/config/events';
 
 const FocusContext = createContext(null);
+const FocusActionsContext = createContext(null);
 
 export function FocusProvider({ children, initialContext }) {
   const { user } = useAuth();
@@ -76,30 +77,40 @@ export function FocusProvider({ children, initialContext }) {
     });
   }, []);
 
+  const sessionReviewRef = useRef(sessionReview);
+  sessionReviewRef.current = sessionReview;
+  const isSubmittingReviewRef = useRef(isSubmittingReview);
+  isSubmittingReviewRef.current = isSubmittingReview;
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
+
   const submitSessionReview = useCallback(async () => {
-    if (isSubmittingReview) return;
+    if (isSubmittingReviewRef.current) return;
+    isSubmittingReviewRef.current = true;
     setIsSubmittingReview(true);
+    const activeRuntime = runtimeRef.current;
+    const activeReview = sessionReviewRef.current;
     try {
-      await runtime.commands.forceSave();
-      if (runtime.sessionId) {
+      await activeRuntime.commands.forceSave();
+      if (activeRuntime.sessionId) {
         try {
           await sessionService.sessionFeedback({
-            sessionId: runtime.sessionId,
-            feedback: sessionReview,
+            sessionId: activeRuntime.sessionId,
+            feedback: activeReview,
           });
           try {
             window.dispatchEvent(
               new CustomEvent(APP_EVENTS.TASKS_CHANGED, {
                 detail: {
-                  taskOutcome: sessionReview.taskOutcome,
-                  taskOutcomes: sessionReview.taskOutcomes,
+                  taskOutcome: activeReview.taskOutcome,
+                  taskOutcomes: activeReview.taskOutcomes,
                 },
               })
             );
             window.dispatchEvent(
               new CustomEvent(APP_EVENTS.ROUTINES_CHANGED, {
                 detail: {
-                  routineStepOutcome: sessionReview.routineStepOutcome || sessionReview.taskOutcome,
+                  routineStepOutcome: activeReview.routineStepOutcome || activeReview.taskOutcome,
                 },
               })
             );
@@ -108,12 +119,37 @@ export function FocusProvider({ children, initialContext }) {
           console.error('[FocusContext] Feedback save failed:', err);
         }
       }
-      runtime.commands.stop();
+      activeRuntime.commands.stop();
       setSessionReview({ mood: null, focus: null, distractions: '', taskOutcome: null, taskOutcomes: {}, routineStepOutcome: null });
     } finally {
+      isSubmittingReviewRef.current = false;
       setIsSubmittingReview(false);
     }
-  }, [isSubmittingReview, runtime.commands, runtime.sessionId, sessionReview]);
+  }, []);
+
+  const actionsValue = useMemo(
+    () => ({
+      commands: runtime.commands,
+      setSetting,
+      saveSettingsToBackend,
+      resetSettings,
+      modifySettings,
+      setSessionReview,
+      updateReview,
+      toggleReviewDistraction,
+      submitSessionReview,
+    }),
+    [
+      runtime.commands,
+      setSetting,
+      saveSettingsToBackend,
+      resetSettings,
+      modifySettings,
+      updateReview,
+      toggleReviewDistraction,
+      submitSessionReview,
+    ]
+  );
 
   const value = useMemo(
     () => ({
@@ -148,9 +184,11 @@ export function FocusProvider({ children, initialContext }) {
   );
 
   return (
-    <FocusContext.Provider value={value}>
-      {children}
-    </FocusContext.Provider>
+    <FocusActionsContext.Provider value={actionsValue}>
+      <FocusContext.Provider value={value}>
+        {children}
+      </FocusContext.Provider>
+    </FocusActionsContext.Provider>
   );
 }
 
@@ -158,6 +196,14 @@ export function useFocus() {
   const ctx = useContext(FocusContext);
   if (!ctx) {
     throw new Error('useFocus must be used within a FocusProvider');
+  }
+  return ctx;
+}
+
+export function useFocusActions() {
+  const ctx = useContext(FocusActionsContext);
+  if (!ctx) {
+    throw new Error('useFocusActions must be used within a FocusProvider');
   }
   return ctx;
 }

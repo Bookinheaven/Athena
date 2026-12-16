@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AuthContext } from './AuthContext';
 import { getUserScopedKey } from '../services/userStateService';
 import userService from '../services/userService';
@@ -94,7 +94,7 @@ export const ThemeProvider = ({ children }) => {
       const localSaved =
         typeof localStorage !== 'undefined' ? localStorage.getItem('app-theme') : null;
       const fallback = isValidThemeId(localSaved) ? localSaved : DEFAULT_THEME;
-      setThemeState(fallback);
+      setThemeState((prev) => (prev === fallback ? prev : fallback));
       return;
     }
 
@@ -111,7 +111,7 @@ export const ThemeProvider = ({ children }) => {
       (isValidThemeId(localTheme) && localTheme) ||
       DEFAULT_THEME;
 
-    setThemeState(targetTheme);
+    setThemeState((prev) => (prev === targetTheme ? prev : targetTheme));
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(getUserScopedKey('app-theme', userId), targetTheme);
       localStorage.setItem('app-theme', targetTheme);
@@ -180,17 +180,20 @@ export const ThemeProvider = ({ children }) => {
     setTheme(nextTheme);
   }, [setTheme]);
 
+  const value = useMemo(
+    () => ({
+      theme,
+      setTheme,
+      toggleTheme,
+      showThemeModal,
+      setShowThemeModal,
+      availableThemes: AVAILABLE_THEMES,
+    }),
+    [theme, setTheme, toggleTheme, showThemeModal]
+  );
+
   return (
-    <ThemeContext.Provider
-      value={{
-        theme,
-        setTheme,
-        toggleTheme,
-        showThemeModal,
-        setShowThemeModal,
-        availableThemes: AVAILABLE_THEMES
-      }}
-    >
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

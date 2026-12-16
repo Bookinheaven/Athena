@@ -37,7 +37,7 @@ const getInitials = (name) => {
 
 export const Sidebar = ({ className }) => {
   const { user, logout } = useAuth();
-  const { sidebarCollapsed } = useUIStore();
+  const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const userId = user?.id;
   const navigate = useNavigate();
   const location = useLocation();
