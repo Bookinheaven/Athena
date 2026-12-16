@@ -7,15 +7,15 @@ const TYPE_CONFIG = {
     iconColor: "text-destructive",
     iconBg: "bg-destructive/10",
     iconBorder: "border-destructive/20",
-    confirmClass: "bg-destructive text-white hover:bg-destructive/90 shadow-lg shadow-destructive/20",
+    confirmClass: "bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-lg shadow-destructive/20",
     confirmLabel: "Log out",
   },
   warning: {
     icon: AlertTriangle,
-    iconColor: "text-amber-500",
-    iconBg: "bg-amber-500/10",
-    iconBorder: "border-amber-500/20",
-    confirmClass: "bg-amber-500 text-white hover:bg-amber-600 shadow-lg shadow-amber-500/20",
+    iconColor: "text-warning",
+    iconBg: "bg-warning/10",
+    iconBorder: "border-warning/20",
+    confirmClass: "bg-warning text-warning-foreground hover:bg-warning/90 shadow-lg shadow-warning/20",
     confirmLabel: "Continue",
   },
   delete: {
@@ -23,7 +23,7 @@ const TYPE_CONFIG = {
     iconColor: "text-destructive",
     iconBg: "bg-destructive/10",
     iconBorder: "border-destructive/20",
-    confirmClass: "bg-destructive text-white hover:bg-destructive/90 shadow-lg shadow-destructive/20",
+    confirmClass: "bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-lg shadow-destructive/20",
     confirmLabel: "Delete",
   },
   info: {
@@ -71,7 +71,7 @@ export const ConfirmModal = ({
             className="relative w-full max-w-sm overflow-hidden rounded-2xl border border-border/60 bg-card shadow-2xl"
           >
             {/* Top accent line */}
-            <div className={`h-px w-full ${type === "danger" || type === "delete" ? "bg-destructive/50" : type === "warning" ? "bg-amber-500/50" : "bg-primary/50"}`} />
+            <div className={`h-px w-full ${type === "danger" || type === "delete" ? "bg-destructive/50" : type === "warning" ? "bg-warning/50" : "bg-primary/50"}`} />
 
             <div className="p-6">
               {/* Icon */}

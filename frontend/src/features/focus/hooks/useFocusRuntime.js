@@ -1,4 +1,4 @@
-import { useState, useReducer, useRef, useCallback, useEffect } from 'react';
+import { useState, useReducer, useRef, useCallback, useEffect, useMemo } from 'react';
 import { PHASES, EVENTS, EFFECTS } from '../runtime/constants.js';
 import { transition, INITIAL_STATE } from '../runtime/focusReducer.js';
 import { WallClockTimer } from '../runtime/timerClock.js';
@@ -197,8 +197,62 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
   }, []);
 
   /**
-   * Check whether the active segment has elapsed its planned duration.
-   * Prevents relying exclusively on setTimeout in background/throttled scenarios.
+   * Schedule a single wall-clock setTimeout that fires when the segment should
+   * complete, re-arming cleanly if timer jitter fires early or after wakeup.
+   *
+   * @param {number} segmentIndex
+   */
+  const scheduleSegmentCompletion = useCallback((segmentIndex) => {
+    clearCompletionTimeout();
+
+    const state = runtimeStateRef.current;
+    if (state.phase !== PHASES.RUNNING) return;
+    if (state.segmentIndex !== segmentIndex) return;
+    const seg = state.segments[segmentIndex];
+    if (!seg || seg.completedAt) return;
+
+    const targetMs = seg.totalDuration * 1000;
+    const elapsedMs = timerRef.current
+      ? timerRef.current.getElapsedMs()
+      : recoverElapsed(seg) * 1000;
+    const remainingMs = Math.max(0, targetMs - elapsedMs);
+
+    if (remainingMs <= 0) {
+      dispatch({
+        type: EVENTS.SEGMENT_COMPLETE,
+        payload: { completedAtIso: new Date().toISOString() },
+      });
+      return;
+    }
+
+    completionRef.current = setTimeout(() => {
+      completionRef.current = null;
+      const current = runtimeStateRef.current;
+      if (current.phase !== PHASES.RUNNING) return;
+      if (current.segmentIndex !== segmentIndex) return;
+      const currentSeg = current.segments[segmentIndex];
+      if (!currentSeg || currentSeg.completedAt) return;
+
+      const actualElapsedMs = timerRef.current
+        ? timerRef.current.getElapsedMs()
+        : targetMs;
+      if (actualElapsedMs < targetMs) {
+        // Early timer jitter: re-arm for the remaining milliseconds
+        scheduleSegmentCompletion(segmentIndex);
+        return;
+      }
+
+      dispatch({
+        type: EVENTS.SEGMENT_COMPLETE,
+        payload: { completedAtIso: new Date().toISOString() },
+      });
+    }, remainingMs);
+  }, [clearCompletionTimeout, dispatch]);
+
+  /**
+   * Re-evaluate active segment completion on foreground / focus / wakeup and
+   * re-align the boundary timeout if still running in case background throttling
+   * delayed or drifted the scheduled timer.
    */
   const checkSegmentCompletion = useCallback(() => {
     const current = runtimeStateRef.current;
@@ -208,51 +262,19 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
 
     const timer = timerRef.current;
     if (!timer) return;
-    const elapsed = timer.getElapsedSeconds();
-    if (elapsed >= seg.totalDuration) {
+
+    const elapsedMs = timer.getElapsedMs();
+    const targetMs = seg.totalDuration * 1000;
+    if (elapsedMs >= targetMs) {
       clearCompletionTimeout();
       dispatch({
         type: EVENTS.SEGMENT_COMPLETE,
         payload: { completedAtIso: new Date().toISOString() },
       });
+    } else {
+      scheduleSegmentCompletion(current.segmentIndex);
     }
-  }, [clearCompletionTimeout, dispatch]);
-
-  /**
-   * Schedule a single wall-clock setTimeout that fires when the segment should complete. (replaces the RAF-based timeLeft check).
-   *
-   * @param {number} segmentIndex
-   */
-  const scheduleSegmentCompletion = useCallback((segmentIndex) => {
-    clearCompletionTimeout();
-
-    const state = runtimeStateRef.current;
-    const seg = state.segments[segmentIndex];
-    if (!seg || seg.completedAt) return;
-
-    const elapsed = timerRef.current ? timerRef.current.getElapsedSeconds() : recoverElapsed(seg);
-    const remaining = Math.max(0, seg.totalDuration - elapsed);
-
-    if (remaining <= 0) {
-      dispatch({
-        type: EVENTS.SEGMENT_COMPLETE,
-        payload: { completedAtIso: new Date().toISOString() },
-      });
-      return;
-    }
-
-    completionRef.current = setTimeout(() => {
-      // Check guard again in case something changed (STOP, RESET)
-      const current = runtimeStateRef.current;
-      if (current.phase !== PHASES.RUNNING) return;
-      if (current.segmentIndex !== segmentIndex) return;
-
-      dispatch({
-        type: EVENTS.SEGMENT_COMPLETE,
-        payload: { completedAtIso: new Date().toISOString() },
-      });
-    }, remaining * 1000);
-  }, [clearCompletionTimeout, dispatch]);
+  }, [clearCompletionTimeout, dispatch, scheduleSegmentCompletion]);
 
   useEffect(() => {
     return () => {
@@ -687,7 +709,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     });
   }, [pendingSessionPrompt, runtimeState.phase, runtimeState.source, dispatch]);
 
-  // Immediate recalculation on visibility / focus resume
+  // Immediate recalculation & timer re-alignment on visibility / focus / wakeup
   useEffect(() => {
     const onResume = () => {
       if (document.visibilityState === 'visible') {
@@ -700,175 +722,191 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
 
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('pageshow', onWindowFocus);
 
     return () => {
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('pageshow', onWindowFocus);
     };
   }, [checkSegmentCompletion]);
 
-  // Periodic completion check (safeguard against throttled setTimeout)
-  useEffect(() => {
-    if (runtimeState.phase !== PHASES.RUNNING) return;
-
-    const interval = setInterval(() => {
-      checkSegmentCompletion();
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [runtimeState.phase, checkSegmentCompletion]);
-
   // Public commands (typed, stable references)
 
-  const commands = {
-    start: useCallback((segments, plannedDurationOverride) => {
-      const segs = segments || (() => {
-        const s = settingsRef.current;
-        return createSegments(
-          plannedDurationOverride ?? runtimeState.plannedDuration,
-          s.breakDuration ?? 5 * 60,
-          s.breaksNumber ?? 4,
-        );
-      })();
+  const cmdStart = useCallback((segments, plannedDurationOverride) => {
+    const segs = segments || (() => {
+      const s = settingsRef.current;
+      return createSegments(
+        plannedDurationOverride ?? runtimeStateRef.current.plannedDuration,
+        s.breakDuration ?? 5 * 60,
+        s.breaksNumber ?? 4,
+      );
+    })();
 
-      dispatch({
-        type: EVENTS.START,
-        payload: {
-          segments: segs,
-          startedAtIso: new Date().toISOString(),
-          plannedDuration: plannedDurationOverride,
-        },
-      });
-    }, [dispatch, runtimeState.plannedDuration]),
+    dispatch({
+      type: EVENTS.START,
+      payload: {
+        segments: segs,
+        startedAtIso: new Date().toISOString(),
+        plannedDuration: plannedDurationOverride,
+      },
+    });
+  }, [dispatch]);
 
-    pause: useCallback(() => {
-      const elapsed = timerRef.current?.getElapsedSeconds() ?? 0;
-      dispatch({
-        type: EVENTS.PAUSE,
-        payload: { pausedAtMs: Date.now(), elapsedSeconds: elapsed },
-      });
-    }, [dispatch]),
+  const cmdPause = useCallback(() => {
+    const elapsed = timerRef.current?.getElapsedSeconds() ?? 0;
+    dispatch({
+      type: EVENTS.PAUSE,
+      payload: { pausedAtMs: Date.now(), elapsedSeconds: elapsed },
+    });
+  }, [dispatch]);
 
-    resume: useCallback(() => {
-      dispatch({
-        type: EVENTS.RESUME,
-        payload: { resumedAtMs: Date.now() },
-      });
-    }, [dispatch]),
+  const cmdResume = useCallback(() => {
+    dispatch({
+      type: EVENTS.RESUME,
+      payload: { resumedAtMs: Date.now() },
+    });
+  }, [dispatch]);
 
-    skipBreak: useCallback(() => {
-      dispatch({
-        type: EVENTS.SKIP_BREAK,
-        payload: { skippedAtIso: new Date().toISOString() },
-      });
-    }, [dispatch]),
+  const cmdSkipBreak = useCallback(() => {
+    dispatch({
+      type: EVENTS.SKIP_BREAK,
+      payload: { skippedAtIso: new Date().toISOString() },
+    });
+  }, [dispatch]);
 
-    stop: useCallback(() => {
-      dispatch({ type: EVENTS.STOP });
-    }, [dispatch]),
+  const cmdStop = useCallback(() => {
+    dispatch({ type: EVENTS.STOP });
+  }, [dispatch]);
 
-    discard: useCallback(() => {
-      const elapsed = timerRef.current?.getElapsedSeconds() ?? 0;
-      dispatch({
-        type: EVENTS.DISCARD,
-        payload: {
-          elapsedSeconds: elapsed,
-          segmentIndex: runtimeStateRef.current.segmentIndex,
-        },
-      });
-    }, [dispatch]),
+  const cmdDiscard = useCallback(() => {
+    const elapsed = timerRef.current?.getElapsedSeconds() ?? 0;
+    dispatch({
+      type: EVENTS.DISCARD,
+      payload: {
+        elapsedSeconds: elapsed,
+        segmentIndex: runtimeStateRef.current.segmentIndex,
+      },
+    });
+  }, [dispatch]);
 
-    reset: useCallback(() => {
-      dispatch({ type: EVENTS.RESET });
-    }, [dispatch]),
+  const cmdReset = useCallback(() => {
+    dispatch({ type: EVENTS.RESET });
+  }, [dispatch]);
 
-    setTitle: useCallback((title) => {
-      dispatch({ type: EVENTS.SET_TITLE, payload: { title } });
-    }, [dispatch]),
+  const cmdSetTitle = useCallback((title) => {
+    dispatch({ type: EVENTS.SET_TITLE, payload: { title } });
+  }, [dispatch]);
 
-    setTodos: useCallback((todos) => {
-      dispatch({ type: EVENTS.SET_TODOS, payload: { todos } });
-    }, [dispatch]),
+  const cmdSetTodos = useCallback((todos) => {
+    dispatch({ type: EVENTS.SET_TODOS, payload: { todos } });
+  }, [dispatch]);
 
-    retryComplete: useCallback(() => {
-      if (runtimeStateRef.current.phase !== PHASES.COMPLETING) return;
-      const state = runtimeStateRef.current;
-      queueRef.current?.enqueue('complete', {
-        sessionId: state.sessionId,
-        segments: state.segments,
-        pauseEvents: state.pauseEvents,
-        sessionStats: state.sessionStats,
-      });
-      queueRef.current?.flush({ throwOnError: true }).then(() => {
-        dispatch({ type: EVENTS.COMPLETE_CONFIRMED });
-      }).catch((err) => {
-        dispatch({ type: EVENTS.COMPLETE_FAILED, payload: { error: err } });
-      });
-    }, [dispatch]),
+  const cmdRetryComplete = useCallback(() => {
+    if (runtimeStateRef.current.phase !== PHASES.COMPLETING) return;
+    const state = runtimeStateRef.current;
+    queueRef.current?.enqueue('complete', {
+      sessionId: state.sessionId,
+      segments: state.segments,
+      pauseEvents: state.pauseEvents,
+      sessionStats: state.sessionStats,
+    });
+    queueRef.current?.flush({ throwOnError: true }).then(() => {
+      dispatch({ type: EVENTS.COMPLETE_CONFIRMED });
+    }).catch((err) => {
+      dispatch({ type: EVENTS.COMPLETE_FAILED, payload: { error: err } });
+    });
+  }, [dispatch]);
 
-    // Force-save (used for feedback write before new session)
-    forceSave: useCallback(async () => {
-      await queueRef.current?.flush();
-    }, []),
+  const cmdForceSave = useCallback(async () => {
+    await queueRef.current?.flush();
+  }, []);
 
-    // Trigger an immediate progress checkpoint
-    checkpoint: triggerCheckpoint,
+  const cmdGetElapsed = useCallback(() => {
+    return timerRef.current?.getElapsedSeconds() ?? 0;
+  }, []);
 
-    // Get current elapsed seconds from timer (for external reads)
-    getElapsed: useCallback(() => {
-      return timerRef.current?.getElapsedSeconds() ?? 0;
-    }, []),
+  const cmdStartWithContext = useCallback((navCtx) => {
+    if (!navCtx) return;
+    const current = runtimeStateRef.current;
+    if (
+      current.phase === PHASES.RUNNING ||
+      current.phase === PHASES.PAUSED ||
+      current.phase === PHASES.COMPLETING
+    ) {
+      return;
+    }
+    const resolvedCtx = {
+      ...navCtx,
+      plannedDuration:
+        navCtx.plannedDuration ?? settingsRef.current?.focusDuration ?? 1500,
+    };
+    contextRef.current = resolvedCtx;
+    dispatch({
+      type: EVENTS.NO_SESSION,
+      payload: { context: resolvedCtx },
+    });
+  }, [dispatch]);
 
-    // Start with navigation context from external pages (Today / Planner)
-    startWithContext: useCallback((navCtx) => {
-      if (!navCtx) return;
-      const current = runtimeStateRef.current;
-      if (
-        current.phase === PHASES.RUNNING ||
-        current.phase === PHASES.PAUSED ||
-        current.phase === PHASES.COMPLETING
-      ) {
-        return;
+  const cmdResolveSessionPrompt = useCallback((choice) => {
+    setPendingSessionPrompt((currentPrompt) => {
+      if (!currentPrompt) return null;
+      const { session, incomingContext } = currentPrompt;
+
+      if (choice === 'resume') {
+        dispatch({ type: EVENTS.SESSION_LOADED, payload: { session } });
+      } else {
+        // Abandon existing session on backend and initialize new session
+        dispatch({
+          type: EVENTS.NO_SESSION,
+          payload: {
+            context: incomingContext,
+            existingSessionToAbandon: session,
+          },
+        });
       }
-      const resolvedCtx = {
-        ...navCtx,
-        plannedDuration:
-          navCtx.plannedDuration ?? settingsRef.current?.focusDuration ?? 1500,
-      };
-      contextRef.current = resolvedCtx;
-      dispatch({
-        type: EVENTS.NO_SESSION,
-        payload: { context: resolvedCtx },
-      });
-    }, [dispatch]),
+      return null;
+    });
+  }, [dispatch]);
 
-    // Resolve active session prompt (resume existing or start fresh)
-    resolveSessionPrompt: useCallback((choice) => {
-      setPendingSessionPrompt((currentPrompt) => {
-        if (!currentPrompt) return null;
-        const { session, incomingContext } = currentPrompt;
-
-        if (choice === 'resume') {
-          dispatch({ type: EVENTS.SESSION_LOADED, payload: { session } });
-        } else {
-          // Abandon existing session on backend and initialize new session
-          dispatch({
-            type: EVENTS.NO_SESSION,
-            payload: {
-              context: incomingContext,
-              existingSessionToAbandon: session,
-            },
-          });
-        }
-        return null;
-      });
-    }, [dispatch]),
-  };
+  const commands = useMemo(() => ({
+    start: cmdStart,
+    pause: cmdPause,
+    resume: cmdResume,
+    skipBreak: cmdSkipBreak,
+    stop: cmdStop,
+    discard: cmdDiscard,
+    reset: cmdReset,
+    setTitle: cmdSetTitle,
+    setTodos: cmdSetTodos,
+    retryComplete: cmdRetryComplete,
+    forceSave: cmdForceSave,
+    checkpoint: triggerCheckpoint,
+    getElapsed: cmdGetElapsed,
+    startWithContext: cmdStartWithContext,
+    resolveSessionPrompt: cmdResolveSessionPrompt,
+  }), [
+    cmdStart,
+    cmdPause,
+    cmdResume,
+    cmdSkipBreak,
+    cmdStop,
+    cmdDiscard,
+    cmdReset,
+    cmdSetTitle,
+    cmdSetTodos,
+    cmdRetryComplete,
+    cmdForceSave,
+    triggerCheckpoint,
+    cmdGetElapsed,
+    cmdStartWithContext,
+    cmdResolveSessionPrompt,
+  ]);
 
   // Derived helpers
   const currentSegment = runtimeState.segments[runtimeState.segmentIndex] ?? null;
 
-  return {
+  return useMemo(() => ({
     // Full runtime state
     state: runtimeState,
 
@@ -899,5 +937,5 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     // Commands
     commands,
     dispatch,
-  };
+  }), [runtimeState, currentSegment, pendingSessionPrompt, commands, dispatch]);
 }

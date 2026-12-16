@@ -20,16 +20,17 @@ export const CurrentProgress = ({
   return (
     <div className="flex flex-col h-full w-full bg-transparent">
       {!hideHeader && (
-        <div className="flex justify-between items-center px-5 py-4 border-b border-border-secondary shrink-0">
-          <h3 className="text-base font-semibold text-text-primary flex items-center gap-2">
-            <Activity className="w-4 h-4 text-button-primary" />
+        <div className="flex justify-between items-center px-5 py-4 border-b border-border shrink-0">
+          <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
+            <Activity className="w-4 h-4 text-primary" />
             Current Focus
           </h3>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="p-1 hover:bg-background-secondary rounded-md transition text-text-muted hover:text-text-primary"
+              aria-label="Close current focus"
+              className="p-1 hover:bg-secondary rounded-md transition text-muted-foreground hover:text-foreground"
             >
               <X className="w-4 h-4" />
             </button>
@@ -67,7 +68,7 @@ export const CurrentProgress = ({
           </h4>
 
           {inProgress.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-8 text-text-muted opacity-60">
+            <div className="flex flex-col items-center justify-center py-8 text-muted-foreground opacity-70">
               <CheckCircle2 className="w-10 h-10 mb-2 stroke-[1.5]" />
               <p className="text-sm font-medium">No active tasks</p>
               <p className="text-xs mt-1 text-center">
@@ -79,26 +80,26 @@ export const CurrentProgress = ({
               {inProgress.map((todo) => (
                 <div
                   key={todo.id}
-                  className="group relative p-3.5 rounded-xl border border-amber-500/20 bg-amber-500/5 transition-all duration-300 hover:bg-amber-500/10 hover:shadow-md"
+                  className="group relative p-3.5 rounded-xl border border-warning/25 bg-warning/5 transition-all duration-300 hover:bg-warning/10 hover:shadow-md"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 overflow-hidden flex-1">
-                      <div className="relative flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/20 text-amber-500 shrink-0">
+                      <div className="relative flex items-center justify-center w-8 h-8 rounded-full bg-warning/20 text-warning shrink-0">
                         <Clock className="w-4 h-4 relative z-10" />
-                        <span className="absolute inset-0 rounded-full border border-amber-500 animate-ping opacity-30"></span>
+                        <span className="absolute inset-0 rounded-full border border-warning motion-safe:animate-ping opacity-30"></span>
                       </div>
 
                       <div className="flex-1 overflow-hidden">
-                        <h4 className="font-semibold text-text-primary text-sm truncate">
+                        <h4 className="font-semibold text-foreground text-sm truncate">
                           {todo.title || todo.text}
                         </h4>
-                        <p className="text-[10px] text-amber-500/80 font-medium uppercase tracking-wider mt-0.5">
+                        <p className="text-[10px] text-warning font-medium uppercase tracking-wider mt-0.5">
                           In Progress
                         </p>
                       </div>
                     </div>
                   </div>
-                  <div className="absolute bottom-0 left-0 h-[2px] w-full bg-gradient-to-r from-transparent via-amber-500/50 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
+                  <div className="absolute bottom-0 left-0 h-[2px] w-full bg-gradient-to-r from-transparent via-warning/50 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
                 </div>
               ))}
             </div>
@@ -107,13 +108,13 @@ export const CurrentProgress = ({
       </div>
 
       {inProgress.length > 0 && (
-        <div className="px-5 py-3 border-t border-border-secondary bg-background-secondary/30 shrink-0">
-          <div className="flex justify-between items-center text-[11px] font-medium text-text-muted uppercase tracking-wider">
+        <div className="px-5 py-3 border-t border-border bg-muted/30 shrink-0">
+          <div className="flex justify-between items-center text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
             <span>
               {inProgress.length} task{inProgress.length !== 1 && "s"} ongoing
             </span>
-            <span className="flex items-center gap-1.5 text-amber-500">
-              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+            <span className="flex items-center gap-1.5 text-warning">
+              <span className="w-2 h-2 rounded-full bg-warning motion-safe:animate-pulse"></span>
               Active
             </span>
           </div>

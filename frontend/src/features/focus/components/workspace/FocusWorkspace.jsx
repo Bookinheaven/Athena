@@ -55,7 +55,6 @@ export function resolveFocusWorkspaceShortcutAction(
 export const FocusWorkspace = ({
   userId,
   runtime,
-  timerData,
   settings,
   modifySettings,
   resetSettings,
@@ -171,6 +170,7 @@ export const FocusWorkspace = ({
 
   // Quotes banner toggle
   const [showQuotes, setShowQuotes] = useState(false);
+  const toggleQuotes = useCallback(() => setShowQuotes((q) => !q), []);
 
   // Drawers state
   const [activeDrawers, setActiveDrawers] = useState({
@@ -334,7 +334,7 @@ export const FocusWorkspace = ({
           toggleDeepFocus={toggleDeepFocus}
           workspaceMode={workspaceMode}
           setWorkspaceMode={setWorkspaceMode}
-          toggleQuotes={() => setShowQuotes((q) => !q)}
+          toggleQuotes={toggleQuotes}
           showQuotes={showQuotes}
           activeDrawers={activeDrawers}
           toggleDrawer={toggleDrawer}
@@ -390,7 +390,6 @@ export const FocusWorkspace = ({
         ) : workspaceMode === "zen" ? (
           <ZenWorkspace
             runtime={runtime}
-            timerData={timerData}
             todos={todos}
             navContext={effectiveNavContext}
             handleStart={handleStart}
@@ -406,7 +405,6 @@ export const FocusWorkspace = ({
           <CustomWorkspace
             userId={userId}
             runtime={runtime}
-            timerData={timerData}
             settings={settings}
             notesProps={notesProps}
             todos={todos}
@@ -428,7 +426,6 @@ export const FocusWorkspace = ({
         ) : (
           <StandardWorkspace
             runtime={runtime}
-            timerData={timerData}
             todos={todos}
             navContext={effectiveNavContext}
             handleStart={handleStart}

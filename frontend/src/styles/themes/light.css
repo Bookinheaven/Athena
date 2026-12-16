@@ -1,4 +1,5 @@
 .theme-light {
+  color-scheme: light;
   --background: #f8f9fa;
   --foreground: #111114;
   --card: #ffffff;

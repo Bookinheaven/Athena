@@ -1,4 +1,5 @@
 .theme-vercel {
+  color-scheme: dark;
   --background: #000000;
   --foreground: #ededed;
   --card: #0a0a0a;

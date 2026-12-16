@@ -359,7 +359,7 @@ export const Notes = ({
     },
     editorProps: {
       attributes: {
-        class: "ProseMirror prose prose-invert max-w-none focus:outline-none text-[15px] leading-relaxed cursor-text min-h-[150px]",
+        class: "ProseMirror prose dark:prose-invert max-w-none text-foreground focus:outline-none text-[15px] leading-relaxed cursor-text min-h-[150px]",
       },
       handleDOMEvents: {
         blur: () => {

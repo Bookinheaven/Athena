@@ -2,13 +2,17 @@ import React, { useMemo, useState } from "react";
 import { Clock, Plus, Minus, Target, Coffee } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 import { Input } from "@/components/ui/input.jsx";
+import { useFocusTimer } from "../../hooks/useFocusTimer.js";
+import { INITIAL_STATE } from "../../runtime/focusReducer.js";
 
 const RADIUS = 45;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+const STATIC_TIMER_REF = { current: null };
 
 export const FocusTimerDisplay = ({
-  timeLeft,
-  elapsed,
+  runtime,
+  timeLeft: timeLeftProp,
+  elapsed: elapsedProp,
   currentSegment,
   isIdle,
   isRunning,
@@ -21,6 +25,20 @@ export const FocusTimerDisplay = ({
 }) => {
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [customMinutes, setCustomMinutes] = useState(25);
+
+  const useInternalTimer = Boolean(runtime) && typeof elapsedProp !== "number";
+  const liveTimer = useFocusTimer({
+    timerRef: useInternalTimer ? runtime.timerRef : STATIC_TIMER_REF,
+    runtimeState: useInternalTimer ? runtime.state : INITIAL_STATE,
+  });
+
+  const elapsed = typeof elapsedProp === "number" ? elapsedProp : liveTimer.elapsed;
+  const timeLeft =
+    typeof timeLeftProp === "number"
+      ? timeLeftProp
+      : isIdle && elapsed === 0
+        ? plannedDuration
+        : liveTimer.timeLeft;
 
   const total = currentSegment?.totalDuration || plannedDuration || 1500;
   const isBreak = currentSegment?.type === "break";
@@ -78,17 +96,22 @@ export const FocusTimerDisplay = ({
             cx="50"
             cy="50"
             r={RADIUS}
-            className={`transition-all duration-300 ${
+            className={
               isBreak
                 ? "stroke-emerald-500 drop-shadow-[0_0_12px_rgba(16,185,129,0.4)]"
                 : "stroke-primary drop-shadow-[0_0_15px_rgba(124,58,237,0.4)]"
-            }`}
+            }
             strokeWidth="4"
             fill="none"
             strokeDasharray={CIRCUMFERENCE}
             strokeDashoffset={strokeOffset}
             strokeLinecap="round"
-            style={{ transition: "stroke-dashoffset 0.35s linear" }}
+            style={{
+              transition:
+                isRunning && elapsed > 0
+                  ? "stroke-dashoffset 1s linear, stroke 0.3s ease"
+                  : "stroke 0.3s ease",
+            }}
           />
         </svg>
 

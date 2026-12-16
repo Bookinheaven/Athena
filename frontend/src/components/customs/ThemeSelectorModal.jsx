@@ -2,10 +2,10 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X, Check, Sparkles, Palette, Monitor, Zap } from "lucide-react";
 import { useTheme } from "@contexts/ThemeContext";
 
-const ThemeCard = ({ item, isSelected, onSelect }) => {
-  const isLight = item.id === "light";
+export const ThemeCard = ({ item, isSelected, onSelect }) => {
+  const isLight = item.isDark === false || item.id === "light";
   const isSystem = item.id === "system";
-  const checkIconColor = item.id === "vercel" ? "#000000" : "#ffffff";
+  const accentForeground = item.accentForeground || "var(--primary-foreground)";
 
   return (
     <motion.button
@@ -148,7 +148,7 @@ const ThemeCard = ({ item, isSelected, onSelect }) => {
                     className="h-2.5 w-4 rounded-sm font-bold text-[6px] flex items-center justify-center shadow-xs"
                     style={{
                       background: item.accent,
-                      color: isLight ? "#ffffff" : (item.id === "vercel" ? "#000000" : "#ffffff"),
+                      color: accentForeground,
                     }}
                   >
                     <span>25</span>
@@ -276,7 +276,7 @@ const ThemeCard = ({ item, isSelected, onSelect }) => {
             <Check
               size={9.5}
               strokeWidth={3.5}
-              style={{ color: checkIconColor }}
+              style={{ color: accentForeground }}
             />
           )}
         </div>
@@ -288,10 +288,11 @@ const ThemeCard = ({ item, isSelected, onSelect }) => {
 export default function ThemeSelectorModal() {
   const { theme, setTheme, showThemeModal, setShowThemeModal, availableThemes } = useTheme();
 
-  const freeThemes = availableThemes?.filter((t) => !t.isPremium) || [];
-  const proThemes = availableThemes?.filter((t) => t.isPremium) || [];
+  const validThemes = (availableThemes || []).filter((t) => t && t.id && t.name);
+  const freeThemes = validThemes.filter((t) => !t.isPremium);
+  const proThemes = validThemes.filter((t) => t.isPremium);
 
-  const activeTheme = availableThemes?.find((t) => t.id === theme);
+  const activeTheme = validThemes.find((t) => t.id === theme);
 
   return (
     <AnimatePresence>
@@ -322,7 +323,7 @@ export default function ThemeSelectorModal() {
               style={{
                 background: activeTheme
                   ? `linear-gradient(90deg, transparent, ${activeTheme.accent}80, transparent)`
-                  : "linear-gradient(90deg, transparent, hsl(var(--primary))80, transparent)",
+                  : "linear-gradient(90deg, transparent, color-mix(in srgb, var(--primary) 50%, transparent), transparent)",
               }}
             />
 
@@ -337,7 +338,7 @@ export default function ThemeSelectorModal() {
                     Workspace Theme
                   </h2>
                   <p className="text-[11px] text-muted-foreground mt-0.5 leading-none">
-                    {availableThemes?.length} themes — changes apply instantly
+                    {validThemes.length} themes — changes apply instantly
                   </p>
                 </div>
               </div>

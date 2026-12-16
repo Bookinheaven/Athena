@@ -1,8 +1,15 @@
-import { Timer, Coffee, Target, Calendar, ListTodo, CheckCircle, FileText, Zap } from 'lucide-react';
+import { Timer, Coffee, Target, Calendar, CheckCircle, ListTodo } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
-import { formatDuration, formatTimestamp } from '../utils/formatters';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import {
+  formatDuration,
+  formatTimestamp,
+  normalizeSessionNotes,
+  normalizeAdminSession,
+} from '../utils/formatters';
 import { MoodIcon } from './MoodIcon';
+
+export { normalizeSessionNotes, normalizeAdminSession };
 
 const MetricCell = ({ label, value, icon: Icon, accent }) => (
   <div className={cn(
@@ -17,7 +24,7 @@ const MetricCell = ({ label, value, icon: Icon, accent }) => (
   </div>
 );
 
-const StatusBadge = ({ status, isDone }) => {
+const StatusBadge = ({ status }) => {
   const cfg = {
     active:    'bg-emerald-500/10 text-emerald-400 ring-emerald-500/25',
     completed: 'bg-blue-500/10 text-blue-400 ring-blue-500/25',
@@ -32,7 +39,11 @@ const StatusBadge = ({ status, isDone }) => {
 };
 
 export function SessionDetailModal({ session, open, onClose }) {
-  if (!session) return null;
+  const normalized = normalizeAdminSession(session);
+  if (!normalized) return null;
+
+  const normalizedNotes = normalized.notes;
+  const normalizedTodos = normalized.todos;
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
@@ -40,36 +51,36 @@ export function SessionDetailModal({ session, open, onClose }) {
         {/* header */}
         <div className="flex items-center gap-3 border-b border-border/30 bg-muted/20 px-5 py-4 sticky top-0 z-10 backdrop-blur-sm">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary/60 to-primary font-mono text-sm font-black text-primary-foreground ring-1 ring-primary/20">
-            {session.userName?.charAt(0)?.toUpperCase() ?? '?'}
+            {normalized.userName?.charAt(0)?.toUpperCase() ?? '?'}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="font-bold leading-tight truncate text-sm">{session.userName}</p>
-            <p className="font-mono text-[10px] text-muted-foreground truncate">{session.title}</p>
+            <p className="font-bold leading-tight truncate text-sm">{normalized.userName}</p>
+            <p className="font-mono text-[10px] text-muted-foreground truncate">{normalized.title}</p>
           </div>
-          <StatusBadge status={session.status} isDone={session.isDone} />
+          <StatusBadge status={normalized.status} />
         </div>
 
         <div className="p-5 space-y-4">
           {/* metrics grid */}
           <div className="grid grid-cols-4 gap-2">
-            <MetricCell label="duration"    value={formatDuration(session.totalDuration)}  icon={Timer}  accent />
-            <MetricCell label="breaks"      value={session.breaksNumber}                   icon={Coffee} />
-            <MetricCell label="tasks"       value={Array.isArray(session.todos) ? session.todos.length : 0} icon={ListTodo} />
-            <MetricCell label="focus/5"     value={session.focus ?? '—'}                  icon={Target} />
+            <MetricCell label="duration"    value={formatDuration(normalized.totalDuration)} icon={Timer}  accent />
+            <MetricCell label="breaks"      value={normalized.breaksNumber}                  icon={Coffee} />
+            <MetricCell label="tasks"       value={normalizedTodos.length}                   icon={ListTodo} />
+            <MetricCell label="focus/5"     value={normalized.focus ?? '—'}                  icon={Target} />
           </div>
 
           {/* timestamp */}
           <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
             <Calendar className="size-3" />
-            {formatTimestamp(session.timestamp)}
+            {formatTimestamp(normalized.timestamp)}
           </div>
 
           {/* todos */}
-          {session.todos?.length > 0 && (
+          {normalizedTodos.length > 0 && (
             <div>
               <p className="font-mono text-[9px] font-bold uppercase tracking-widest text-muted-foreground/60 mb-2">Tasks</p>
               <div className="space-y-1 rounded-lg border border-border/30 bg-muted/10 p-2">
-                {session.todos.map((todo, i) => (
+                {normalizedTodos.map((todo, i) => (
                   <div key={i} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs">
                     <CheckCircle className={cn('size-3.5 shrink-0', todo.completed ? 'text-emerald-500' : 'text-muted-foreground/30')} />
                     <span className={cn('font-mono', todo.completed && 'text-muted-foreground line-through')}>{todo.text}</span>
@@ -80,32 +91,39 @@ export function SessionDetailModal({ session, open, onClose }) {
           )}
 
           {/* notes */}
-          {session.notes?.length > 0 && (
+          {normalizedNotes.length > 0 && (
             <div>
               <p className="font-mono text-[9px] font-bold uppercase tracking-widest text-muted-foreground/60 mb-2">Notes</p>
-              <div className="space-y-1 rounded-lg border border-border/30 bg-muted/10 p-3">
-                {session.notes.map((note, i) => (
-                  <p key={i} className="font-mono text-xs text-muted-foreground whitespace-pre-wrap">
-                    {note.content || note.text || note}
-                  </p>
+              <div className="space-y-2 rounded-lg border border-border/30 bg-muted/10 p-3">
+                {normalizedNotes.map((note, i) => (
+                  <div key={i} className="space-y-0.5">
+                    {note.title && (
+                      <p className="font-mono text-[11px] font-semibold text-foreground">
+                        {note.title}
+                      </p>
+                    )}
+                    <p className="font-mono text-xs text-muted-foreground whitespace-pre-wrap">
+                      {note.text}
+                    </p>
+                  </div>
                 ))}
               </div>
             </div>
           )}
 
           {/* feedback */}
-          {(session.mood || session.distractions) && (
+          {(normalized.mood != null && normalized.mood !== '' || normalized.distractions) && (
             <div>
               <p className="font-mono text-[9px] font-bold uppercase tracking-widest text-muted-foreground/60 mb-2">Feedback</p>
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/30 bg-muted/10 px-3 py-2.5">
-                {session.mood && (
+                {normalized.mood != null && normalized.mood !== '' && (
                   <div className="flex items-center gap-1.5">
-                    <MoodIcon mood={session.mood} />
-                    <span className="font-mono text-xs capitalize text-muted-foreground">{session.mood}</span>
+                    <MoodIcon mood={normalized.mood} />
+                    <span className="font-mono text-xs capitalize text-muted-foreground">{String(normalized.mood)}</span>
                   </div>
                 )}
-                {session.distractions && (
-                  <p className="font-mono text-xs text-muted-foreground">{session.distractions}</p>
+                {normalized.distractions && (
+                  <p className="font-mono text-xs text-muted-foreground">{normalized.distractions}</p>
                 )}
               </div>
             </div>
@@ -114,6 +132,7 @@ export function SessionDetailModal({ session, open, onClose }) {
 
         <div className="border-t border-border/30 px-5 py-3">
           <button
+            type="button"
             onClick={onClose}
             className="w-full rounded-lg border border-border/50 bg-muted/20 py-1.5 font-mono text-[11px] text-muted-foreground hover:bg-muted/40 hover:text-foreground transition-colors"
           >

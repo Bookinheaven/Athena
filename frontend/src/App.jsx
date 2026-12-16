@@ -5,6 +5,7 @@ import {
   Route,
   Navigate,
 } from "react-router-dom";
+import { MotionConfig } from "framer-motion";
 import { ThemeProvider } from "@contexts/ThemeContext";
 import { AuthProvider } from "@contexts/AuthContext";
 import { MultiAccountProvider } from "@contexts/MultiAccountContext";
@@ -38,7 +39,8 @@ const Router = isPackagedDesktop ? HashRouter : BrowserRouter;
 
 function App() {
   return (
-    <AuthProvider>
+    <MotionConfig reducedMotion="user">
+      <AuthProvider>
       <ThemeProvider>
         <MultiAccountProvider>
           <Router>
@@ -78,7 +80,8 @@ function App() {
           </Router>
         </MultiAccountProvider>
       </ThemeProvider>
-    </AuthProvider>
+      </AuthProvider>
+    </MotionConfig>
   );
 }
 

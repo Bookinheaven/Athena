@@ -53,6 +53,14 @@ function SelectTrigger({
   );
 }
 
+function resolveSelectPortalContainer(explicitContainer) {
+  if (explicitContainer) return explicitContainer;
+  if (typeof document !== "undefined" && document.fullscreenElement) {
+    return document.fullscreenElement;
+  }
+  return undefined;
+}
+
 function SelectContent({
   className,
   children,
@@ -61,10 +69,30 @@ function SelectContent({
   align = "center",
   alignOffset = 0,
   alignItemWithTrigger = true,
+  container,
   ...props
 }) {
+  const [fullscreenEl, setFullscreenEl] = React.useState(() =>
+    typeof document !== "undefined" ? document.fullscreenElement : null
+  );
+
+  React.useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const syncFullscreen = () => {
+      setFullscreenEl(document.fullscreenElement || null);
+    };
+    syncFullscreen();
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
+
+  const resolvedContainer =
+    container ??
+    fullscreenEl ??
+    resolveSelectPortalContainer(undefined);
+
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={resolvedContainer}>
       <SelectPrimitive.Positioner
         side={side}
         sideOffset={sideOffset}
@@ -185,4 +213,5 @@ export {
   SelectSeparator,
   SelectTrigger,
   SelectValue,
+  resolveSelectPortalContainer,
 }

@@ -6,15 +6,12 @@ const ThemeToggle = ({ className }) => {
 
   return (
     <button
+      type="button"
       onClick={toggleTheme}
-      className={className || "fixed top-4 right-4 z-50 p-3 rounded-full transition-all duration-300 hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2"}
-      style={{
-        backgroundColor: 'var(--color-card-background)',
-        border: '1px solid var(--color-card-border)',
-        boxShadow: '0 4px 6px var(--color-shadow-primary)',
-        color: 'var(--color-text-primary)',
-        focusRingColor: 'var(--color-button-primary)'
-      }}
+      className={
+        className ||
+        "fixed top-4 right-4 z-50 p-3 rounded-full border border-border bg-card text-foreground shadow-md transition-all duration-300 hover:bg-accent hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background cursor-pointer"
+      }
       aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
     >
       <div className="w-6 h-6 flex items-center justify-center">

@@ -32,7 +32,7 @@ export default function TimelineHeader({
   }, [totalScheduledMinutes]);
 
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-card/60 border border-border/60 rounded-2xl backdrop-blur-xs">
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-card border border-border rounded-2xl shadow-xs">
       {/* Date Navigation */}
       <div className="flex items-center gap-2">
         <div className="flex items-center bg-secondary/60 rounded-xl p-1 border border-border/40">

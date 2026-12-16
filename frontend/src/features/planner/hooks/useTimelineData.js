@@ -152,11 +152,13 @@ export const useTimelineData = (selectedDate, setSelectedDate) => {
           );
           loadCapacityAlert(selectedDate);
         }
+        return { ok: true, block: updated || null };
       } catch (err) {
         console.error("Failed to update schedule block:", err);
         toast.error(err.message || "Failed to update schedule block");
         // Rollback
         setBlocks(originalBlocks);
+        return { ok: false, error: err };
       } finally {
         setIsSaving(false);
       }

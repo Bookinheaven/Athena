@@ -6,6 +6,52 @@ import { AVAILABLE_THEMES } from '../src/styles/themes/catalog.js';
 
 export { AVAILABLE_THEMES };
 
+export const DEFAULT_THEME = 'light';
+const VALID_THEME_IDS = new Set(AVAILABLE_THEMES.map((t) => t.id));
+const ALL_CSS_THEME_CLASSES = AVAILABLE_THEMES
+  .filter((t) => t.id !== 'system')
+  .map((t) => `theme-${t.id}`);
+
+export function isValidThemeId(themeId) {
+  return typeof themeId === 'string' && VALID_THEME_IDS.has(themeId);
+}
+
+export function resolveInitialTheme({ userId, backendTheme, storage = typeof localStorage !== 'undefined' ? localStorage : null } = {}) {
+  try {
+    if (userId && storage) {
+      const userScoped = storage.getItem(getUserScopedKey('app-theme', userId));
+      if (isValidThemeId(userScoped)) return userScoped;
+    }
+    if (isValidThemeId(backendTheme)) return backendTheme;
+    if (storage) {
+      const localTheme = storage.getItem('app-theme');
+      if (isValidThemeId(localTheme)) return localTheme;
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+  return DEFAULT_THEME;
+}
+
+export function applyThemeClasses(root, resolvedThemeId, prefersDark = false) {
+  if (!root || !root.classList) return;
+  const activeId = isValidThemeId(resolvedThemeId) ? resolvedThemeId : DEFAULT_THEME;
+  root.classList.remove('dark', ...ALL_CSS_THEME_CLASSES);
+
+  const effectiveId =
+    activeId === 'system' ? (prefersDark ? 'dark' : 'light') : activeId;
+  const isDark = effectiveId !== 'light';
+
+  if (isDark) {
+    root.classList.add('dark', `theme-${effectiveId}`);
+  } else {
+    root.classList.add('theme-light');
+  }
+  if (root.style) {
+    root.style.colorScheme = isDark ? 'dark' : 'light';
+  }
+}
+
 const ThemeContext = createContext();
 
 export const useTheme = () => {
@@ -30,12 +76,12 @@ export const ThemeProvider = ({ children }) => {
   const currentUserIdRef = useRef(userId);
   currentUserIdRef.current = userId;
 
-  const [theme, setThemeState] = useState(() => {
-    const saved = userId
-      ? localStorage.getItem(getUserScopedKey('app-theme', userId))
-      : localStorage.getItem('app-theme');
-    return saved || user?.settings?.theme || 'dark';
-  });
+  const [theme, setThemeState] = useState(() =>
+    resolveInitialTheme({
+      userId,
+      backendTheme: user?.settings?.theme,
+    })
+  );
 
   const [showThemeModal, setShowThemeModal] = useState(false);
 
@@ -45,62 +91,58 @@ export const ThemeProvider = ({ children }) => {
   // Sync theme when user identity or backend theme changes
   useEffect(() => {
     if (!userId) {
-      const fallback = localStorage.getItem('app-theme') || 'dark';
+      const localSaved =
+        typeof localStorage !== 'undefined' ? localStorage.getItem('app-theme') : null;
+      const fallback = isValidThemeId(localSaved) ? localSaved : DEFAULT_THEME;
       setThemeState(fallback);
       return;
     }
 
     const backendTheme = user?.settings?.theme;
-    const cachedTheme = localStorage.getItem(getUserScopedKey('app-theme', userId));
-    const targetTheme = backendTheme || cachedTheme || 'dark';
+    const cachedTheme =
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem(getUserScopedKey('app-theme', userId))
+        : null;
+    const localTheme =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('app-theme') : null;
+    const targetTheme =
+      (isValidThemeId(backendTheme) && backendTheme) ||
+      (isValidThemeId(cachedTheme) && cachedTheme) ||
+      (isValidThemeId(localTheme) && localTheme) ||
+      DEFAULT_THEME;
 
     setThemeState(targetTheme);
-    localStorage.setItem(getUserScopedKey('app-theme', userId), targetTheme);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(getUserScopedKey('app-theme', userId), targetTheme);
+      localStorage.setItem('app-theme', targetTheme);
+    }
   }, [userId, user?.settings?.theme]);
 
-  // Apply DOM classes on theme change
+  // Apply DOM classes and color-scheme on theme change
   useEffect(() => {
     const activeUserId = currentUserIdRef.current;
-    if (activeUserId) {
-      localStorage.setItem(getUserScopedKey('app-theme', activeUserId), theme);
-    } else {
+    if (typeof localStorage !== 'undefined') {
+      if (activeUserId) {
+        localStorage.setItem(getUserScopedKey('app-theme', activeUserId), theme);
+      }
       localStorage.setItem('app-theme', theme);
     }
 
+    if (typeof document === 'undefined') return undefined;
     const root = document.documentElement;
 
-    const allThemeClasses = AVAILABLE_THEMES
-      .filter(t => t.id !== 'system')
-      .map(t => `theme-${t.id}`);
-
-    root.classList.remove('dark', ...allThemeClasses);
-
-    if (theme === 'system') {
+    if (theme === 'system' && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
       const applySystemTheme = (e) => {
-        if (e.matches) {
-          root.classList.add('dark', 'theme-dark');
-          root.classList.remove('theme-light');
-        } else {
-          root.classList.remove('dark', 'theme-dark');
-          root.classList.add('theme-light');
-        }
+        applyThemeClasses(root, 'system', Boolean(e.matches));
       };
-      if (mediaQuery.matches) {
-        root.classList.add('dark', 'theme-dark');
-      } else {
-        root.classList.add('theme-light');
-      }
+      applySystemTheme(mediaQuery);
       mediaQuery.addEventListener('change', applySystemTheme);
       return () => mediaQuery.removeEventListener('change', applySystemTheme);
-    } else if (theme === 'dark') {
-      root.classList.add('dark', 'theme-dark');
-    } else if (theme === 'light') {
-      root.classList.add('theme-light');
-      root.classList.remove('dark');
-    } else {
-      root.classList.add('dark', `theme-${theme}`);
     }
+
+    applyThemeClasses(root, theme, false);
+    return undefined;
   }, [theme]);
 
   const setTheme = useCallback((newThemeOrUpdater) => {
@@ -109,19 +151,23 @@ export const ThemeProvider = ({ children }) => {
         ? newThemeOrUpdater(themeRef.current)
         : newThemeOrUpdater;
 
-    if (typeof resolvedTheme !== 'string' || !resolvedTheme) return;
+    if (!isValidThemeId(resolvedTheme)) return;
 
     themeRef.current = resolvedTheme;
     setThemeState(resolvedTheme);
 
     const activeUserId = currentUserIdRef.current;
+    if (typeof localStorage !== 'undefined') {
+      if (activeUserId) {
+        localStorage.setItem(getUserScopedKey('app-theme', activeUserId), resolvedTheme);
+      }
+      localStorage.setItem('app-theme', resolvedTheme);
+    }
+
     if (activeUserId) {
-      localStorage.setItem(getUserScopedKey('app-theme', activeUserId), resolvedTheme);
       userService.updateSettings({ theme: resolvedTheme }, 'theme').catch((err) => {
         console.error('[ThemeContext] Failed to persist theme to backend:', err);
       });
-    } else {
-      localStorage.setItem('app-theme', resolvedTheme);
     }
   }, []);
 

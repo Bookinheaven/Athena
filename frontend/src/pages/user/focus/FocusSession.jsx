@@ -1,8 +1,7 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import {
   useFocus,
-  useFocusTimer,
   useFocusTasks,
   useNotes,
   FocusWorkspace,
@@ -51,12 +50,6 @@ const FocusSession = () => {
     }
   }, [navContext, canStartNew, runtime.commands]);
 
-  // RAF-driven timer clock for display
-  const { elapsed, timeLeft } = useFocusTimer({
-    timerRef: runtime.timerRef,
-    runtimeState: runtime.state,
-  });
-
   // Dedicated task hydration and checklist hook
   const {
     allTasks,
@@ -71,6 +64,17 @@ const FocusSession = () => {
 
   // Scratchpad notes
   const { notes, createNote, updateNote, deleteNote } = useNotes();
+
+  const notesProps = useMemo(
+    () => ({
+      notes,
+      tasks: allTasks,
+      createNote,
+      updateNote,
+      deleteNote,
+    }),
+    [notes, allTasks, createNote, updateNote, deleteNote]
+  );
 
   const handleResumePrompt = () => {
     runtime.commands.resolveSessionPrompt("resume");
@@ -87,17 +91,10 @@ const FocusSession = () => {
       <FocusWorkspace
         userId={userId}
         runtime={runtime}
-        timerData={{ elapsed, timeLeft }}
         settings={settings}
         modifySettings={modifySettings}
         resetSettings={resetSettings}
-        notesProps={{
-          notes,
-          tasks: allTasks,
-          createNote,
-          updateNote,
-          deleteNote,
-        }}
+        notesProps={notesProps}
         todos={todos}
         newTodo={newTodo}
         setNewTodo={setNewTodo}

@@ -402,8 +402,6 @@ export const CustomWorkspace = ({
     state,
   } = runtime;
 
-  const { timeLeft, elapsed } = timerData;
-
   const totalFocusSegments = segments.filter((s) => s.type === "focus").length || 1;
   const completedFocusSegments = segments.filter((s) => s.type === "focus" && s.completedAt).length;
   const totalBreakSegments = segments.filter((s) => s.type === "break").length || 0;
@@ -457,13 +455,20 @@ export const CustomWorkspace = ({
         return (
           <div className="p-3 sm:p-4 flex items-center justify-center h-full">
             <FocusTimerDisplay
-              timeLeft={isIdle && elapsed === 0 ? selectedDuration : timeLeft}
-              elapsed={elapsed}
+              runtime={runtime}
+              timeLeft={
+                timerData
+                  ? isIdle && timerData.elapsed === 0
+                    ? selectedDuration
+                    : timerData.timeLeft
+                  : undefined
+              }
+              elapsed={timerData?.elapsed}
               currentSegment={currentSegment}
               isIdle={isIdle}
               isRunning={isRunning}
               plannedDuration={selectedDuration}
-              onSelectDuration={(d) => setSelectedDuration(d)}
+              onSelectDuration={setSelectedDuration}
               totalFocusSegments={totalFocusSegments}
               completedFocusSegments={completedFocusSegments}
               totalBreakSegments={totalBreakSegments}
