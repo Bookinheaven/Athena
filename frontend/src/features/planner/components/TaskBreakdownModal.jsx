@@ -183,6 +183,12 @@ export default function TaskBreakdownModal({
     await executeSubmission({ rotateExpiredKey: false });
   };
 
+  const handleRowInputKeyDown = (e) => {
+    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+    }
+  };
+
   if (!task) return null;
 
   return (
@@ -221,7 +227,7 @@ export default function TaskBreakdownModal({
             </div>
 
             {frictionContext && (
-              <div className="flex items-start gap-2 pt-1 text-[11px] text-amber-400">
+              <div className="flex items-start gap-2 pt-1 text-[11px] text-warning">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>
                   Friction detected
@@ -265,6 +271,7 @@ export default function TaskBreakdownModal({
                     <Input
                       value={row.title}
                       onChange={(e) => handleRowChange(index, "title", e.target.value)}
+                      onKeyDown={handleRowInputKeyDown}
                       placeholder={`Subtask ${index + 1} title *`}
                       maxLength={200}
                       disabled={isSubmitting}
@@ -281,6 +288,7 @@ export default function TaskBreakdownModal({
                       onChange={(e) =>
                         handleRowChange(index, "estimatedMinutes", e.target.value)
                       }
+                      onKeyDown={handleRowInputKeyDown}
                       placeholder="Est (m)"
                       disabled={isSubmitting}
                       className="h-8 text-xs rounded-lg bg-background"
@@ -307,6 +315,7 @@ export default function TaskBreakdownModal({
                       onChange={(e) =>
                         handleRowChange(index, "plannedDate", e.target.value)
                       }
+                      onKeyDown={handleRowInputKeyDown}
                       disabled={isSubmitting}
                       className="h-8 text-[11px] rounded-lg bg-background px-1.5"
                       aria-label={`Subtask ${index + 1} planned date`}
@@ -344,8 +353,8 @@ export default function TaskBreakdownModal({
               <span
                 className={
                   estimateStats.isComplete
-                    ? "text-emerald-400 font-medium"
-                    : "text-amber-400 font-medium"
+                    ? "text-success font-medium"
+                    : "text-warning font-medium"
                 }
               >
                 {estimateStats.isComplete

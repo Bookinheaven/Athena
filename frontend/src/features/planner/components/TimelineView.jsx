@@ -413,18 +413,18 @@ export default function TimelineView({
       {shouldDisplayCapacityBanner(capacityAlert) && (
         <div
           data-testid="planner-overload-banner"
-          className="flex items-start justify-between gap-4 p-4 bg-amber-500/10 border border-amber-500/25 rounded-2xl text-card-foreground shadow-2xs backdrop-blur-xs transition-all"
+          className="flex items-start justify-between gap-4 p-4 bg-warning/10 border border-warning/25 rounded-2xl text-card-foreground shadow-2xs transition-colors"
         >
           <div className="flex items-start gap-3.5">
-            <div className="p-2 bg-amber-500/20 rounded-xl shrink-0 mt-0.5">
-              <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+            <div className="p-2 bg-warning/20 rounded-xl shrink-0 mt-0.5">
+              <AlertCircle className="w-4 h-4 text-warning" />
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <h4 className="text-sm font-semibold text-foreground">
                   {capacityAlert.summary}
                 </h4>
-                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 bg-amber-500/20 text-amber-700 dark:text-amber-300 rounded-md">
+                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 bg-warning/20 text-warning rounded-md">
                   Advisory
                 </span>
               </div>
@@ -453,7 +453,7 @@ export default function TimelineView({
           <button
             type="button"
             onClick={dismissCapacityAlert}
-            className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-amber-500/20 rounded-lg transition-colors shrink-0"
+            className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-warning/20 rounded-lg transition-colors shrink-0"
             title="Dismiss advisory"
             aria-label="Dismiss advisory"
           >
@@ -493,10 +493,10 @@ export default function TimelineView({
       {/* 2. Main Timeline + Unscheduled Tasks Layout */}
       {isLoading ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-8">
+          <div className="lg:col-span-8 min-w-0">
             <Skeleton className="h-[620px] sm:h-[680px] w-full rounded-2xl" />
           </div>
-          <div className="lg:col-span-4">
+          <div className="lg:col-span-4 min-w-0">
             <Skeleton className="h-[620px] sm:h-[680px] w-full rounded-2xl" />
           </div>
         </div>
@@ -504,7 +504,7 @@ export default function TimelineView({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Timeline Grid (8 cols on desktop) */}
           <div
-            className={`lg:col-span-8 ${
+            className={`lg:col-span-8 min-w-0 ${
               mobileView === "timeline" ? "block" : "hidden sm:block"
             }`}
           >
@@ -521,7 +521,7 @@ export default function TimelineView({
 
           {/* Unscheduled Task Queue (4 cols on desktop) */}
           <div
-            className={`lg:col-span-4 ${
+            className={`lg:col-span-4 min-w-0 ${
               mobileView === "tasks" ? "block" : "hidden sm:block"
             }`}
           >

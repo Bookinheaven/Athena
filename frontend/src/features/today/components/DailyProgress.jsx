@@ -2,7 +2,16 @@ import React, { useState, useEffect, useRef } from "react";
 import { Card, CardContent } from "@/components/ui/card.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import { formatMinutes } from "../hooks/useTodayData.js";
-import { Sparkles, TrendingUp, TrendingDown, Check, X, Loader2, AlertCircle } from "lucide-react";
+import {
+  TrendingUp,
+  TrendingDown,
+  Check,
+  X,
+  Loader2,
+  AlertCircle,
+  SlidersHorizontal,
+  RefreshCw,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const TERMINAL_REC_STATUSES = new Set([
@@ -58,12 +67,16 @@ export default function DailyProgress({
   remainingMinutes = 0,
   adaptiveTarget = null,
   adaptiveTargetEnabled = true,
+  isUnavailable = false,
+  refreshError = null,
   onApplyTarget = null,
   onDismissTarget = null,
   onPresentTarget = null,
+  onRetry = null,
 }) {
   const [isApplying, setIsApplying] = useState(false);
   const [isDismissing, setIsDismissing] = useState(false);
+  const [isAdjustOpen, setIsAdjustOpen] = useState(false);
   const [justApplied, setJustApplied] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
   const [isSettled, setIsSettled] = useState(false);
@@ -72,12 +85,14 @@ export default function DailyProgress({
 
   const recommendationId = adaptiveTarget?.recommendationId || null;
   const recommendationStatus = adaptiveTarget?.recommendationStatus || null;
+  const adjustPanelId = `adaptive-target-adjust-${recommendationId || "default"}`;
   const adaptiveEnabled =
     adaptiveTargetEnabled !== false &&
     adaptiveTarget?.adaptiveTargetEnabled !== false;
 
   useEffect(() => {
     setActionError("");
+    setIsAdjustOpen(false);
     if (TERMINAL_REC_STATUSES.has(recommendationStatus)) {
       setIsSettled(recommendationStatus === "accepted");
       setIsDismissed(
@@ -200,10 +215,43 @@ export default function DailyProgress({
     }
   }, [hasRecommendation, onPresentTarget, recommendationId, recommendationStatus]);
 
+  if (isUnavailable) {
+    return (
+      <Card className="md:col-span-7 lg:col-span-8 border-border bg-card shadow-xs rounded-2xl overflow-hidden">
+        <CardContent className="p-5 sm:p-6 flex flex-col justify-between h-full gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Today's Progress
+            </span>
+            <span className="text-xs font-medium text-warning">Unavailable</span>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 py-1">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <AlertCircle className="w-4 h-4 text-warning shrink-0" />
+              <span>Could not load daily focus progress and target.</span>
+            </div>
+            {onRetry && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onRetry}
+                className="h-7 px-2.5 text-xs rounded-lg gap-1 shrink-0"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Retry
+              </Button>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
-    <Card className="md:col-span-7 lg:col-span-8 border-border bg-card shadow-xs rounded-2xl overflow-hidden transition-all">
+    <Card className="md:col-span-7 lg:col-span-8 border-border bg-card shadow-xs rounded-2xl overflow-hidden transition-colors">
       <CardContent className="p-5 sm:p-6 flex flex-col justify-between h-full space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Today's Progress
@@ -222,11 +270,11 @@ export default function DailyProgress({
         <div className="space-y-2">
           <div className="h-3 w-full bg-secondary/80 rounded-full overflow-hidden border border-border/40 p-0.5">
             <div
-              className="h-full bg-primary rounded-full transition-all duration-500 ease-out"
+              className="h-full bg-primary rounded-full motion-safe:transition-[width] motion-safe:duration-500 ease-out"
               style={{ width: `${progressPercent}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-xs text-muted-foreground font-medium">
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground font-medium tabular-nums">
             <span>{progressPercent}% of daily target</span>
             <span>
               {remainingMinutes > 0
@@ -234,11 +282,25 @@ export default function DailyProgress({
                 : "Target completed"}
             </span>
           </div>
+          {refreshError && (
+            <div className="flex items-center justify-between gap-2 pt-1 text-xs text-warning">
+              <span>Could not refresh progress — showing last loaded data.</span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="font-medium hover:underline cursor-pointer shrink-0"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Feedback confirmation banner when target was just updated */}
         {justApplied && (
-          <div className="mt-3 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs text-emerald-600 dark:text-emerald-400 animate-in fade-in">
+          <div className="p-3 rounded-xl bg-success/10 border border-success/20 flex items-center justify-between text-xs text-success motion-safe:animate-in motion-safe:fade-in">
             <div className="flex items-center gap-2">
               <Check className="h-4 w-4 shrink-0" />
               <span className="font-medium">
@@ -248,25 +310,25 @@ export default function DailyProgress({
           </div>
         )}
 
-        {/* Adaptive Target Recommendation Callout */}
+        {/* Compact Adaptive Target Recommendation Callout */}
         {hasRecommendation && (
           <div
             className={cn(
-              "mt-2 px-3.5 py-3 rounded-xl border transition-all animate-in fade-in duration-200 space-y-2.5",
+              "px-3.5 py-2.5 rounded-xl border transition-colors motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200 space-y-2.5",
               isIncrease
-                ? "bg-gradient-to-r from-primary/10 via-primary/5 to-transparent border-primary/20 hover:border-primary/30"
-                : "bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border-amber-500/20 hover:border-amber-500/30"
+                ? "bg-primary/8 border-primary/20 hover:border-primary/30"
+                : "bg-warning/10 border-warning/25 hover:border-warning/35"
             )}
           >
-            {/* Header: Icon, Summary, Badge, Dismiss */}
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            {/* Compact primary bar: Trend indicator, recommendation copy, Adjust, Accept, Dismiss */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div
                   className={cn(
-                    "w-7 h-7 rounded-md flex items-center justify-center shrink-0 mt-0.5 border shadow-2xs",
+                    "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border",
                     isIncrease
                       ? "bg-primary/15 text-primary border-primary/25"
-                      : "bg-amber-500/15 text-amber-500 border-amber-500/25"
+                      : "bg-warning/15 text-warning border-warning/25"
                   )}
                 >
                   {isIncrease ? (
@@ -276,127 +338,151 @@ export default function DailyProgress({
                   )}
                 </div>
 
-                <div className="space-y-0.5 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-semibold text-foreground leading-snug">
-                      {adaptiveTarget.summary}
-                    </span>
-                    <span
-                      className={cn(
-                        "text-[9px] font-mono font-medium px-1.5 py-0.5 rounded-full border shrink-0",
-                        isIncrease
-                          ? "bg-primary/15 text-primary border-primary/25"
-                          : "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/25"
-                      )}
-                    >
-                      {adaptiveTarget.badgeText}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground leading-normal">
+                <p className="text-xs font-semibold text-foreground leading-snug min-w-0">
+                  {adaptiveTarget.summary}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setIsAdjustOpen((prev) => !prev)}
+                  aria-expanded={isAdjustOpen}
+                  aria-controls={adjustPanelId}
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground rounded-lg gap-1"
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  Adjust
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => handleApply(selectedTarget ?? proposed)}
+                  disabled={isApplying || isDismissing}
+                  className={cn(
+                    "h-7 px-2.5 text-xs font-medium cursor-pointer rounded-lg shadow-2xs transition-colors tabular-nums",
+                    isIncrease
+                      ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                      : "bg-warning hover:bg-warning/90 text-warning-foreground"
+                  )}
+                >
+                  {isApplying ? (
+                    <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                  ) : (
+                    <Check className="h-3 w-3 mr-1" />
+                  )}
+                  {`Accept ${selectedTarget ?? proposed}m`}
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleDismiss}
+                  disabled={isDismissing || isApplying}
+                  aria-label="Dismiss adaptive target recommendation"
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground rounded-lg cursor-pointer"
+                >
+                  {isDismissing ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <>
+                      <X className="h-3.5 w-3.5 sm:mr-1" />
+                      <span className="hidden sm:inline">Dismiss</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            {/* Expandable Adjust drawer: rationale, presets, and custom duration stepper */}
+            {isAdjustOpen && (
+              <div
+                id={adjustPanelId}
+                className="pt-2.5 border-t border-border/40 space-y-2.5"
+              >
+                {adaptiveTarget.explanation && (
+                  <p className="text-xs text-muted-foreground leading-relaxed">
                     {adaptiveTarget.explanation}
                   </p>
-                </div>
-              </div>
+                )}
 
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleDismiss}
-                disabled={isDismissing || isApplying}
-                className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer shrink-0 -mr-1"
-              >
-                {isDismissing ? "Dismissing..." : "Dismiss"}
-              </Button>
-            </div>
-
-            {/* Presets & Actions Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/40">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[10px] uppercase font-semibold tracking-wider text-muted-foreground mr-0.5">
-                  Set target:
-                </span>
-
-                {presets.map((presetVal) => {
-                  const isSelected = (selectedTarget ?? proposed) === presetVal;
-                  let label = `${presetVal}m`;
-                  if (presetVal === proposed) {
-                    label = `${presetVal}m (${isIncrease ? "+5m" : "-5m"})`;
-                  } else if (medianMinutes >= currentTarget + 20 && presetVal >= Math.min(maxTarget, 60)) {
-                    label = `${presetVal}m (Pace)`;
-                  } else {
-                    const diff = presetVal - currentTarget;
-                    label = `${presetVal}m (${diff > 0 ? `+${diff}m` : `${diff}m`})`;
-                  }
-
-                  return (
-                    <button
-                      key={presetVal}
-                      type="button"
-                      onClick={() => setSelectedTarget(presetVal)}
-                      className={cn(
-                        "text-[11px] font-medium px-2 py-0.5 rounded-md border transition-all cursor-pointer",
-                        isSelected
-                          ? isIncrease
-                            ? "bg-primary text-primary-foreground border-primary shadow-2xs"
-                            : "bg-amber-600 text-white border-amber-600 shadow-2xs"
-                          : "bg-background/80 text-foreground/80 border-border/80 hover:bg-muted/70 hover:text-foreground"
-                      )}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-
-                {/* Custom Stepper */}
-                <div className="flex items-center border border-border/70 rounded-md bg-background/60 overflow-hidden ml-1">
-                  <button
-                    type="button"
-                    onClick={handleStepDown}
-                    disabled={(selectedTarget ?? proposed) <= minTarget}
-                    className="px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                    title="Decrease target by 5m"
-                  >
-                    -
-                  </button>
-                  <span className="px-1.5 text-[11px] font-mono font-medium tabular-nums text-foreground">
-                    {selectedTarget ?? proposed}m
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-muted-foreground mr-1">
+                    Target options:
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleStepUp}
-                    disabled={(selectedTarget ?? proposed) >= maxTarget}
-                    className="px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                    title="Increase target by 5m"
-                  >
-                    +
-                  </button>
+
+                  {presets.map((presetVal) => {
+                    const isSelected = (selectedTarget ?? proposed) === presetVal;
+                    let label = `${presetVal}m`;
+                    if (presetVal === proposed) {
+                      label = `${presetVal}m (${isIncrease ? "+5m" : "-5m"})`;
+                    } else if (
+                      medianMinutes >= currentTarget + 20 &&
+                      presetVal >= Math.min(maxTarget, 60)
+                    ) {
+                      label = `${presetVal}m (Pace)`;
+                    } else {
+                      const diff = presetVal - currentTarget;
+                      label = `${presetVal}m (${diff > 0 ? `+${diff}m` : `${diff}m`})`;
+                    }
+
+                    return (
+                      <button
+                        key={presetVal}
+                        type="button"
+                        onClick={() => setSelectedTarget(presetVal)}
+                        className={cn(
+                          "text-xs font-medium px-2 py-0.5 rounded-md border transition-colors cursor-pointer tabular-nums",
+                          isSelected
+                            ? isIncrease
+                              ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                              : "bg-warning text-warning-foreground border-warning shadow-2xs"
+                            : "bg-background/80 text-foreground/80 border-border/80 hover:bg-muted/70 hover:text-foreground"
+                        )}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+
+                  {/* Custom Stepper */}
+                  <div className="flex items-center border border-border/70 rounded-md bg-background/60 overflow-hidden ml-1">
+                    <button
+                      type="button"
+                      onClick={handleStepDown}
+                      disabled={(selectedTarget ?? proposed) <= minTarget}
+                      aria-label="Decrease target by 5 minutes"
+                      className="px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                      title="Decrease target by 5m"
+                    >
+                      -
+                    </button>
+                    <span className="px-2 text-xs font-mono font-medium tabular-nums text-foreground">
+                      {selectedTarget ?? proposed}m
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleStepUp}
+                      disabled={(selectedTarget ?? proposed) >= maxTarget}
+                      aria-label="Increase target by 5 minutes"
+                      className="px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                      title="Increase target by 5m"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
               </div>
-
-              <Button
-                size="sm"
-                onClick={() => handleApply(selectedTarget ?? proposed)}
-                disabled={isApplying || isDismissing}
-                className={cn(
-                  "h-7 px-3 text-[11px] font-medium cursor-pointer rounded-md shadow-2xs transition-all ml-auto",
-                  isIncrease
-                    ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                    : "bg-amber-600 hover:bg-amber-700 text-white dark:bg-amber-500 dark:hover:bg-amber-600"
-                )}
-              >
-                {isApplying ? (
-                  <Loader2 className="h-3 w-3 animate-spin mr-1" />
-                ) : (
-                  <Check className="h-3 w-3 mr-1" />
-                )}
-                {`Accept ${selectedTarget ?? proposed}m`}
-              </Button>
-            </div>
+            )}
 
             {actionError && (
               <div
                 role="alert"
-                className="flex items-center gap-1.5 text-[11px] text-destructive font-medium pt-1"
+                className="flex items-center gap-1.5 text-xs text-destructive font-medium pt-0.5"
               >
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                 <span>{actionError}</span>

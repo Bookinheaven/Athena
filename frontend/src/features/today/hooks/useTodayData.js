@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../../../contexts/AuthContext.jsx";
+import { usePlannerStore } from "../../../stores/plannerStore.js";
 import sessionService from "../../../../services/sessionService.js";
 import StreakService from "../../../../services/streakService.js";
 import taskService from "../../../../services/taskService.js";
@@ -36,6 +37,8 @@ export const formatMinutes = (minutes = 0) => {
 let todayDataCache = {
   data: null,
   routineOccurrences: null,
+  streakLoaded: false,
+  insightsLoaded: false,
   userId: null,
 };
 
@@ -43,7 +46,13 @@ let todayDataCache = {
 const inFlightAdaptiveEnsureByUser = new Map();
 
 registerTransientCacheCleaner(() => {
-  todayDataCache = { data: null, routineOccurrences: null, userId: null };
+  todayDataCache = {
+    data: null,
+    routineOccurrences: null,
+    streakLoaded: false,
+    insightsLoaded: false,
+    userId: null,
+  };
   inFlightAdaptiveEnsureByUser.clear();
 });
 
@@ -96,6 +105,7 @@ function getErrorMessage(error, fallback) {
 export const useTodayData = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const setPlannerSelectedTaskId = usePlannerStore((s) => s.setSelectedTaskId);
 
   const currentUserId = (user?.id || user?._id)?.toString() || null;
   const hasValidCache =
@@ -111,6 +121,12 @@ export const useTodayData = () => {
   const activeUserIdRef = useRef(currentUserId);
   const hasLoadedCoreRef = useRef(hasValidCache);
   const hasLoadedRoutinesRef = useRef(hasValidRoutinesCache);
+  const hasLoadedStreakRef = useRef(
+    hasValidCache && Boolean(todayDataCache.streakLoaded)
+  );
+  const hasLoadedInsightsRef = useRef(
+    hasValidCache && Boolean(todayDataCache.insightsLoaded)
+  );
   const pendingEventRefreshRef = useRef(false);
 
   const [isLoading, setIsLoading] = useState(!hasValidCache);
@@ -134,6 +150,8 @@ export const useTodayData = () => {
 
   const dataRef = useRef(data);
   const routinesRef = useRef(routineOccurrences);
+  const inFlightTaskMutationsRef = useRef(new Set());
+  const isQuickAddingRef = useRef(false);
 
   useEffect(() => {
     dataRef.current = data;
@@ -164,6 +182,10 @@ export const useTodayData = () => {
         Array.isArray(todayDataCache.routineOccurrences);
       hasLoadedCoreRef.current = cacheMatches;
       hasLoadedRoutinesRef.current = routinesCacheMatches;
+      hasLoadedStreakRef.current =
+        cacheMatches && Boolean(todayDataCache.streakLoaded);
+      hasLoadedInsightsRef.current =
+        cacheMatches && Boolean(todayDataCache.insightsLoaded);
       const nextInitialData = cacheMatches ? todayDataCache.data : EMPTY_CORE_DATA;
       const nextInitialRoutines = routinesCacheMatches
         ? todayDataCache.routineOccurrences
@@ -191,6 +213,8 @@ export const useTodayData = () => {
     todayDataCache = {
       data: nextCoreData,
       routineOccurrences: nextOccurrences,
+      streakLoaded: hasLoadedStreakRef.current,
+      insightsLoaded: hasLoadedInsightsRef.current,
       userId,
     };
   }, []);
@@ -356,6 +380,8 @@ export const useTodayData = () => {
       };
       dataRef.current = nextData;
       hasLoadedCoreRef.current = true;
+      if (streakRes.ok) hasLoadedStreakRef.current = true;
+      if (insightsRes.ok) hasLoadedInsightsRef.current = true;
       setData(nextData);
       setIsError(false);
       setError(null);
@@ -547,6 +573,10 @@ export const useTodayData = () => {
 
   const handleToggleTaskStatus = useCallback(
     async (taskId, currentStatus) => {
+      if (!taskId || inFlightTaskMutationsRef.current.has(taskId)) {
+        return { ok: false, duplicate: true };
+      }
+      inFlightTaskMutationsRef.current.add(taskId);
       const targetTask = dataRef.current.tasks.find((t) => getTaskId(t) === taskId);
       const newStatus = currentStatus === "completed" ? "todo" : "completed";
       const optimisticData = {
@@ -586,6 +616,7 @@ export const useTodayData = () => {
             });
           }
         }
+        return { ok: true };
       } catch (err) {
         // Revert on failure
         const revertedData = {
@@ -605,13 +636,89 @@ export const useTodayData = () => {
             unfinishedChildrenCount:
               err?.data?.unfinishedChildrenCount ?? 1,
           });
-          return;
+          return { ok: false, pendingConfirmation: true };
         }
+        const errMsg = err?.message || "Failed to update task status";
         console.error("Failed to update task status:", err);
-        toast.error(err?.message || "Failed to update task status");
+        toast.error(errMsg);
+        return { ok: false, error: errMsg };
+      } finally {
+        inFlightTaskMutationsRef.current.delete(taskId);
       }
     },
     [syncCache, instanceId]
+  );
+
+  const handleUnplanTask = useCallback(
+    async (taskId) => {
+      if (!taskId || inFlightTaskMutationsRef.current.has(taskId)) {
+        return { ok: false, duplicate: true };
+      }
+      inFlightTaskMutationsRef.current.add(taskId);
+      const prevData = dataRef.current;
+      const optimisticData = {
+        ...prevData,
+        tasks: prevData.tasks.map((t) =>
+          getTaskId(t) === taskId
+            ? { ...t, plannedDate: null, customPlannedDate: null }
+            : t
+        ),
+      };
+      dataRef.current = optimisticData;
+      setData(optimisticData);
+
+      try {
+        const updated = await taskService.updateTask(taskId, {
+          plannedDate: null,
+          customPlannedDate: null,
+        });
+        const syncedData = {
+          ...dataRef.current,
+          tasks: dataRef.current.tasks.map((t) =>
+            getTaskId(t) === taskId
+              ? {
+                  ...t,
+                  ...(updated || {}),
+                  plannedDate: null,
+                  customPlannedDate: null,
+                }
+              : t
+          ),
+        };
+        dataRef.current = syncedData;
+        setData(syncedData);
+        syncCache(activeUserIdRef.current, syncedData, routinesRef.current);
+        dispatchAppEvent(APP_EVENTS.TASKS_CHANGED, {
+          source: instanceId,
+        });
+        toast.success("Removed from Today's plan");
+        return { ok: true };
+      } catch (err) {
+        dataRef.current = prevData;
+        setData(prevData);
+        syncCache(activeUserIdRef.current, prevData, routinesRef.current);
+        const errMsg = err?.message || "Failed to remove task from Today";
+        console.error("Failed to unplan task:", err);
+        toast.error(errMsg);
+        return { ok: false, error: errMsg };
+      } finally {
+        inFlightTaskMutationsRef.current.delete(taskId);
+      }
+    },
+    [syncCache, instanceId]
+  );
+
+  const handleOpenInPlanner = useCallback(
+    (task) => {
+      const taskId = getTaskId(task);
+      setPlannerSelectedTaskId?.(taskId || null);
+      navigate(
+        taskId
+          ? `/planner?tab=tasks&taskId=${encodeURIComponent(taskId)}`
+          : "/planner?tab=tasks"
+      );
+    },
+    [navigate, setPlannerSelectedTaskId]
   );
 
   const handleConfirmHierarchyPrompt = useCallback(async () => {
@@ -641,15 +748,28 @@ export const useTodayData = () => {
   }, [hierarchyConfirmPrompt, isHierarchyConfirmSubmitting, loadData, instanceId]);
 
   const handleQuickAddTask = useCallback(
-    async (title) => {
-      if (!title?.trim()) return false;
+    async (title, options = {}) => {
+      if (!title?.trim() || isQuickAddingRef.current) return false;
+      isQuickAddingRef.current = true;
+      const priority =
+        options?.priority === "low" ||
+        options?.priority === "medium" ||
+        options?.priority === "high"
+          ? options.priority
+          : "medium";
+      const parsedEst = Number(options?.estimatedMinutes);
+      const payload = {
+        title: title.trim(),
+        plannedDate: getTodayProductDate(),
+        priority,
+        order: todayTasks.length,
+      };
+      if (Number.isFinite(parsedEst) && parsedEst > 0) {
+        payload.estimatedMinutes = Math.round(parsedEst);
+      }
+
       try {
-        const created = await taskService.createTask({
-          title: title.trim(),
-          plannedDate: getTodayProductDate(),
-          priority: "medium",
-          order: todayTasks.length,
-        });
+        const created = await taskService.createTask(payload);
 
         if (created) {
           const cleanId = created._id || created.id;
@@ -671,6 +791,8 @@ export const useTodayData = () => {
       } catch (err) {
         console.error("Failed to create task:", err);
         toast.error(err?.message || "Failed to create task");
+      } finally {
+        isQuickAddingRef.current = false;
       }
       return false;
     },
@@ -944,19 +1066,40 @@ export const useTodayData = () => {
       remainingMinutes,
       adaptiveTarget: data.streak?.adaptiveTarget || null,
       adaptiveTargetEnabled: data.streak?.adaptiveTargetEnabled ?? true,
+      isUnavailable: Boolean(partialErrors.streak && !hasLoadedStreakRef.current),
+      refreshError:
+        partialErrors.streak && hasLoadedStreakRef.current
+          ? partialErrors.streak
+          : null,
     },
     streak: {
       streakDays,
       focusMinutes,
       targetMinutes,
+      isUnavailable: Boolean(partialErrors.streak && !hasLoadedStreakRef.current),
+      refreshError:
+        partialErrors.streak && hasLoadedStreakRef.current
+          ? partialErrors.streak
+          : null,
     },
     insight: data.insights,
+    insightStatus: {
+      isUnavailable: Boolean(
+        partialErrors.insights && !hasLoadedInsightsRef.current
+      ),
+      refreshError:
+        partialErrors.insights && hasLoadedInsightsRef.current
+          ? partialErrors.insights
+          : null,
+    },
     hierarchyConfirmPrompt,
     isHierarchyConfirmSubmitting,
     actions: {
       handleStartFocus,
       handleStartRoutineStepFocus,
       handleToggleTaskStatus,
+      handleUnplanTask,
+      handleOpenInPlanner,
       confirmHierarchyPrompt: handleConfirmHierarchyPrompt,
       dismissHierarchyPrompt: () => setHierarchyConfirmPrompt(null),
       handleQuickAddTask,

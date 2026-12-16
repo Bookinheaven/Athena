@@ -128,12 +128,7 @@ export function groupTasksForHierarchyView(allTasks = [], filteredTasks = allTas
       task,
       parentMatchedDirectly,
       allChildren,
-      visibleChildren:
-        matchingChildren.length > 0
-          ? matchingChildren
-          : parentMatchedDirectly
-            ? allChildren
-            : [],
+      visibleChildren: matchingChildren,
       matchedViaChild: !parentMatchedDirectly && matchingChildren.length > 0,
     });
   };
@@ -245,31 +240,40 @@ export function normalizeBreakdownRows(rows = []) {
 }
 
 export function validateBreakdownRows(rows = []) {
-  const nonEmptyRows = rows.filter(
-    (r) =>
+  const indexedNonEmptyRows = [];
+  for (let idx = 0; idx < rows.length; idx++) {
+    const r = rows[idx];
+    const hasContent =
       (r?.title && r.title.trim().length > 0) ||
-      (r?.estimatedMinutes !== "" && r?.estimatedMinutes !== null && r?.estimatedMinutes !== undefined) ||
-      Boolean(r?.plannedDate)
-  );
+      (r?.estimatedMinutes !== "" &&
+        r?.estimatedMinutes !== null &&
+        r?.estimatedMinutes !== undefined) ||
+      Boolean(r?.plannedDate);
+    if (hasContent) {
+      indexedNonEmptyRows.push({ row: r, rowNumber: idx + 1 });
+    }
+  }
 
-  if (nonEmptyRows.length === 0) {
+  if (indexedNonEmptyRows.length === 0) {
     return { valid: false, error: "Add at least one subtask title." };
   }
-  if (nonEmptyRows.length > MAX_BREAKDOWN_SUBTASKS) {
+  if (indexedNonEmptyRows.length > MAX_BREAKDOWN_SUBTASKS) {
     return {
       valid: false,
       error: `A breakdown can create at most ${MAX_BREAKDOWN_SUBTASKS} subtasks at once.`,
     };
   }
 
-  for (let i = 0; i < nonEmptyRows.length; i++) {
-    const row = nonEmptyRows[i];
+  for (const { row, rowNumber } of indexedNonEmptyRows) {
     const title = typeof row?.title === "string" ? row.title.trim() : "";
     if (!title) {
-      return { valid: false, error: `Subtask #${i + 1} requires a title.` };
+      return { valid: false, error: `Subtask #${rowNumber} requires a title.` };
     }
     if (title.length > 200) {
-      return { valid: false, error: `Subtask #${i + 1} title must be 200 characters or less.` };
+      return {
+        valid: false,
+        error: `Subtask #${rowNumber} title must be 200 characters or less.`,
+      };
     }
     const rawEst = row?.estimatedMinutes;
     if (rawEst !== "" && rawEst !== null && rawEst !== undefined) {
@@ -277,19 +281,23 @@ export function validateBreakdownRows(rows = []) {
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1440) {
         return {
           valid: false,
-          error: `Subtask #${i + 1} estimate must be a whole number between 1 and 1440 minutes.`,
+          error: `Subtask #${rowNumber} estimate must be a whole number between 1 and 1440 minutes.`,
         };
       }
     }
     if (row?.plannedDate && !/^\d{4}-\d{2}-\d{2}$/.test(row.plannedDate.trim())) {
       return {
         valid: false,
-        error: `Subtask #${i + 1} planned date must use YYYY-MM-DD format.`,
+        error: `Subtask #${rowNumber} planned date must use YYYY-MM-DD format.`,
       };
     }
   }
 
-  return { valid: true, error: null, rows: nonEmptyRows };
+  return {
+    valid: true,
+    error: null,
+    rows: indexedNonEmptyRows.map((entry) => entry.row),
+  };
 }
 
 export function buildCanonicalBreakdownPayload(rows = [], dismissFriction = true) {

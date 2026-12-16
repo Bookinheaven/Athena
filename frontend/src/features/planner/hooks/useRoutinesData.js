@@ -10,6 +10,7 @@ const ROUTINES_CACHE_TTL_MS = 60 * 1000;
 registerTransientCacheCleaner(() => routinesCache.clear());
 
 export function useRoutinesData({
+  goals = [],
   activeFilter: controlledFilter,
   onActiveFilterChange,
   searchQuery: controlledSearch,
@@ -24,7 +25,7 @@ export function useRoutinesData({
   const [isError, setIsError] = useState(false);
 
   // Filter & Search (uses lifted store state when provided)
-  const [localFilter, setLocalFilter] = useState("active_paused"); // 'active_paused' | 'all' | 'active' | 'paused' | 'archived'
+  const [localFilter, setLocalFilter] = useState("active"); // 'active' | 'paused' | 'archived' | 'all'
   const [localSearch, setLocalSearch] = useState("");
   const activeFilter =
     controlledFilter !== undefined ? controlledFilter : localFilter;
@@ -92,33 +93,62 @@ export function useRoutinesData({
     [userId]
   );
 
+  const goalTitleById = useMemo(() => {
+    const map = new Map();
+    for (const g of goals) {
+      const id = g?._id || g?.id;
+      if (id && g.title) {
+        map.set(String(id), String(g.title).toLowerCase());
+      }
+    }
+    return map;
+  }, [goals]);
+
   // Derived filtered routines
   const filteredRoutines = useMemo(() => {
     let result = [...routines];
 
     // Status filter
-    if (activeFilter === "active_paused") {
-      result = result.filter((r) => r.status === "active" || r.status === "paused");
-    } else if (activeFilter === "active") {
+    if (activeFilter === "active") {
       result = result.filter((r) => r.status === "active");
     } else if (activeFilter === "paused") {
       result = result.filter((r) => r.status === "paused");
     } else if (activeFilter === "archived") {
       result = result.filter((r) => r.status === "archived");
+    } else if (activeFilter === "active_paused") {
+      result = result.filter((r) => r.status === "active" || r.status === "paused");
     }
 
-    // Search filter
+    // Search filter: matches routine title, description, step titles, or linked goal name
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
-      result = result.filter(
-        (r) =>
-          r.title?.toLowerCase().includes(q) ||
-          r.description?.toLowerCase().includes(q)
-      );
+      result = result.filter((r) => {
+        if (r.title?.toLowerCase().includes(q)) return true;
+        if (r.description?.toLowerCase().includes(q)) return true;
+        if (
+          Array.isArray(r.steps) &&
+          r.steps.some((step) => step?.title?.toLowerCase().includes(q))
+        ) {
+          return true;
+        }
+        const rawGoal = r.goalId || r.goal;
+        if (rawGoal) {
+          const gid =
+            typeof rawGoal === "object"
+              ? rawGoal._id || rawGoal.id
+              : rawGoal;
+          const mappedTitle = gid ? goalTitleById.get(String(gid)) : null;
+          if (mappedTitle && mappedTitle.includes(q)) return true;
+          if (typeof rawGoal === "object" && rawGoal.title?.toLowerCase().includes(q)) {
+            return true;
+          }
+        }
+        return false;
+      });
     }
 
     return result;
-  }, [routines, activeFilter, searchQuery]);
+  }, [routines, activeFilter, searchQuery, goalTitleById]);
 
   // Stats counts
   const stats = useMemo(() => {

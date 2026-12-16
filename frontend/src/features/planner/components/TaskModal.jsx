@@ -20,10 +20,15 @@ import {
 
 const formatDateToInput = (date) => {
   if (!date) return "";
-  if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+  if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+    return date.trim();
+  }
   const d = new Date(date);
   if (isNaN(d.getTime())) return "";
-  return d.toISOString().split("T")[0];
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 };
 
 export default function TaskModal({
@@ -46,6 +51,8 @@ export default function TaskModal({
   // Planning state: 'today' | 'tomorrow' | 'custom' | 'none'
   const [planMode, setPlanMode] = useState("today");
   const [customPlannedDate, setCustomPlannedDate] = useState("");
+  const [customDateError, setCustomDateError] = useState("");
+  const [titleError, setTitleError] = useState("");
 
   // Due date state
   const [hasDueDate, setHasDueDate] = useState(false);
@@ -77,6 +84,8 @@ export default function TaskModal({
 
     initializedTaskIdRef.current = currentTaskId;
     setSaveError("");
+    setTitleError("");
+    setCustomDateError("");
 
     if (task) {
       setTitle(task.title || "");
@@ -154,7 +163,13 @@ export default function TaskModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!title.trim() || isSubmittingRef.current || isSubmitting) return;
+    if (isSubmittingRef.current || isSubmitting) return;
+
+    if (!title.trim()) {
+      setTitleError("Task title is required.");
+      return;
+    }
+    setTitleError("");
 
     let parsedEstimate = null;
     if (estimatedMinutes.trim() !== "") {
@@ -170,6 +185,14 @@ export default function TaskModal({
       parsedEstimate = num;
     }
     setEstimateError("");
+
+    if (!isClosedTask && planMode === "custom") {
+      if (!customPlannedDate || !/^\d{4}-\d{2}-\d{2}$/.test(customPlannedDate.trim())) {
+        setCustomDateError("Select a valid planned date or switch to No date.");
+        return;
+      }
+    }
+    setCustomDateError("");
     setSaveError("");
 
     isSubmittingRef.current = true;
@@ -180,8 +203,8 @@ export default function TaskModal({
         finalPlannedDate = getTodayProductDate();
       } else if (planMode === "tomorrow") {
         finalPlannedDate = getTomorrowProductDate();
-      } else if (planMode === "custom" && customPlannedDate) {
-        finalPlannedDate = customPlannedDate;
+      } else if (planMode === "custom") {
+        finalPlannedDate = customPlannedDate.trim();
       }
 
       let finalDueDate = undefined;
@@ -222,8 +245,8 @@ export default function TaskModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg p-6 bg-card border-border rounded-2xl shadow-xl">
-        <DialogHeader className="space-y-1 text-left">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] flex flex-col p-0 bg-card border-border rounded-2xl shadow-xl overflow-hidden">
+        <DialogHeader className="space-y-1 text-left px-6 pt-6 pb-2 shrink-0">
           <DialogTitle className="text-xl font-semibold text-card-foreground">
             {task ? "Edit Task" : "Create New Task"}
           </DialogTitle>
@@ -234,21 +257,31 @@ export default function TaskModal({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-2">
-          {/* Title */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Task Title <span className="text-destructive">*</span>
-            </label>
-            <Input
-              required
-              autoFocus
-              placeholder={PLACEHOLDERS.tasks.title}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="h-10 rounded-xl font-medium"
-            />
-          </div>
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0">
+          <div className="overflow-y-auto px-6 py-2 space-y-4 flex-1">
+            {/* Title */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Task Title <span className="text-destructive">*</span>
+              </label>
+              <Input
+                required
+                autoFocus
+                placeholder={PLACEHOLDERS.tasks.title}
+                value={title}
+                onChange={(e) => {
+                  setTitleError("");
+                  setTitle(e.target.value);
+                }}
+                aria-invalid={Boolean(titleError)}
+                className="h-10 rounded-xl font-medium"
+              />
+              {titleError && (
+                <p role="alert" className="text-[11px] text-destructive font-medium">
+                  {titleError}
+                </p>
+              )}
+            </div>
 
           {/* Description */}
           <div className="space-y-1.5">
@@ -383,6 +416,7 @@ export default function TaskModal({
                     onClick={() => {
                       if (isClosedTask) return;
                       setPlanMode(item.id);
+                      setCustomDateError("");
                       if (item.id === "custom" && !customPlannedDate) {
                         setCustomPlannedDate(formatDateToInput(new Date()));
                       }
@@ -407,17 +441,26 @@ export default function TaskModal({
                   type="date"
                   disabled={isClosedTask}
                   value={customPlannedDate}
-                  onChange={(e) => setCustomPlannedDate(e.target.value)}
+                  onChange={(e) => {
+                    setCustomDateError("");
+                    setCustomPlannedDate(e.target.value);
+                  }}
+                  aria-label="Custom planned date"
+                  aria-invalid={Boolean(customDateError)}
                   className="h-9 rounded-xl text-xs"
                 />
-                {customPlannedDate && (
+                {customDateError ? (
+                  <p role="alert" className="text-[11px] text-destructive font-medium pl-1">
+                    {customDateError}
+                  </p>
+                ) : customPlannedDate ? (
                   <p className="text-[11px] text-muted-foreground font-medium pl-1">
                     Scheduled for:{" "}
                     <span className="text-foreground font-semibold">
                       {formatScheduleConfirmation(customPlannedDate).replace("Task scheduled for ", "")}
                     </span>
                   </p>
-                )}
+                ) : null}
               </div>
             )}
           </div>
@@ -469,13 +512,14 @@ export default function TaskModal({
           </div>
 
           {saveError && (
-            <p role="alert" className="text-xs font-medium text-destructive">
+            <p role="alert" className="text-xs font-medium text-destructive px-6 pt-2">
               {saveError}
             </p>
           )}
+          </div>
 
           {/* Dialog Footer Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-border/40">
+          <div className="flex items-center justify-end gap-2.5 px-6 pb-6 pt-3 border-t border-border/40 shrink-0">
             <Button
               type="button"
               variant="ghost"
@@ -487,7 +531,7 @@ export default function TaskModal({
             </Button>
             <Button
               type="submit"
-              disabled={!title.trim() || isSubmitting}
+              disabled={isSubmitting}
               className="rounded-xl font-semibold px-6 shadow-xs"
             >
               {isSubmitting ? "Saving..." : task ? "Save Changes" : "Create Task"}

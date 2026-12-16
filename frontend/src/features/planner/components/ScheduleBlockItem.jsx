@@ -347,7 +347,7 @@ export default React.memo(function ScheduleBlockItem({
               <GripVertical className="w-3 h-3 text-muted-foreground/60 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
             )}
             {isCompleted && (
-              <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
+              <CheckCircle2 className="w-3 h-3 text-success shrink-0" />
             )}
             {isSkipped && (
               <SkipForward className="w-3 h-3 text-muted-foreground shrink-0" />
@@ -363,7 +363,7 @@ export default React.memo(function ScheduleBlockItem({
             {isRoutine && (
               <span
                 data-testid="routine-indicator"
-                className="inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.2 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25 shrink-0"
+                className="inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.2 rounded bg-info/15 text-info border border-info/25 shrink-0"
                 title="Routine"
               >
                 <Repeat className="w-2.5 h-2.5" />
@@ -406,7 +406,7 @@ export default React.memo(function ScheduleBlockItem({
                     e.stopPropagation();
                     onUpdateBlock(block._id || block.id, { status: "completed" });
                   }}
-                  className="p-0.5 rounded text-muted-foreground hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors"
+                  className="p-0.5 rounded text-muted-foreground hover:text-success hover:bg-success/10 transition-colors"
                   title="Mark completed"
                 >
                   <CheckCircle2 className="w-3 h-3" />
@@ -417,7 +417,7 @@ export default React.memo(function ScheduleBlockItem({
                     e.stopPropagation();
                     onUpdateBlock(block._id || block.id, { status: "skipped" });
                   }}
-                  className="p-0.5 rounded text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 transition-colors"
+                  className="p-0.5 rounded text-muted-foreground hover:text-warning hover:bg-warning/10 transition-colors"
                   title="Mark skipped"
                 >
                   <SkipForward className="w-3 h-3" />
@@ -448,7 +448,7 @@ export default React.memo(function ScheduleBlockItem({
                 <GripVertical className="w-3 h-3 text-muted-foreground/60 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
               )}
               {isCompleted && (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
               )}
               {isSkipped && (
                 <SkipForward className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
@@ -462,7 +462,7 @@ export default React.memo(function ScheduleBlockItem({
               {isRoutine && (
                 <span
                   data-testid="routine-indicator"
-                  className="inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.2 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25 shrink-0"
+                  className="inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.2 rounded bg-info/15 text-info border border-info/25 shrink-0"
                   title="Routine"
                 >
                   <Repeat className="w-2.5 h-2.5" />
@@ -493,7 +493,7 @@ export default React.memo(function ScheduleBlockItem({
                       e.stopPropagation();
                       onUpdateBlock(block._id || block.id, { status: "completed" });
                     }}
-                    className="p-1 rounded text-muted-foreground hover:text-emerald-500 hover:bg-emerald-500/10 transition-colors"
+                    className="p-1 rounded text-muted-foreground hover:text-success hover:bg-success/10 transition-colors"
                     title="Mark completed"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -504,7 +504,7 @@ export default React.memo(function ScheduleBlockItem({
                       e.stopPropagation();
                       onUpdateBlock(block._id || block.id, { status: "skipped" });
                     }}
-                    className="p-1 rounded text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 transition-colors"
+                    className="p-1 rounded text-muted-foreground hover:text-warning hover:bg-warning/10 transition-colors"
                     title="Mark skipped"
                   >
                     <SkipForward className="w-3.5 h-3.5" />

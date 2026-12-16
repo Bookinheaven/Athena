@@ -29,7 +29,7 @@ export default function TaskHierarchyConfirmDialog({
   let cancelLabel = "Cancel";
   let confirmVariant = "default";
   let Icon = AlertTriangle;
-  let iconClass = "text-amber-400";
+  let iconClass = "text-warning";
 
   if (prompt.kind === "unfinished_subtasks") {
     const count = Number(prompt.unfinishedChildrenCount || 0);
@@ -48,7 +48,7 @@ export default function TaskHierarchyConfirmDialog({
     confirmLabel = "Mark Parent Completed";
     cancelLabel = "Keep Parent Active";
     Icon = CheckCircle2;
-    iconClass = "text-emerald-400";
+    iconClass = "text-success";
   } else if (prompt.kind === "reparent") {
     title = prompt.targetParentTitle ? "Move Task Under Parent?" : "Detach Subtask?";
     description = prompt.targetParentTitle

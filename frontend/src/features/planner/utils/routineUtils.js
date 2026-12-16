@@ -1,3 +1,9 @@
+import {
+  getTodayProductDate,
+  getTomorrowProductDate,
+  parseProductDate,
+} from "@/utils/dateUtils.js";
+
 export const ISO_WEEKDAYS = [
   { day: 1, short: "Mon", label: "Monday" },
   { day: 2, short: "Tue", label: "Tuesday" },
@@ -49,6 +55,81 @@ export function formatTargetTime(timeStr) {
   return `${displayHours}:${minutes} ${ampm}`;
 }
 
+/**
+ * Computes a truthful next-scheduled label from existing routine recurrence and start date
+ * fields without fabricating history or occurrence state.
+ */
+export function getNextScheduledLabel(
+  routine,
+  todayProductDate = getTodayProductDate()
+) {
+  if (!routine || routine.status !== "active" || !routine.recurrenceType) {
+    return null;
+  }
+
+  const recType = routine.recurrenceType;
+  const activeDays =
+    recType === "daily"
+      ? [1, 2, 3, 4, 5, 6, 7]
+      : Array.isArray(routine.recurrenceDays)
+      ? routine.recurrenceDays
+      : [];
+
+  if (activeDays.length === 0) return null;
+
+  const startAnchor =
+    routine.startProductDate && routine.startProductDate > todayProductDate
+      ? routine.startProductDate
+      : todayProductDate;
+  const { year, month, day } = parseProductDate(startAnchor);
+  const baseNoon = new Date(year, month - 1, day, 12, 0, 0);
+  if (Number.isNaN(baseNoon.getTime())) return null;
+
+  const tomorrowDate = getTomorrowProductDate();
+
+  for (let offset = 0; offset < 7; offset++) {
+    const candidate = new Date(baseNoon);
+    candidate.setDate(baseNoon.getDate() + offset);
+    const jsDay = candidate.getDay();
+    const isoDay = jsDay === 0 ? 7 : jsDay;
+    if (!activeDays.includes(isoDay)) continue;
+
+    const candidateProductDate = `${candidate.getFullYear()}-${String(
+      candidate.getMonth() + 1
+    ).padStart(2, "0")}-${String(candidate.getDate()).padStart(2, "0")}`;
+
+    if (candidateProductDate === todayProductDate) {
+      return "Next: Today";
+    }
+    if (candidateProductDate === tomorrowDate) {
+      return "Next: Tomorrow";
+    }
+    const dayEntry = ISO_WEEKDAYS.find((w) => w.day === isoDay);
+    return dayEntry ? `Next: ${dayEntry.short}` : null;
+  }
+
+  return null;
+}
+
+/**
+ * Computes the total estimated minutes summed across checklist steps that specify
+ * a positive integer duration.
+ */
+export function computeStepsTotalMinutes(steps = []) {
+  if (!Array.isArray(steps)) return 0;
+  let total = 0;
+  for (const step of steps) {
+    if (!step) continue;
+    const raw = step.estimatedMinutes;
+    if (raw === "" || raw === null || raw === undefined) continue;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      total += Math.round(parsed);
+    }
+  }
+  return total;
+}
+
 export function validateRoutinePayload(formData) {
   const errors = {};
 
@@ -64,19 +145,38 @@ export function validateRoutinePayload(formData) {
     }
   }
 
-  const est = Number(formData.estimatedMinutes);
-  if (isNaN(est) || est < 1) {
-    errors.estimatedMinutes = "Estimated duration must be at least 1 minute";
+  const rawEst = formData.estimatedMinutes;
+  const est = Number(rawEst);
+  if (
+    rawEst === "" ||
+    rawEst === null ||
+    rawEst === undefined ||
+    !Number.isInteger(est) ||
+    est < 1 ||
+    est > 480
+  ) {
+    errors.estimatedMinutes = "Estimated duration must be between 1 and 480 minutes";
   }
 
   if (!Array.isArray(formData.steps) || formData.steps.length === 0) {
     errors.steps = "At least one step is required";
   } else {
-    const invalidSteps = formData.steps.some(
+    const emptyStepIndex = formData.steps.findIndex(
       (s) => !s || typeof s.title !== "string" || !s.title.trim()
     );
-    if (invalidSteps) {
-      errors.stepTitles = "All checklist steps must have a title";
+    if (emptyStepIndex !== -1) {
+      errors.stepTitles = `Step #${emptyStepIndex + 1} requires a title`;
+    } else {
+      const invalidStepEstIdx = formData.steps.findIndex((s) => {
+        if (s.estimatedMinutes === null || s.estimatedMinutes === undefined || s.estimatedMinutes === "") {
+          return false;
+        }
+        const n = Number(s.estimatedMinutes);
+        return !Number.isInteger(n) || n < 1 || n > 180;
+      });
+      if (invalidStepEstIdx !== -1) {
+        errors.stepTitles = `Step #${invalidStepEstIdx + 1} duration must be between 1 and 180 minutes`;
+      }
     }
   }
 

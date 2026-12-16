@@ -13,7 +13,7 @@ export const usePlannerStore = create((set) => ({
   selectedTaskId: null,
   selectedGoalId: null,
   selectedNoteId: null,
-  taskFilter: "all", // 'all' | 'active' | 'completed' | 'today'
+  taskFilter: "active", // 'all' | 'active' | 'completed' | 'today'
   searchQuery: "",
 
   // Per-tab UI filter & search state (preserved across tab switches)
@@ -27,7 +27,9 @@ export const usePlannerStore = create((set) => ({
   tasksPriorityFilter: "all",
   tasksSortBy: "default",
   tasksSearch: "",
-  routinesFilter: "active_paused",
+  goalsFilter: "all",
+  goalsSearch: "",
+  routinesFilter: "active",
   routinesSearch: "",
   notesSearch: "",
   notesFilterMode: "all",
@@ -52,6 +54,8 @@ export const usePlannerStore = create((set) => ({
   setTasksPriorityFilter: (tasksPriorityFilter) => set({ tasksPriorityFilter }),
   setTasksSortBy: (tasksSortBy) => set({ tasksSortBy }),
   setTasksSearch: (tasksSearch) => set({ tasksSearch }),
+  setGoalsFilter: (goalsFilter) => set({ goalsFilter }),
+  setGoalsSearch: (goalsSearch) => set({ goalsSearch }),
   setRoutinesFilter: (routinesFilter) => set({ routinesFilter }),
   setRoutinesSearch: (routinesSearch) => set({ routinesSearch }),
   setNotesSearch: (notesSearch) => set({ notesSearch }),
@@ -76,7 +80,7 @@ export const usePlannerStore = create((set) => ({
       selectedTaskId: null,
       selectedGoalId: null,
       selectedNoteId: null,
-      taskFilter: "all",
+      taskFilter: "active",
       searchQuery: "",
       todaySearch: "",
       timelineMobileView: "timeline",
@@ -88,7 +92,9 @@ export const usePlannerStore = create((set) => ({
       tasksPriorityFilter: "all",
       tasksSortBy: "default",
       tasksSearch: "",
-      routinesFilter: "active_paused",
+      goalsFilter: "all",
+      goalsSearch: "",
+      routinesFilter: "active",
       routinesSearch: "",
       notesSearch: "",
       notesFilterMode: "all",
