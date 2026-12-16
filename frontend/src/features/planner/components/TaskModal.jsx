@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Calendar, Clock, Sun, CalendarDays, Ban } from "lucide-react";
 import {
   Dialog,
@@ -54,87 +54,107 @@ export default function TaskModal({
     task?.status === "completed" || task?.status === "cancelled";
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const isSubmittingRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const initializedTaskIdRef = useRef(null);
+
+  const currentTaskId = task?._id || task?.id || null;
 
   useEffect(() => {
-    if (open) {
-      if (task) {
-        setTitle(task.title || "");
-        setDescription(task.description || "");
-        setGoal(task.goal || "");
-        setPriority(task.priority || "medium");
-        setEstimatedMinutes(
-          task.estimatedMinutes !== null && task.estimatedMinutes !== undefined
-            ? String(task.estimatedMinutes)
-            : ""
-        );
-        setEstimateError("");
+    const isOpening = Boolean(open) && !wasOpenRef.current;
+    const taskChangedWhileOpen = Boolean(open) && initializedTaskIdRef.current !== currentTaskId;
+    wasOpenRef.current = Boolean(open);
 
-        // Determine planMode from canonical product date representation
-        const taskDate = getTaskProductDate(task);
-        if (taskDate) {
-          const todayDate = getTodayProductDate();
-          const tomorrowDate = getTomorrowProductDate();
+    if (!open) {
+      initializedTaskIdRef.current = null;
+      return;
+    }
 
-          if (taskDate === todayDate) {
-            setPlanMode("today");
-            setCustomPlannedDate("");
-          } else if (taskDate === tomorrowDate) {
-            setPlanMode("tomorrow");
-            setCustomPlannedDate("");
-          } else {
-            setPlanMode("custom");
-            setCustomPlannedDate(taskDate);
-          }
-        } else {
-          setPlanMode("none");
-          setCustomPlannedDate("");
-        }
+    if (!isOpening && !taskChangedWhileOpen) {
+      return;
+    }
 
-        // Determine dueDate
-        if (task.dueDate) {
-          setHasDueDate(true);
-          setDueDate(formatDateToInput(task.dueDate));
-        } else {
-          setHasDueDate(false);
-          setDueDate("");
-        }
-      } else {
-        // New task creation default
-        setTitle("");
-        setDescription("");
-        setGoal(defaultGoalId || "");
-        setPriority("medium");
-        setEstimatedMinutes("");
-        setEstimateError("");
-        if (defaultDate) {
-          const todayDate = getTodayProductDate();
-          const tomorrowDate = getTomorrowProductDate();
-          if (defaultDate === todayDate) {
-            setPlanMode("today");
-            setCustomPlannedDate("");
-          } else if (defaultDate === tomorrowDate) {
-            setPlanMode("tomorrow");
-            setCustomPlannedDate("");
-          } else {
-            setPlanMode("custom");
-            setCustomPlannedDate(defaultDate);
-          }
-        } else if (defaultPlannedToday) {
+    initializedTaskIdRef.current = currentTaskId;
+    setSaveError("");
+
+    if (task) {
+      setTitle(task.title || "");
+      setDescription(task.description || "");
+      setGoal(task.goal || "");
+      setPriority(task.priority || "medium");
+      setEstimatedMinutes(
+        task.estimatedMinutes !== null && task.estimatedMinutes !== undefined
+          ? String(task.estimatedMinutes)
+          : ""
+      );
+      setEstimateError("");
+
+      // Determine planMode from canonical product date representation
+      const taskDate = getTaskProductDate(task);
+      if (taskDate) {
+        const todayDate = getTodayProductDate();
+        const tomorrowDate = getTomorrowProductDate();
+
+        if (taskDate === todayDate) {
           setPlanMode("today");
           setCustomPlannedDate("");
-        } else {
-          setPlanMode("none");
+        } else if (taskDate === tomorrowDate) {
+          setPlanMode("tomorrow");
           setCustomPlannedDate("");
+        } else {
+          setPlanMode("custom");
+          setCustomPlannedDate(taskDate);
         }
+      } else {
+        setPlanMode("none");
+        setCustomPlannedDate("");
+      }
+
+      // Determine dueDate
+      if (task.dueDate) {
+        setHasDueDate(true);
+        setDueDate(formatDateToInput(task.dueDate));
+      } else {
         setHasDueDate(false);
         setDueDate("");
       }
+    } else {
+      // New task creation default
+      setTitle("");
+      setDescription("");
+      setGoal(defaultGoalId || "");
+      setPriority("medium");
+      setEstimatedMinutes("");
+      setEstimateError("");
+      if (defaultDate) {
+        const todayDate = getTodayProductDate();
+        const tomorrowDate = getTomorrowProductDate();
+        if (defaultDate === todayDate) {
+          setPlanMode("today");
+          setCustomPlannedDate("");
+        } else if (defaultDate === tomorrowDate) {
+          setPlanMode("tomorrow");
+          setCustomPlannedDate("");
+        } else {
+          setPlanMode("custom");
+          setCustomPlannedDate(defaultDate);
+        }
+      } else if (defaultPlannedToday) {
+        setPlanMode("today");
+        setCustomPlannedDate("");
+      } else {
+        setPlanMode("none");
+        setCustomPlannedDate("");
+      }
+      setHasDueDate(false);
+      setDueDate("");
     }
-  }, [open, task, defaultGoalId, defaultPlannedToday, defaultDate]);
+  }, [open, currentTaskId, task, defaultGoalId, defaultPlannedToday, defaultDate]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!title.trim() || isSubmitting) return;
+    if (!title.trim() || isSubmittingRef.current || isSubmitting) return;
 
     let parsedEstimate = null;
     if (estimatedMinutes.trim() !== "") {
@@ -150,7 +170,9 @@ export default function TaskModal({
       parsedEstimate = num;
     }
     setEstimateError("");
+    setSaveError("");
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       let finalPlannedDate = null;
@@ -179,11 +201,21 @@ export default function TaskModal({
         dueDate: finalDueDate,
       };
 
-      await onSave(payload, task?._id);
+      const result = await onSave(payload, task?._id);
+      if (result === false || result?.ok === false) {
+        setSaveError(
+          result?.error?.message ||
+            result?.error ||
+            "Failed to save task. Please try again."
+        );
+        return;
+      }
       onOpenChange(false);
     } catch (err) {
       console.error("Failed to save task:", err);
+      setSaveError(err?.message || "Failed to save task. Please try again.");
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -436,11 +468,18 @@ export default function TaskModal({
             )}
           </div>
 
+          {saveError && (
+            <p role="alert" className="text-xs font-medium text-destructive">
+              {saveError}
+            </p>
+          )}
+
           {/* Dialog Footer Actions */}
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-border/40">
             <Button
               type="button"
               variant="ghost"
+              disabled={isSubmitting}
               className="rounded-xl"
               onClick={() => onOpenChange(false)}
             >
@@ -451,7 +490,7 @@ export default function TaskModal({
               disabled={!title.trim() || isSubmitting}
               className="rounded-xl font-semibold px-6 shadow-xs"
             >
-              {task ? "Save Changes" : "Create Task"}
+              {isSubmitting ? "Saving..." : task ? "Save Changes" : "Create Task"}
             </Button>
           </div>
         </form>

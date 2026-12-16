@@ -30,7 +30,7 @@ export function FocusProvider({ children, initialContext }) {
       for (const [k, v] of Object.entries(changed)) {
         setSetting(k, v);
       }
-      await saveSettingsToBackend(changed);
+      return await saveSettingsToBackend(changed);
     },
     [setSetting, saveSettingsToBackend]
   );

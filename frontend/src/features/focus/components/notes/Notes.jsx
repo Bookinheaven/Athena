@@ -91,6 +91,21 @@ const MenuBar = ({ editor }) => {
   );
 };
 
+export function shouldSyncNoteField({
+  noteId,
+  lastSyncedNoteId,
+  hasPendingLocalChange,
+  hasInFlightSave,
+  isFocused = false,
+  incomingValue,
+  currentLocalValue,
+}) {
+  if (!noteId) return false;
+  if (noteId !== lastSyncedNoteId) return true;
+  if (hasPendingLocalChange || hasInFlightSave || isFocused) return false;
+  return incomingValue !== currentLocalValue;
+}
+
 export const Notes = ({
   show = true,
   onClose,
@@ -111,8 +126,17 @@ export const Notes = ({
   const [localTitle, setLocalTitle] = useState("");
 
   const pendingChangesRef = useRef({ id: null, title: undefined, content: undefined });
+  const inFlightSavesRef = useRef(new Map());
   const previousEditingId = useRef(editingId);
   const notesRef = useRef(notes);
+  const editingIdRef = useRef(editingId);
+  const localTitleRef = useRef(localTitle);
+  const lastSyncedTitleNoteIdRef = useRef(null);
+  const lastSyncedContentNoteIdRef = useRef(null);
+  const suppressEditorSyncRef = useRef(false);
+
+  editingIdRef.current = editingId;
+  localTitleRef.current = localTitle;
 
   useEffect(() => {
     notesRef.current = notes;
@@ -138,9 +162,22 @@ export const Notes = ({
     if (Object.keys(payload).length > 0) {
       const targetId = pending.id;
       pendingChangesRef.current = { id: null, title: undefined, content: undefined };
-      updateNote(targetId, payload);
+      const currentCount = inFlightSavesRef.current.get(targetId) || 0;
+      inFlightSavesRef.current.set(targetId, currentCount + 1);
+
+      Promise.resolve(updateNote(targetId, payload)).finally(() => {
+        const nextCount = (inFlightSavesRef.current.get(targetId) || 1) - 1;
+        if (nextCount <= 0) {
+          inFlightSavesRef.current.delete(targetId);
+        } else {
+          inFlightSavesRef.current.set(targetId, nextCount);
+        }
+      });
     }
   }, [updateNote]);
+
+  const flushPendingSaveRef = useRef(flushPendingSave);
+  flushPendingSaveRef.current = flushPendingSave;
 
   // Flush pending changes before editingId changes
   useEffect(() => {
@@ -180,7 +217,7 @@ export const Notes = ({
         const isEmpty =
           (!prevNote.title || !prevNote.title.trim()) &&
           (!prevNote.content || prevNote.content === "<p></p>") &&
-          !localTitle.trim() &&
+          !localTitleRef.current.trim() &&
           !hasPendingTitle &&
           !hasPendingContent;
 
@@ -192,7 +229,7 @@ export const Notes = ({
     }
 
     previousEditingId.current = editingId;
-  }, [editingId, deleteNote, localTitle]);
+  }, [editingId, deleteNote]);
 
   const allAvailableTasks = useMemo(() => {
     const map = new Map();
@@ -289,15 +326,20 @@ export const Notes = ({
       }),
     ],
     content: "",
-    onUpdate: ({ editor }) => {
-      if (!editingId) return;
-      const html = editor.getHTML();
-      pendingChangesRef.current.id = editingId;
+    onUpdate: ({ editor: activeEditor }) => {
+      if (suppressEditorSyncRef.current) return;
+      const activeId = editingIdRef.current;
+      if (!activeId) return;
+      const html = activeEditor.getHTML();
+      if (pendingChangesRef.current.id && pendingChangesRef.current.id !== activeId) {
+        flushPendingSaveRef.current();
+      }
+      pendingChangesRef.current.id = activeId;
       pendingChangesRef.current.content = html;
 
       if (debounceRef.current) clearTimeout(debounceRef.current);
       debounceRef.current = setTimeout(() => {
-        flushPendingSave();
+        flushPendingSaveRef.current();
       }, 800);
     },
     editorProps: {
@@ -306,7 +348,7 @@ export const Notes = ({
       },
       handleDOMEvents: {
         blur: () => {
-          flushPendingSave();
+          flushPendingSaveRef.current();
           return false;
         },
       },
@@ -314,15 +356,68 @@ export const Notes = ({
   });
 
   useEffect(() => {
-    setLocalTitle(currentNote?.title || "");
+    const noteId = currentNote?.id;
+    if (!noteId) {
+      lastSyncedTitleNoteIdRef.current = null;
+      setLocalTitle("");
+      return;
+    }
+
+    const incomingTitle = currentNote?.title || "";
+    const hasPendingTitle =
+      pendingChangesRef.current.id === noteId &&
+      pendingChangesRef.current.title !== undefined;
+    const hasInFlight = (inFlightSavesRef.current.get(noteId) || 0) > 0;
+
+    if (
+      shouldSyncNoteField({
+        noteId,
+        lastSyncedNoteId: lastSyncedTitleNoteIdRef.current,
+        hasPendingLocalChange: hasPendingTitle,
+        hasInFlightSave: hasInFlight,
+        incomingValue: incomingTitle,
+        currentLocalValue: localTitleRef.current,
+      })
+    ) {
+      lastSyncedTitleNoteIdRef.current = noteId;
+      setLocalTitle(incomingTitle);
+    } else if (noteId !== lastSyncedTitleNoteIdRef.current) {
+      lastSyncedTitleNoteIdRef.current = noteId;
+    }
   }, [currentNote?.id, currentNote?.title]);
 
   useEffect(() => {
     if (!editor) return;
+    const noteId = currentNote?.id;
+    if (!noteId) {
+      lastSyncedContentNoteIdRef.current = null;
+      return;
+    }
+
     const currentEditorContent = editor.getHTML();
     const newContent = currentNote?.content || "<p></p>";
-    if (currentEditorContent !== newContent) {
+    const hasPendingContent =
+      pendingChangesRef.current.id === noteId &&
+      pendingChangesRef.current.content !== undefined;
+    const hasInFlight = (inFlightSavesRef.current.get(noteId) || 0) > 0;
+
+    if (
+      shouldSyncNoteField({
+        noteId,
+        lastSyncedNoteId: lastSyncedContentNoteIdRef.current,
+        hasPendingLocalChange: hasPendingContent,
+        hasInFlightSave: hasInFlight,
+        isFocused: Boolean(editor.isFocused),
+        incomingValue: newContent,
+        currentLocalValue: currentEditorContent,
+      })
+    ) {
+      lastSyncedContentNoteIdRef.current = noteId;
+      suppressEditorSyncRef.current = true;
       editor.commands.setContent(newContent);
+      suppressEditorSyncRef.current = false;
+    } else if (noteId !== lastSyncedContentNoteIdRef.current) {
+      lastSyncedContentNoteIdRef.current = noteId;
     }
   }, [currentNote?.id, currentNote?.content, editor]);
 
@@ -330,13 +425,14 @@ export const Notes = ({
     const newTitle = e.target.value;
     setLocalTitle(newTitle);
 
-    if (!editingId) return;
-    pendingChangesRef.current.id = editingId;
+    const activeId = editingIdRef.current;
+    if (!activeId) return;
+    pendingChangesRef.current.id = activeId;
     pendingChangesRef.current.title = newTitle;
 
     if (titleDebounceRef.current) clearTimeout(titleDebounceRef.current);
     titleDebounceRef.current = setTimeout(() => {
-      flushPendingSave();
+      flushPendingSaveRef.current();
     }, 600);
   };
 

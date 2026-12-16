@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Volume2, ShieldCheck, Check } from "lucide-react";
+import React, { useState, useEffect, useRef } from "react";
+import { Volume2, ShieldCheck, Check, Loader2, AlertCircle } from "lucide-react";
 import { useAuth } from "@contexts/AuthContext";
 import { useFocusSettings } from "@/features/focus/hooks/useFocusSettings";
 import { APP_CONFIG } from "@/config/branding";
@@ -8,19 +8,51 @@ export const NotificationSettings = () => {
   const { user } = useAuth();
   const userId = user?.id;
   const { settings, setSetting, saveSettingsToBackend } = useFocusSettings(userId);
-  const [saveNotice, setSaveNotice] = useState(false);
+  const [saveStatus, setSaveStatus] = useState("idle"); // 'idle' | 'saving' | 'saved' | 'error'
+  const [saveError, setSaveError] = useState("");
+  const saveTimerRef = useRef(null);
+  const saveSeqRef = useRef(0);
+  const lastFailedActionRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  const persistToggle = async (key, targetValue) => {
+    saveSeqRef.current += 1;
+    const seq = saveSeqRef.current;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    setSaveError("");
+    setSaveStatus("saving");
+    setSetting(key, targetValue);
+
+    const res = await saveSettingsToBackend({ [key]: targetValue });
+    if (seq !== saveSeqRef.current) return;
+
+    if (res?.ok === false) {
+      lastFailedActionRef.current = () => persistToggle(key, targetValue);
+      setSaveError(res?.error?.message || "Could not save audio preference.");
+      setSaveStatus("error");
+      return;
+    }
+
+    lastFailedActionRef.current = null;
+    setSaveStatus("saved");
+    saveTimerRef.current = setTimeout(() => {
+      setSaveStatus((curr) => (curr === "saved" ? "idle" : curr));
+    }, 1800);
+  };
 
   const handleToggle = (key) => {
     const updated = !settings[key];
-    setSetting(key, updated);
-    saveSettingsToBackend({ [key]: updated });
-    setSaveNotice(true);
-    setTimeout(() => setSaveNotice(false), 1800);
+    return persistToggle(key, updated);
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-foreground tracking-tight">
             Audio & Alerts
@@ -30,11 +62,35 @@ export const NotificationSettings = () => {
           </p>
         </div>
 
-        {saveNotice && (
+        {saveStatus === "saving" && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary text-muted-foreground text-xs font-medium border border-border/60">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>Saving...</span>
+          </span>
+        )}
+        {saveStatus === "saved" && (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium border border-emerald-500/20 animate-in fade-in">
             <Check className="h-3.5 w-3.5" />
             <span>Saved</span>
           </span>
+        )}
+        {saveStatus === "error" && (
+          <div
+            role="alert"
+            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-destructive/10 text-destructive text-xs font-medium border border-destructive/20"
+          >
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span>{saveError}</span>
+            {lastFailedActionRef.current && (
+              <button
+                type="button"
+                onClick={() => lastFailedActionRef.current?.()}
+                className="underline font-semibold hover:opacity-80 cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+          </div>
         )}
       </div>
 

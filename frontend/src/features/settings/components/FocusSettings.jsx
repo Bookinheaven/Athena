@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { Target, RotateCcw, Check, Volume2, Timer, AlertTriangle, ShieldCheck, Sparkles } from "lucide-react";
+import React, { useState, useEffect, useRef } from "react";
+import { Target, RotateCcw, Check, Volume2, Timer, ShieldCheck, Loader2, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { useAuth } from "@contexts/AuthContext";
@@ -7,21 +7,70 @@ import { useFocusSettings } from "@/features/focus/hooks/useFocusSettings";
 import streakService from "@services/streakService";
 import { APP_CONFIG } from "@/config/branding";
 
+export function validateFocusDurationMinutesInput(rawInput, fallbackSeconds = 1500) {
+  const fallbackMinutes = Math.round((fallbackSeconds ?? 1500) / 60);
+  const trimmed = String(rawInput ?? "").trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      valid: false,
+      error: "Enter a whole number between 5 and 240 minutes.",
+      fallbackMinutes,
+    };
+  }
+  const minutes = Number.parseInt(trimmed, 10);
+  if (minutes < 5 || minutes > 240) {
+    return {
+      valid: false,
+      error: "Duration must be between 5 and 240 minutes.",
+      fallbackMinutes,
+    };
+  }
+  return {
+    valid: true,
+    minutes,
+    seconds: minutes * 60,
+  };
+}
+
 export const FocusSettings = () => {
   const { user } = useAuth();
   const userId = user?.id;
   const { settings, setSetting, saveSettingsToBackend, resetSettings, isLoading } =
     useFocusSettings(userId);
 
-  const [saveNotice, setSaveNotice] = useState(false);
+  const [saveStatus, setSaveStatus] = useState("idle"); // 'idle' | 'saving' | 'saved' | 'error'
+  const [saveError, setSaveError] = useState("");
   const [showResetModal, setShowResetModal] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+
+  const [customDurationInput, setCustomDurationInput] = useState(() =>
+    String(Math.round((settings.focusDuration ?? 1500) / 60))
+  );
+  const [durationInputError, setDurationInputError] = useState("");
+
+  const saveTimerRef = useRef(null);
+  const saveOpSeqRef = useRef(0);
+  const lastFailedActionRef = useRef(null);
+  const skipNextBlurCommitRef = useRef(false);
 
   // Streak & Adaptive Target Settings
   const [targetMinutes, setTargetMinutes] = useState(25);
   const [minTargetMinutes, setMinTargetMinutes] = useState(20);
   const [maxTargetMinutes, setMaxTargetMinutes] = useState(90);
   const [adaptiveEnabled, setAdaptiveEnabled] = useState(true);
+
+  useEffect(() => {
+    setCustomDurationInput(String(Math.round((settings.focusDuration ?? 1500) / 60)));
+    setDurationInputError("");
+  }, [settings.focusDuration]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     streakService
@@ -39,52 +88,104 @@ export const FocusSettings = () => {
       .catch(() => {});
   }, [userId]);
 
+  const markSaved = (opSeq) => {
+    if (opSeq !== saveOpSeqRef.current) return;
+    lastFailedActionRef.current = null;
+    setSaveError("");
+    setSaveStatus("saved");
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      setSaveStatus((curr) => (curr === "saved" ? "idle" : curr));
+    }, 1800);
+  };
+
+  const markError = (opSeq, message, retryFn = null) => {
+    if (opSeq !== saveOpSeqRef.current) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    lastFailedActionRef.current = retryFn;
+    setSaveError(message || "Failed to save settings.");
+    setSaveStatus("error");
+  };
+
+  const beginSave = () => {
+    saveOpSeqRef.current += 1;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    setSaveError("");
+    setSaveStatus("saving");
+    return saveOpSeqRef.current;
+  };
+
   const handleTargetChange = async (minutes) => {
     const clamped = Math.max(minTargetMinutes, Math.min(minutes, maxTargetMinutes));
+    if (clamped === targetMinutes) return;
+    const prevTarget = targetMinutes;
     setTargetMinutes(clamped);
+    const opSeq = beginSave();
     try {
       await streakService.updateTargetSettings({
         dailyTargetMinutes: clamped,
         minTargetMinutes,
         maxTargetMinutes,
       });
-      triggerSaveFeedback();
+      markSaved(opSeq);
     } catch (err) {
       console.error("Failed to update daily target:", err);
+      setTargetMinutes(prevTarget);
+      markError(opSeq, err?.message || "Failed to update daily target.", () =>
+        handleTargetChange(minutes)
+      );
     }
   };
 
   const handleMinTargetChange = async (val) => {
     const newMin = Math.max(5, Math.min(Number(val) || 20, maxTargetMinutes));
-    setMinTargetMinutes(newMin);
     const newTarget = Math.max(newMin, targetMinutes);
+    if (newMin === minTargetMinutes && newTarget === targetMinutes) return;
+    const prevMin = minTargetMinutes;
+    const prevTarget = targetMinutes;
+    setMinTargetMinutes(newMin);
     setTargetMinutes(newTarget);
+    const opSeq = beginSave();
     try {
       await streakService.updateTargetSettings({
         dailyTargetMinutes: newTarget,
         minTargetMinutes: newMin,
         maxTargetMinutes,
       });
-      triggerSaveFeedback();
+      markSaved(opSeq);
     } catch (err) {
       console.error("Failed to update min target:", err);
+      setMinTargetMinutes(prevMin);
+      setTargetMinutes(prevTarget);
+      markError(opSeq, err?.message || "Failed to update minimum target.", () =>
+        handleMinTargetChange(val)
+      );
     }
   };
 
   const handleMaxTargetChange = async (val) => {
     const newMax = Math.max(minTargetMinutes, Math.min(Number(val) || 90, 360));
-    setMaxTargetMinutes(newMax);
     const newTarget = Math.min(newMax, targetMinutes);
+    if (newMax === maxTargetMinutes && newTarget === targetMinutes) return;
+    const prevMax = maxTargetMinutes;
+    const prevTarget = targetMinutes;
+    setMaxTargetMinutes(newMax);
     setTargetMinutes(newTarget);
+    const opSeq = beginSave();
     try {
       await streakService.updateTargetSettings({
         dailyTargetMinutes: newTarget,
         minTargetMinutes,
         maxTargetMinutes: newMax,
       });
-      triggerSaveFeedback();
+      markSaved(opSeq);
     } catch (err) {
       console.error("Failed to update max target:", err);
+      setMaxTargetMinutes(prevMax);
+      setTargetMinutes(prevTarget);
+      markError(opSeq, err?.message || "Failed to update maximum target.", () =>
+        handleMaxTargetChange(val)
+      );
     }
   };
 
@@ -92,6 +193,7 @@ export const FocusSettings = () => {
     const prev = adaptiveEnabled;
     const next = !prev;
     setAdaptiveEnabled(next);
+    const opSeq = beginSave();
     try {
       await streakService.updateTargetSettings({
         adaptiveTargetEnabled: next,
@@ -104,54 +206,81 @@ export const FocusSettings = () => {
       } catch {
         /* ignore */
       }
-      triggerSaveFeedback();
+      markSaved(opSeq);
     } catch (err) {
       console.error("Failed to update adaptive target preference:", err);
       setAdaptiveEnabled(prev);
+      markError(opSeq, err?.message || "Failed to update adaptive setting.", handleAdaptiveToggle);
     }
   };
 
-  const handleToggle = (key) => {
+  const persistSessionSetting = async (patch) => {
+    const opSeq = beginSave();
+    for (const [k, v] of Object.entries(patch)) {
+      setSetting(k, v);
+    }
+    const res = await saveSettingsToBackend(patch);
+    if (res?.ok === false) {
+      markError(
+        opSeq,
+        res?.error?.message || "Could not save settings. Changes were reverted.",
+        () => persistSessionSetting(patch)
+      );
+      return false;
+    }
+    markSaved(opSeq);
+    return true;
+  };
+
+  const handleToggle = async (key) => {
     const updated = !settings[key];
-    setSetting(key, updated);
-    saveSettingsToBackend({ [key]: updated });
-    triggerSaveFeedback();
+    await persistSessionSetting({ [key]: updated });
   };
 
-  const handleBreakDurationChange = (seconds) => {
-    setSetting("breakDuration", seconds);
-    saveSettingsToBackend({ breakDuration: seconds });
-    triggerSaveFeedback();
+  const handleBreakDurationChange = async (seconds) => {
+    if (settings.breakDuration === seconds) return;
+    await persistSessionSetting({ breakDuration: seconds });
   };
 
-  const handleFocusDurationChange = (seconds) => {
+  const handleFocusDurationChange = async (seconds) => {
     const num = Number(seconds);
-    if (!Number.isInteger(num) || num < 300 || num > 14400) return;
-    setSetting("focusDuration", num);
-    saveSettingsToBackend({ focusDuration: num });
-    triggerSaveFeedback();
+    if (!Number.isInteger(num) || num < 300 || num > 14400) return false;
+    if ((settings.focusDuration ?? 1500) === num) return true;
+    return await persistSessionSetting({ focusDuration: num });
   };
 
-  const handleBreaksNumberChange = (count) => {
-    setSetting("breaksNumber", count);
-    saveSettingsToBackend({ breaksNumber: count });
-    triggerSaveFeedback();
+  const commitCustomDuration = async (rawValue = customDurationInput) => {
+    const validation = validateFocusDurationMinutesInput(
+      rawValue,
+      settings.focusDuration ?? 1500
+    );
+    if (!validation.valid) {
+      setDurationInputError(validation.error);
+      setCustomDurationInput(String(validation.fallbackMinutes));
+      return false;
+    }
+    setDurationInputError("");
+    setCustomDurationInput(String(validation.minutes));
+    if (validation.seconds === (settings.focusDuration ?? 1500)) {
+      return true;
+    }
+    return await handleFocusDurationChange(validation.seconds);
   };
 
-  const triggerSaveFeedback = () => {
-    setSaveNotice(true);
-    setTimeout(() => {
-      setSaveNotice(false);
-    }, 1800);
+  const handleBreaksNumberChange = async (count) => {
+    if (settings.breaksNumber === count) return;
+    await persistSessionSetting({ breaksNumber: count });
   };
 
   const handleResetConfirm = async () => {
     setIsResetting(true);
+    const opSeq = beginSave();
     try {
       await resetSettings();
-      triggerSaveFeedback();
+      markSaved(opSeq);
     } catch (err) {
       console.error("Failed to reset settings:", err);
+      markError(opSeq, err?.message || "Failed to reset settings.", handleResetConfirm);
     } finally {
       setIsResetting(false);
       setShowResetModal(false);
@@ -161,7 +290,7 @@ export const FocusSettings = () => {
   return (
     <>
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-foreground tracking-tight">
               Focus & Session Settings
@@ -172,11 +301,35 @@ export const FocusSettings = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            {saveNotice && (
+            {saveStatus === "saving" && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary text-muted-foreground text-xs font-medium border border-border/60">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Saving...</span>
+              </span>
+            )}
+            {saveStatus === "saved" && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium border border-emerald-500/20 animate-in fade-in">
                 <Check className="h-3.5 w-3.5" />
                 <span>Saved</span>
               </span>
+            )}
+            {saveStatus === "error" && (
+              <div
+                role="alert"
+                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-destructive/10 text-destructive text-xs font-medium border border-destructive/20"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{saveError || "Save failed"}</span>
+                {lastFailedActionRef.current && (
+                  <button
+                    type="button"
+                    onClick={() => lastFailedActionRef.current?.()}
+                    className="underline font-semibold hover:opacity-80 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
             )}
             <Button
               variant="outline"
@@ -410,18 +563,35 @@ export const FocusSettings = () => {
                     max={240}
                     step={5}
                     aria-label="Custom default focus minutes"
-                    value={Math.round((settings.focusDuration ?? 1500) / 60)}
+                    value={customDurationInput}
                     onChange={(e) => {
-                      const mins = Number.parseInt(e.target.value, 10);
-                      if (Number.isInteger(mins) && mins >= 5 && mins <= 240) {
-                        handleFocusDurationChange(mins * 60);
+                      setDurationInputError("");
+                      setCustomDurationInput(e.target.value);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        skipNextBlurCommitRef.current = true;
+                        return commitCustomDuration((e.currentTarget ?? e.target)?.value);
                       }
+                    }}
+                    onBlur={(e) => {
+                      if (skipNextBlurCommitRef.current) {
+                        skipNextBlurCommitRef.current = false;
+                        return;
+                      }
+                      return commitCustomDuration((e.currentTarget ?? e.target)?.value);
                     }}
                     className="h-9 w-16 px-2 rounded-lg border border-border/60 bg-secondary/40 text-xs font-mono text-foreground text-center tabular-nums"
                   />
                   <span className="text-[11px] text-muted-foreground">min</span>
                 </div>
               </div>
+              {durationInputError && (
+                <p role="alert" className="text-[11px] font-medium text-destructive">
+                  {durationInputError}
+                </p>
+              )}
             </div>
 
             {/* Break Duration Presets */}

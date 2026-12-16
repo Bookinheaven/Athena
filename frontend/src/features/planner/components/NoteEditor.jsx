@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import {
   Bold,
@@ -122,6 +123,13 @@ const EditorToolbar = ({ editor }) => {
   );
 };
 
+export function buildNoteSavePayload(title, content) {
+  return {
+    title: typeof title === "string" ? title.trim() : "",
+    content: content ?? "",
+  };
+}
+
 export default function NoteEditor({
   note,
   goals = [],
@@ -136,30 +144,48 @@ export default function NoteEditor({
   const debounceTimer = useRef(null);
   const noteId = note?._id || note?.id;
 
+  const titleRef = useRef(title);
+  const noteIdRef = useRef(noteId);
+  const noteContentRef = useRef(note?.content || "");
+  const isDirtyRef = useRef(false);
+  const lastSyncedNoteIdRef = useRef(null);
+
+  titleRef.current = title;
+  noteIdRef.current = noteId;
+  noteContentRef.current = note?.content || "";
+
   const performSave = useCallback(
-    async (newTitle, newContent) => {
-      if (!noteId) return;
-      setSaveStatus("saving");
+    async (newTitle, newContent, targetNoteId = noteIdRef.current) => {
+      if (!targetNoteId) return;
+      isDirtyRef.current = false;
+      if (noteIdRef.current === targetNoteId) {
+        setSaveStatus("saving");
+      }
       try {
         await onUpdateNote(
-          {
-            title: newTitle.trim(),
-            content: newContent,
-          },
-          noteId
+          buildNoteSavePayload(newTitle, newContent),
+          targetNoteId
         );
-        setSaveStatus("saved");
+        if (noteIdRef.current === targetNoteId && !isDirtyRef.current) {
+          setSaveStatus("saved");
+        }
       } catch (err) {
         console.error("Failed to auto-save note:", err);
-        setSaveStatus("error");
+        if (noteIdRef.current === targetNoteId) {
+          setSaveStatus("error");
+        }
       }
     },
-    [noteId, onUpdateNote]
+    [onUpdateNote]
   );
+
+  const performSaveRef = useRef(performSave);
+  performSaveRef.current = performSave;
 
   const editor = useEditor({
     extensions: [
       StarterKit,
+      Image,
       Placeholder.configure({
         placeholder: PLACEHOLDERS.notes.content,
       }),
@@ -171,48 +197,84 @@ export default function NoteEditor({
           "prose dark:prose-invert prose-sm focus:outline-none min-h-[360px] max-w-none text-foreground py-2 leading-relaxed",
       },
     },
-    onUpdate: ({ editor }) => {
+    onUpdate: ({ editor: activeEditor }) => {
+      isDirtyRef.current = true;
       setSaveStatus("unsaved");
       if (debounceTimer.current) clearTimeout(debounceTimer.current);
+      const targetId = noteIdRef.current;
       debounceTimer.current = setTimeout(() => {
-        performSave(title, editor.getHTML());
+        performSaveRef.current(titleRef.current, activeEditor.getHTML(), targetId);
       }, 1000);
     },
   });
 
-  // Sync editor when switching notes
+  const editorRef = useRef(editor);
+  editorRef.current = editor;
+
+  // Flush pending unsaved edits when switching away from a note or unmounting
   useEffect(() => {
-    setTitle(note?.title || "");
+    const activeNoteId = noteId;
+    return () => {
+      if (debounceTimer.current) {
+        clearTimeout(debounceTimer.current);
+        debounceTimer.current = null;
+      }
+      if (isDirtyRef.current && activeNoteId) {
+        const currentHtml = editorRef.current
+          ? editorRef.current.getHTML()
+          : noteContentRef.current;
+        performSaveRef.current(titleRef.current, currentHtml, activeNoteId);
+      }
+    };
+  }, [noteId]);
+
+  // Sync editor only when switching to a different noteId (once editor is ready)
+  useEffect(() => {
+    if (!editor) return;
+    if (lastSyncedNoteIdRef.current === noteId) {
+      return;
+    }
+    lastSyncedNoteIdRef.current = noteId;
+    isDirtyRef.current = false;
+    const nextTitle = note?.title || "";
+    titleRef.current = nextTitle;
+    setTitle(nextTitle);
     setSaveStatus("saved");
     setShowDeleteConfirm(false);
-    if (editor && note) {
+    if (note) {
       const incoming = note.content || "";
       if (editor.getHTML() !== incoming) {
         editor.commands.setContent(incoming);
       }
     }
-  }, [noteId, editor]);
-
-  // Clean up timer on unmount
-  useEffect(() => {
-    return () => {
-      if (debounceTimer.current) clearTimeout(debounceTimer.current);
-    };
-  }, []);
+  }, [noteId, editor, note]);
 
   const handleTitleChange = (e) => {
     const newTitle = e.target.value;
+    titleRef.current = newTitle;
+    isDirtyRef.current = true;
     setTitle(newTitle);
     setSaveStatus("unsaved");
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    const targetId = noteIdRef.current;
     debounceTimer.current = setTimeout(() => {
-      performSave(newTitle, editor ? editor.getHTML() : note.content);
+      const currentHtml = editorRef.current
+        ? editorRef.current.getHTML()
+        : noteContentRef.current;
+      performSaveRef.current(titleRef.current, currentHtml, targetId);
     }, 1000);
   };
 
   const handleTitleBlur = () => {
-    if (saveStatus === "unsaved") {
-      performSave(title, editor ? editor.getHTML() : note.content);
+    if (isDirtyRef.current || saveStatus === "unsaved") {
+      if (debounceTimer.current) {
+        clearTimeout(debounceTimer.current);
+        debounceTimer.current = null;
+      }
+      const currentHtml = editorRef.current
+        ? editorRef.current.getHTML()
+        : noteContentRef.current;
+      performSaveRef.current(titleRef.current, currentHtml, noteIdRef.current);
     }
   };
 

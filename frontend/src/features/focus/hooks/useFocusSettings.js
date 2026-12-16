@@ -131,6 +131,8 @@ export function useFocusSettings(userId) {
   const hookIdRef = useRef(`fs_${Math.random().toString(36).slice(2)}`);
   const [settings, setSettings] = useState(() => readScopedSettings(userId));
   const lastAuthoritativeRef = useRef(readScopedSettings(userId));
+  const seqByKeyRef = useRef({});
+  const inFlightExactRef = useRef(new Map());
 
   // Reset to scoped settings immediately when userId changes & hydrate from backend
   useEffect(() => {
@@ -193,24 +195,90 @@ export function useFocusSettings(userId) {
   }, [userId]);
 
   const saveSettingsToBackend = useCallback(async (changed) => {
-    if (!userId) return;
-    try {
-      const res = await userService.updateSettings(changed, 'session');
-      if (res?.settings) {
-        const merged = syncFocusSettingsCache(userId, res.settings);
-        if (merged) {
-          lastAuthoritativeRef.current = merged;
-          setSettings(merged);
-          emitFocusSettingsChanged(userId, merged, hookIdRef.current);
+    if (!userId || !changed || typeof changed !== 'object') {
+      return { ok: true, settings: lastAuthoritativeRef.current };
+    }
+    const entries = Object.entries(changed);
+    if (entries.length === 0) {
+      return { ok: true, settings: lastAuthoritativeRef.current };
+    }
+
+    const signature = JSON.stringify(
+      entries.slice().sort(([a], [b]) => a.localeCompare(b))
+    );
+    const existingInFlight = inFlightExactRef.current.get(signature);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+
+    const callSeq = {};
+    for (const [k] of entries) {
+      const nextSeq = (seqByKeyRef.current[k] || 0) + 1;
+      seqByKeyRef.current[k] = nextSeq;
+      callSeq[k] = nextSeq;
+    }
+
+    const savePromise = (async () => {
+      try {
+        const res = await userService.updateSettings(changed, 'session');
+        const serverSettings = res?.settings || {
+          ...lastAuthoritativeRef.current,
+          ...changed,
+        };
+
+        const mergedAuth = { ...lastAuthoritativeRef.current };
+        for (const [k, def] of Object.entries(DEFAULTS)) {
+          if (callSeq[k] !== undefined) {
+            if (callSeq[k] === seqByKeyRef.current[k]) {
+              mergedAuth[k] = serverSettings[k] ?? changed[k] ?? def;
+            }
+          } else if (serverSettings[k] !== undefined) {
+            mergedAuth[k] = serverSettings[k];
+          }
+        }
+        lastAuthoritativeRef.current = mergedAuth;
+        syncFocusSettingsCache(userId, mergedAuth);
+
+        setSettings((prev) => {
+          const next = { ...prev };
+          for (const [k] of Object.entries(DEFAULTS)) {
+            if (callSeq[k] !== undefined) {
+              if (callSeq[k] === seqByKeyRef.current[k]) {
+                next[k] = mergedAuth[k];
+              }
+            } else if (!seqByKeyRef.current[k] || prev[k] === undefined) {
+              next[k] = mergedAuth[k];
+            }
+          }
+          return next;
+        });
+
+        emitFocusSettingsChanged(userId, mergedAuth, hookIdRef.current);
+        return { ok: true, settings: mergedAuth };
+      } catch (err) {
+        console.error('[useFocusSettings] Backend settings save failed:', err);
+        const authoritative = lastAuthoritativeRef.current || { ...DEFAULTS };
+        // Roll back only the keys from this failed call that weren't superseded by a newer edit
+        setSettings((prev) => {
+          const next = { ...prev };
+          for (const [k] of entries) {
+            if (callSeq[k] === seqByKeyRef.current[k]) {
+              next[k] = authoritative[k] ?? DEFAULTS[k];
+              writeLocal(getUserScopedKey(k, userId), next[k]);
+            }
+          }
+          return next;
+        });
+        return { ok: false, error: err };
+      } finally {
+        if (inFlightExactRef.current.get(signature) === savePromise) {
+          inFlightExactRef.current.delete(signature);
         }
       }
-    } catch (err) {
-      console.error('[useFocusSettings] Backend settings save failed:', err);
-      // Roll back local cache & state to last authoritative backend snapshot
-      const rollback = lastAuthoritativeRef.current || { ...DEFAULTS };
-      syncFocusSettingsCache(userId, rollback);
-      setSettings(rollback);
-    }
+    })();
+
+    inFlightExactRef.current.set(signature, savePromise);
+    return savePromise;
   }, [userId]);
 
   const resetSettings = useCallback(async () => {

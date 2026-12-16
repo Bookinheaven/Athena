@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import notesService from "@services/notesService.js";
 
 export const useNotes = () => {
   const [notes, setNotes] = useState([]);
+  const latestSeqRef = useRef(new Map());
 
   const fetchNotes = useCallback(async () => {
     try {
@@ -57,6 +58,20 @@ export const useNotes = () => {
   }, []);
 
   const updateNote = useCallback(async (id, payload) => {
+    const noteSeq = latestSeqRef.current.get(id) || { title: 0, content: 0, other: 0 };
+    const callSeq = {};
+    if (payload.title !== undefined) {
+      noteSeq.title += 1;
+      callSeq.title = noteSeq.title;
+    }
+    if (payload.content !== undefined) {
+      noteSeq.content += 1;
+      callSeq.content = noteSeq.content;
+    }
+    noteSeq.other += 1;
+    callSeq.other = noteSeq.other;
+    latestSeqRef.current.set(id, noteSeq);
+
     try {
       const backendPayload = { ...payload };
       if (payload.taskId !== undefined && payload.task === undefined) {
@@ -64,11 +79,24 @@ export const useNotes = () => {
       }
       await notesService.updateNote(id, backendPayload);
 
-      setNotes((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, ...payload } : n))
-      );
+      const latest = latestSeqRef.current.get(id) || noteSeq;
+      const acceptedPayload = { ...payload };
+      if (callSeq.title !== undefined && callSeq.title < latest.title) {
+        delete acceptedPayload.title;
+      }
+      if (callSeq.content !== undefined && callSeq.content < latest.content) {
+        delete acceptedPayload.content;
+      }
+
+      if (Object.keys(acceptedPayload).length > 0) {
+        setNotes((prev) =>
+          prev.map((n) => (n.id === id ? { ...n, ...acceptedPayload } : n))
+        );
+      }
+      return true;
     } catch (err) {
       console.error("[useNotes] Update note failed:", err);
+      return false;
     }
   }, []);
 

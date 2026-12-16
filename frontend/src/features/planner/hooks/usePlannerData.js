@@ -286,8 +286,10 @@ export const usePlannerData = () => {
   const handleSaveTask = useCallback(
     async (payload, taskId) => {
       try {
+        let savedTask = null;
         if (taskId) {
           const updated = await taskService.updateTask(taskId, payload);
+          savedTask = updated;
           setTasks((prev) =>
             prev.map((t) =>
               t._id === taskId ? { ...t, ...payload, ...updated } : t
@@ -298,6 +300,7 @@ export const usePlannerData = () => {
             ...payload,
             order: tasks.length,
           });
+          savedTask = created;
           if (created) {
             setTasks((prev) => [...prev, created]);
             setSelectedTaskId(created._id);
@@ -314,9 +317,12 @@ export const usePlannerData = () => {
         } else {
           toast.success(taskId ? "Task updated" : "Task created");
         }
+
+        return { ok: true, task: savedTask };
       } catch (err) {
         console.error("Failed to save task:", err);
-        toast.error("Failed to save task");
+        toast.error(err?.message || "Failed to save task");
+        throw err;
       }
     },
     [tasks.length, setSelectedTaskId]
