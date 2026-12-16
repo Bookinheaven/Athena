@@ -10,6 +10,7 @@ import { isTaskPlannedForToday, getTodayProductDate } from "@/utils/dateUtils.js
 import toast from "react-hot-toast";
 import { APP_EVENTS } from "@/config/events";
 import { registerTransientCacheCleaner } from "../../../../services/userStateService.js";
+import { getPreferredFocusDurationSeconds } from "../../focus/hooks/useFocusSettings.js";
 
 export const formatMinutes = (minutes = 0) => {
   if (isNaN(minutes) || minutes <= 0) return "0m";
@@ -242,16 +243,20 @@ export const useTodayData = () => {
   const handleStartFocus = useCallback(
     (task) => {
       if (!task) return;
+      const defaultDurationSeconds = getPreferredFocusDurationSeconds(
+        currentUserId,
+        user
+      );
       navigate("/focus-page", {
         state: {
           taskIds: [task._id],
           title: task.title,
           source: "today",
-          plannedDuration: 25 * 60,
+          plannedDuration: defaultDurationSeconds,
         },
       });
     },
-    [navigate]
+    [navigate, currentUserId, user]
   );
 
   const handleStartRoutineStepFocus = useCallback(

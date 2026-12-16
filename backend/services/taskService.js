@@ -1,4 +1,4 @@
-import taskRepository, { normalizeTaskId } from "../repositories/taskRepository.js";
+import taskRepository, { normalizeTaskId, normalizeEstimatedMinutes } from "../repositories/taskRepository.js";
 import scheduleBlockRepository from "../repositories/scheduleBlockRepository.js";
 import taskOccurrenceRepository from "../repositories/taskOccurrenceRepository.js";
 import sessionRepository from "../repositories/sessionRepository.js";
@@ -29,7 +29,10 @@ class TaskService {
     }
     tz = tz || (await resolveUserTimezone(userId));
 
-    const { user, _id, ...safeData } = data;
+    const { user, _id, completedAt: _ignoredCompletedAt, ...safeData } = data;
+    if (safeData.estimatedMinutes !== undefined) {
+      safeData.estimatedMinutes = normalizeEstimatedMinutes(safeData.estimatedMinutes);
+    }
 
     // Normalize plannedDate and customPlannedDate if provided
     let plannedProductDate = null;
@@ -90,7 +93,10 @@ class TaskService {
     }
     tz = tz || (await resolveUserTimezone(userId));
 
-    const { user, _id, ...updateData } = data;
+    const { user, _id, completedAt: _ignoredCompletedAt, ...updateData } = data;
+    if (updateData.estimatedMinutes !== undefined) {
+      updateData.estimatedMinutes = normalizeEstimatedMinutes(updateData.estimatedMinutes);
+    }
 
     if (!normalizeTaskId(taskId)) {
       const err = new Error("Invalid task ID format");
@@ -129,6 +135,27 @@ class TaskService {
       }
     }
 
+    const nextStatus = updateData.status || previousStatus;
+    const isClosedWithoutReopen =
+      (previousStatus === "completed" || previousStatus === "cancelled") &&
+      (nextStatus === "completed" || nextStatus === "cancelled");
+    const isSchedulePayloadProvided =
+      updateData.customPlannedDate !== undefined || updateData.plannedDate !== undefined;
+    if (isClosedWithoutReopen && isSchedulePayloadProvided) {
+      const existingProductDate =
+        existingTask.customPlannedDate ||
+        existingTask.plannedProductDate ||
+        (existingTask.plannedDate ? getProductDate(existingTask.plannedDate, tz) : null);
+      const requestedProductDate = updateData.customPlannedDate ?? null;
+      if (requestedProductDate !== existingProductDate) {
+        const err = new Error(
+          `Cannot change schedule of a ${previousStatus} task. Reopen it first.`
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
     const task = await taskRepository.update(userId, taskId, updateData);
     if (!task) {
       const err = new Error("Task not found");
@@ -141,7 +168,23 @@ class TaskService {
       await GoalService.recalculateProgress(goalId);
     }
 
-    // 1. Sync plannedDate change or rescheduling
+    // 1. Sync pending occurrence estimates when estimatedMinutes changes (never mutating resolved historical rows)
+    if (updateData.estimatedMinutes !== undefined) {
+      try {
+        await taskOccurrenceRepository.syncPendingEstimatedMinutes(
+          userId,
+          task.id,
+          task.estimatedMinutes
+        );
+      } catch (err) {
+        console.error(
+          "[taskService] Failed to sync pending TaskOccurrence estimatedMinutes:",
+          err
+        );
+      }
+    }
+
+    // 2. Sync plannedDate change or rescheduling
     if (updateData.plannedDate !== undefined || updateData.customPlannedDate !== undefined) {
       try {
         await TaskOccurrenceService.syncTaskPlannedDate(

@@ -340,7 +340,13 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
                 dispatch({
                   type: EVENTS.NO_SESSION,
                   payload: {
-                    context: contextRef.current,
+                    context: {
+                      ...(contextRef.current || {}),
+                      plannedDuration:
+                        contextRef.current?.plannedDuration ??
+                        settingsRef.current?.focusDuration ??
+                        1500,
+                    },
                     existingSessionToAbandon: null, // Do not abandon until user explicitly confirms!
                   },
                 });
@@ -349,7 +355,13 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
               dispatch({
                 type: EVENTS.NO_SESSION,
                 payload: {
-                  context: contextRef.current,
+                  context: {
+                    ...(contextRef.current || {}),
+                    plannedDuration:
+                      contextRef.current?.plannedDuration ??
+                      settingsRef.current?.focusDuration ??
+                      1500,
+                  },
                   existingSessionToAbandon: session?.status === 'active' && hasExplicitNewTask ? session : null,
                 },
               });
@@ -705,11 +717,11 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
   // Public commands (typed, stable references)
 
   const commands = {
-    start: useCallback((segments) => {
+    start: useCallback((segments, plannedDurationOverride) => {
       const segs = segments || (() => {
         const s = settingsRef.current;
         return createSegments(
-          runtimeState.plannedDuration,
+          plannedDurationOverride ?? runtimeState.plannedDuration,
           s.breakDuration ?? 5 * 60,
           s.breaksNumber ?? 4,
         );
@@ -717,7 +729,11 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
 
       dispatch({
         type: EVENTS.START,
-        payload: { segments: segs, startedAtIso: new Date().toISOString() },
+        payload: {
+          segments: segs,
+          startedAtIso: new Date().toISOString(),
+          plannedDuration: plannedDurationOverride,
+        },
       });
     }, [dispatch, runtimeState.plannedDuration]),
 
@@ -805,10 +821,15 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
       ) {
         return;
       }
-      contextRef.current = navCtx;
+      const resolvedCtx = {
+        ...navCtx,
+        plannedDuration:
+          navCtx.plannedDuration ?? settingsRef.current?.focusDuration ?? 1500,
+      };
+      contextRef.current = resolvedCtx;
       dispatch({
         type: EVENTS.NO_SESSION,
-        payload: { context: navCtx },
+        payload: { context: resolvedCtx },
       });
     }, [dispatch]),
 

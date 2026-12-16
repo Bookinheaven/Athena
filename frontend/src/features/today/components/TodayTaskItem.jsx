@@ -54,6 +54,14 @@ export default function TodayTaskItem({
             {task.priority === "high" && (
               <span className="text-destructive font-medium">High</span>
             )}
+            {task.estimatedMinutes != null && (
+              <>
+                {(goalObj || task.priority === "high") && <span>·</span>}
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  ~{task.estimatedMinutes}m
+                </span>
+              </>
+            )}
           </div>
         </div>
       </div>

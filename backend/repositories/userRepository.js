@@ -34,6 +34,7 @@ export const PUBLIC_USER_COLUMNS = {
   authVersion: users.authVersion,
   theme: users.theme,
   timezone: users.timezone,
+  focusDurationSeconds: users.focusDurationSeconds,
   breakDurationSeconds: users.breakDurationSeconds,
   autoStartBreaks: users.autoStartBreaks,
   breaksNumber: users.breaksNumber,
@@ -135,6 +136,7 @@ export function toDomainUser(row) {
       theme: row.theme || "dark",
       timezone: row.timezone || "UTC",
       session: {
+        focusDuration: row.focusDurationSeconds ?? 1500,
         breakDuration: row.breakDurationSeconds ?? 300,
         autoStartBreaks: row.autoStartBreaks ?? true,
         breaksNumber: row.breaksNumber ?? 4,
@@ -248,6 +250,7 @@ class UserRepository {
       isActive: userData.isActive !== false,
       theme: (userData.settings?.theme || userData.theme || "dark").slice(0, 20),
       timezone: (userData.settings?.timezone || userData.timezone || "UTC").slice(0, 50),
+      focusDurationSeconds: sessionPrefs.focusDuration ?? 1500,
       breakDurationSeconds: sessionPrefs.breakDuration ?? 300,
       autoStartBreaks: sessionPrefs.autoStartBreaks ?? true,
       breaksNumber: sessionPrefs.breaksNumber ?? 4,
@@ -321,6 +324,9 @@ class UserRepository {
     }
     if (updateData.timezone !== undefined) {
       fieldsToSet.timezone = String(updateData.timezone).slice(0, 50);
+    }
+    if (updateData.focusDurationSeconds !== undefined) {
+      fieldsToSet.focusDurationSeconds = Number(updateData.focusDurationSeconds);
     }
     if (updateData.breakDurationSeconds !== undefined) {
       fieldsToSet.breakDurationSeconds = Number(updateData.breakDurationSeconds);

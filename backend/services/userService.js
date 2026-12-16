@@ -5,6 +5,7 @@ class UserService {
   allowedSettings = ["session", "theme", "timezone"];
 
   allowedSessionKeys = [
+    "focusDuration",
     "breakDuration",
     "autoStartBreaks",
     "breaksNumber",
@@ -18,6 +19,7 @@ class UserService {
     theme: "dark",
     timezone: "UTC",
     session: {
+      focusDuration: 1500,
       breakDuration: 300,
       autoStartBreaks: true,
       breaksNumber: 4,
@@ -184,7 +186,13 @@ class UserService {
           throw new Error(`Invalid session setting key: ${key}`);
         }
         const val = settings[key];
-        if (key === "breakDuration") {
+        if (key === "focusDuration") {
+          const num = Number(val);
+          if (!Number.isInteger(num) || num < 300 || num > 14400) {
+            throw new Error("focusDuration must be an integer between 300 and 14400 seconds");
+          }
+          updateFields.focusDurationSeconds = num;
+        } else if (key === "breakDuration") {
           const num = Number(val);
           if (isNaN(num) || num < 0) {
             throw new Error(`${key} must be a non-negative number`);
@@ -248,7 +256,13 @@ class UserService {
         for (const key of Object.keys(settings.session)) {
           if (this.allowedSessionKeys.includes(key)) {
             const val = settings.session[key];
-            if (key === "breakDuration") {
+            if (key === "focusDuration") {
+              const num = Number(val);
+              if (!Number.isInteger(num) || num < 300 || num > 14400) {
+                throw new Error("focusDuration must be an integer between 300 and 14400 seconds");
+              }
+              updateFields.focusDurationSeconds = num;
+            } else if (key === "breakDuration") {
               const num = Number(val);
               if (!isNaN(num) && num >= 0) {
                 updateFields.breakDurationSeconds = num;
@@ -310,6 +324,7 @@ class UserService {
     const update = {};
 
     if (!type) {
+      update.focusDurationSeconds = defaults.session.focusDuration;
       update.breakDurationSeconds = defaults.session.breakDuration;
       update.autoStartBreaks = defaults.session.autoStartBreaks;
       update.breaksNumber = defaults.session.breaksNumber;
@@ -322,6 +337,7 @@ class UserService {
     } else {
       this.validateType(type);
       if (type === "session") {
+        update.focusDurationSeconds = defaults.session.focusDuration;
         update.breakDurationSeconds = defaults.session.breakDuration;
         update.autoStartBreaks = defaults.session.autoStartBreaks;
         update.breaksNumber = defaults.session.breaksNumber;

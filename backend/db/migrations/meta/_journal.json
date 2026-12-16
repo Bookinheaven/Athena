@@ -50,6 +50,13 @@
       "when": 1797395165470,
       "tag": "0006_focus_accounting_and_telemetry",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797396326513,
+      "tag": "0007_task_estimation_and_completion",
+      "breakpoints": true
     }
   ]
 }

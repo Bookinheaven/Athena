@@ -2,7 +2,7 @@ import { eq, and, or, inArray, asc, desc, lte, gte, sql } from "drizzle-orm";
 import { getDrizzleDb, getPgPool } from "../db/index.js";
 import { taskOccurrences } from "../db/schema/taskOccurrences.js";
 import { normalizeUserId } from "./userRepository.js";
-import { normalizeTaskId } from "./taskRepository.js";
+import { normalizeTaskId, normalizeEstimatedMinutes } from "./taskRepository.js";
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function normalizeOccurrenceId(id) {
@@ -36,9 +36,11 @@ export function toDomainOccurrence(row) {
     taskSnapshot: {
       title: row.snapshotTitle,
       priority: row.snapshotPriority || "medium",
+      estimatedMinutes: row.snapshotEstimatedMinutes ?? null,
     },
     snapshotTitle: row.snapshotTitle,
     snapshotPriority: row.snapshotPriority || "medium",
+    snapshotEstimatedMinutes: row.snapshotEstimatedMinutes ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -165,6 +167,12 @@ class TaskOccurrenceRepository {
     const priority = ["low", "medium", "high"].includes(snapshot.priority)
       ? snapshot.priority
       : "medium";
+    const snapshotEstimatedMinutes =
+      snapshot.estimatedMinutes !== undefined
+        ? normalizeEstimatedMinutes(snapshot.estimatedMinutes)
+        : data.estimatedMinutes !== undefined
+        ? normalizeEstimatedMinutes(data.estimatedMinutes)
+        : null;
 
     const cleanRescheduledDate = (val) => {
       if (!val) return null;
@@ -179,6 +187,7 @@ class TaskOccurrenceRepository {
       outcome: data.outcome || "pending",
       snapshotTitle: title,
       snapshotPriority: priority,
+      snapshotEstimatedMinutes: snapshotEstimatedMinutes ?? null,
       notes: data.notes || "",
       completedAt: data.completedAt || null,
       rescheduledToDate: cleanRescheduledDate(data.rescheduledTo || data.rescheduledToDate),
@@ -195,6 +204,10 @@ class TaskOccurrenceRepository {
     }
     if (title) updateSet.snapshotTitle = title;
     if (priority) updateSet.snapshotPriority = priority;
+    if (snapshot.estimatedMinutes !== undefined || data.estimatedMinutes !== undefined) {
+      const nextEst = snapshotEstimatedMinutes ?? null;
+      updateSet.snapshotEstimatedMinutes = sql`CASE WHEN ${taskOccurrences.outcome} = 'pending' THEN ${nextEst}::integer ELSE ${taskOccurrences.snapshotEstimatedMinutes} END`;
+    }
 
     const rows = await db
       .insert(taskOccurrences)
@@ -349,6 +362,35 @@ class TaskOccurrenceRepository {
     return Number(rows[0]?.count) > 0;
   }
 
+  async syncPendingEstimatedMinutes(userId, taskId, estimatedMinutes) {
+    const cleanUserId = normalizeUserId(userId);
+    const cleanTaskId = normalizeTaskId(taskId);
+    if (!cleanUserId || !cleanTaskId) return 0;
+
+    const cleanEst =
+      estimatedMinutes === undefined
+        ? null
+        : normalizeEstimatedMinutes(estimatedMinutes);
+
+    const db = getDrizzleDb();
+    const rows = await db
+      .update(taskOccurrences)
+      .set({
+        snapshotEstimatedMinutes: cleanEst,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(taskOccurrences.userId, cleanUserId),
+          eq(taskOccurrences.taskId, cleanTaskId),
+          eq(taskOccurrences.outcome, "pending")
+        )
+      )
+      .returning({ id: taskOccurrences.id });
+
+    return rows.length;
+  }
+
   async deletePendingByTaskId(userId, taskId) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
@@ -411,7 +453,7 @@ class TaskOccurrenceRepository {
 
         // 1. Verify task belongs to user
         const taskRes = await client.query(
-          "SELECT id, user_id, title, priority, planned_product_date FROM tasks WHERE id = $1",
+          "SELECT id, user_id, title, priority, estimated_minutes, planned_product_date FROM tasks WHERE id = $1",
           [cleanTaskId]
         );
         if (taskRes.rows.length === 0) {
@@ -428,7 +470,7 @@ class TaskOccurrenceRepository {
 
         // 2. Fetch occurrence on source date
         const occRes = await client.query(
-          "SELECT id, outcome, rescheduled_to_date, snapshot_title, snapshot_priority FROM task_occurrences WHERE user_id = $1 AND task_id = $2 AND product_date = $3",
+          "SELECT id, outcome, rescheduled_to_date, snapshot_title, snapshot_priority, snapshot_estimated_minutes FROM task_occurrences WHERE user_id = $1 AND task_id = $2 AND product_date = $3",
           [cleanUserId, cleanTaskId, cleanFromDate]
         );
 
@@ -437,11 +479,11 @@ class TaskOccurrenceRepository {
 
           if (pDate === cleanFromDate) {
             await client.query(
-              `INSERT INTO task_occurrences (id, user_id, task_id, product_date, outcome, rescheduled_to_date, snapshot_title, snapshot_priority, created_at, updated_at)
-               VALUES (gen_random_uuid(), $1, $2, $3, 'rescheduled', $4, $5, $6, NOW(), NOW())
+              `INSERT INTO task_occurrences (id, user_id, task_id, product_date, outcome, rescheduled_to_date, snapshot_title, snapshot_priority, snapshot_estimated_minutes, created_at, updated_at)
+               VALUES (gen_random_uuid(), $1, $2, $3, 'rescheduled', $4, $5, $6, $7, NOW(), NOW())
                ON CONFLICT (user_id, task_id, product_date) DO UPDATE
                SET outcome = 'rescheduled', rescheduled_to_date = $4, updated_at = NOW()`,
-              [cleanUserId, cleanTaskId, cleanFromDate, cleanToDate, taskRow.title, taskRow.priority || "medium"]
+              [cleanUserId, cleanTaskId, cleanFromDate, cleanToDate, taskRow.title, taskRow.priority || "medium", taskRow.estimated_minutes ?? null]
             );
           } else {
             skipped.push({ taskId: cleanTaskId, title: taskRow.title, reason: "No occurrence found on source date" });
@@ -489,12 +531,13 @@ class TaskOccurrenceRepository {
 
         // 4. Create/retain destination occurrence on toProductDate as 'pending'
         await client.query(
-          `INSERT INTO task_occurrences (id, user_id, task_id, product_date, outcome, snapshot_title, snapshot_priority, created_at, updated_at)
-           VALUES (gen_random_uuid(), $1, $2, $3, 'pending', $4, $5, NOW(), NOW())
+          `INSERT INTO task_occurrences (id, user_id, task_id, product_date, outcome, snapshot_title, snapshot_priority, snapshot_estimated_minutes, created_at, updated_at)
+           VALUES (gen_random_uuid(), $1, $2, $3, 'pending', $4, $5, $6, NOW(), NOW())
            ON CONFLICT (user_id, task_id, product_date) DO UPDATE
            SET outcome = CASE WHEN task_occurrences.outcome IN ('rescheduled', 'missed') THEN 'pending' ELSE task_occurrences.outcome END,
+               snapshot_estimated_minutes = CASE WHEN task_occurrences.outcome IN ('rescheduled', 'missed', 'pending') THEN EXCLUDED.snapshot_estimated_minutes ELSE task_occurrences.snapshot_estimated_minutes END,
                updated_at = NOW()`,
-          [cleanUserId, cleanTaskId, cleanToDate, taskRow.title, taskRow.priority || "medium"]
+          [cleanUserId, cleanTaskId, cleanToDate, taskRow.title, taskRow.priority || "medium", taskRow.estimated_minutes ?? null]
         );
 
         rolledOver.push({

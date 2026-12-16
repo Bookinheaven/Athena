@@ -426,7 +426,7 @@ class SessionService {
                 date: currentNormalizedDate,
                 productDate: currentProductDate,
                 outcome: "completed",
-                taskSnapshot: { title: task.title, priority: task.priority },
+                taskSnapshot: { title: task.title, priority: task.priority, estimatedMinutes: task.estimatedMinutes ?? null },
               },
               tz
             );
@@ -447,7 +447,7 @@ class SessionService {
                 date: currentNormalizedDate,
                 productDate: currentProductDate,
                 outcome: "partially_completed",
-                taskSnapshot: { title: task.title, priority: task.priority },
+                taskSnapshot: { title: task.title, priority: task.priority, estimatedMinutes: task.estimatedMinutes ?? null },
               },
               tz
             );

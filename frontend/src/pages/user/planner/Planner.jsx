@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useAuth } from "@contexts/AuthContext";
+import { getPreferredFocusDurationSeconds } from "../../../features/focus/hooks/useFocusSettings.js";
 import { usePlannerStore } from "../../../stores/plannerStore.js";
 import {
   usePlannerData,
@@ -22,6 +24,7 @@ import { APP_CONFIG } from "@/config/branding";
 
 export default function Planner() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const dateParam = searchParams.get("date");
   const tabParam = searchParams.get("tab");
@@ -258,6 +261,9 @@ export default function Planner() {
         open={modals.durationModalOpen}
         onOpenChange={modals.setDurationModalOpen}
         tasksToStart={modals.tasksToStart}
+        defaultDurationMinutes={Math.round(
+          getPreferredFocusDurationSeconds(user?.id, user) / 60
+        )}
         onConfirmStart={actions.confirmStartFocus}
       />
     </div>

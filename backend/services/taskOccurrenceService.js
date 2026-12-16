@@ -35,6 +35,15 @@ class TaskOccurrenceService {
         resolvedSnapshot = {
           title: task.title,
           priority: task.priority || "medium",
+          estimatedMinutes: task.estimatedMinutes ?? null,
+        };
+      }
+    } else if (resolvedSnapshot.estimatedMinutes === undefined) {
+      const task = await taskRepository.findById(userId, taskId);
+      if (task) {
+        resolvedSnapshot = {
+          ...resolvedSnapshot,
+          estimatedMinutes: task.estimatedMinutes ?? null,
         };
       }
     }
@@ -108,20 +117,32 @@ class TaskOccurrenceService {
       );
     }
 
-    // 1. Update original occurrence
+    // 1. Update original occurrence (preserves historical snapshotEstimatedMinutes)
     const updatedOriginal = await taskOccurrenceRepository.update(occurrenceId, {
       outcome: "rescheduled",
       rescheduledToDate: targetProductDate,
     });
 
-    // 2. Ensure next occurrence
+    // 2. Ensure next occurrence with latest live task estimate
+    const liveTask = original.taskId
+      ? await taskRepository.findById(userId, original.taskId).catch(() => null)
+      : null;
+    const nextSnapshot = {
+      title: liveTask?.title || original.snapshotTitle || original.taskSnapshot?.title,
+      priority: liveTask?.priority || original.snapshotPriority || original.taskSnapshot?.priority || "medium",
+      estimatedMinutes:
+        liveTask?.estimatedMinutes !== undefined
+          ? liveTask.estimatedMinutes
+          : (original.snapshotEstimatedMinutes ?? original.taskSnapshot?.estimatedMinutes ?? null),
+    };
+
     const nextOccurrence = await taskOccurrenceRepository.upsert(
       userId,
       original.taskId,
       targetProductDate,
       {
         outcome: "pending",
-        taskSnapshot: original.taskSnapshot || { title: original.snapshotTitle, priority: original.snapshotPriority },
+        taskSnapshot: nextSnapshot,
       }
     );
 
@@ -148,6 +169,7 @@ class TaskOccurrenceService {
     const taskSnapshot = {
       title: task.title,
       priority: task.priority || "medium",
+      estimatedMinutes: task.estimatedMinutes ?? null,
     };
 
     const planned = task.customPlannedDate || task.plannedProductDate || task.plannedDate;
@@ -222,7 +244,7 @@ class TaskOccurrenceService {
       if (occurrence && ["pending", "partially_completed"].includes(occurrence.outcome)) {
         return await this.recordOutcome(userId, occurrence.id || occurrence._id, {
           outcome: "completed",
-          completedAt: new Date(),
+          completedAt: task.completedAt || new Date(),
         });
       } else if (
         (task.plannedProductDate === todayProductDate || task.customPlannedDate === todayProductDate)
@@ -234,7 +256,12 @@ class TaskOccurrenceService {
             date: today,
             productDate: todayProductDate,
             outcome: "completed",
-            taskSnapshot: { title: task.title, priority: task.priority },
+            completedAt: task.completedAt || new Date(),
+            taskSnapshot: {
+              title: task.title,
+              priority: task.priority,
+              estimatedMinutes: task.estimatedMinutes ?? null,
+            },
           },
           tz
         );

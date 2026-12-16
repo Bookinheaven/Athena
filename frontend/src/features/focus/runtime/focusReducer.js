@@ -281,10 +281,14 @@ export function transition(state, event) {
         return noChange(state);
       }
 
-      // payload: { segments, startedAtIso }
+      // payload: { segments, startedAtIso, plannedDuration? }
       // The hook builds segments before dispatching if this is a new session.
-      const { segments: newSegments, startedAtIso } = payload;
+      const { segments: newSegments, startedAtIso, plannedDuration } = payload;
       const resolvedSegments = newSegments || state.segments;
+      const resolvedPlannedDuration =
+        typeof plannedDuration === 'number' && Number.isFinite(plannedDuration) && plannedDuration > 0
+          ? plannedDuration
+          : state.plannedDuration;
 
       // Mark the current segment as started (idempotent — won't overwrite)
       const segments = markSegmentStarted(
@@ -300,7 +304,7 @@ export function transition(state, event) {
       effects.push({ type: EFFECTS.START_TIMER, payload: { segmentIndex: state.segmentIndex } });
 
       return {
-        state: { ...state, phase: PHASES.RUNNING, segments },
+        state: { ...state, phase: PHASES.RUNNING, segments, plannedDuration: resolvedPlannedDuration },
         effects,
       };
     }

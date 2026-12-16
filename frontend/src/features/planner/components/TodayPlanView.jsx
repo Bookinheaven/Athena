@@ -134,6 +134,14 @@ export default function TodayPlanView({
                             High Priority
                           </span>
                         )}
+                        {task.estimatedMinutes != null && (
+                          <>
+                            {(goalObj || task.priority === "high") && <span>·</span>}
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              ~{task.estimatedMinutes}m
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -152,16 +160,18 @@ export default function TodayPlanView({
                       </Button>
                     )}
 
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground rounded-lg"
-                      title="Remove from Today's Plan"
-                      onClick={() => onRemoveFromToday(task._id)}
-                    >
-                      <MinusCircle className="w-4 h-4" />
-                      <span className="sr-only">Remove from Today</span>
-                    </Button>
+                    {!isCompleted && task.status !== "cancelled" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground rounded-lg"
+                        title="Remove from Today's Plan"
+                        onClick={() => onRemoveFromToday(task._id)}
+                      >
+                        <MinusCircle className="w-4 h-4" />
+                        <span className="sr-only">Remove from Today</span>
+                      </Button>
+                    )}
 
                     <Button
                       size="sm"

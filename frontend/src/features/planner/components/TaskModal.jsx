@@ -40,6 +40,8 @@ export default function TaskModal({
   const [description, setDescription] = useState("");
   const [goal, setGoal] = useState("");
   const [priority, setPriority] = useState("medium");
+  const [estimatedMinutes, setEstimatedMinutes] = useState("");
+  const [estimateError, setEstimateError] = useState("");
 
   // Planning state: 'today' | 'tomorrow' | 'custom' | 'none'
   const [planMode, setPlanMode] = useState("today");
@@ -48,6 +50,8 @@ export default function TaskModal({
   // Due date state
   const [hasDueDate, setHasDueDate] = useState(false);
   const [dueDate, setDueDate] = useState("");
+  const isClosedTask =
+    task?.status === "completed" || task?.status === "cancelled";
 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -58,6 +62,12 @@ export default function TaskModal({
         setDescription(task.description || "");
         setGoal(task.goal || "");
         setPriority(task.priority || "medium");
+        setEstimatedMinutes(
+          task.estimatedMinutes !== null && task.estimatedMinutes !== undefined
+            ? String(task.estimatedMinutes)
+            : ""
+        );
+        setEstimateError("");
 
         // Determine planMode from canonical product date representation
         const taskDate = getTaskProductDate(task);
@@ -94,6 +104,8 @@ export default function TaskModal({
         setDescription("");
         setGoal(defaultGoalId || "");
         setPriority("medium");
+        setEstimatedMinutes("");
+        setEstimateError("");
         if (defaultDate) {
           const todayDate = getTodayProductDate();
           const tomorrowDate = getTomorrowProductDate();
@@ -124,6 +136,21 @@ export default function TaskModal({
     e.preventDefault();
     if (!title.trim() || isSubmitting) return;
 
+    let parsedEstimate = null;
+    if (estimatedMinutes.trim() !== "") {
+      if (!/^\d+$/.test(estimatedMinutes.trim())) {
+        setEstimateError("Enter a whole number between 1 and 1440 minutes.");
+        return;
+      }
+      const num = Number.parseInt(estimatedMinutes.trim(), 10);
+      if (num < 1 || num > 1440) {
+        setEstimateError("Estimate must be between 1 and 1440 minutes.");
+        return;
+      }
+      parsedEstimate = num;
+    }
+    setEstimateError("");
+
     setIsSubmitting(true);
     try {
       let finalPlannedDate = null;
@@ -147,7 +174,8 @@ export default function TaskModal({
         description: description.trim(),
         goal: goal || null,
         priority,
-        plannedDate: finalPlannedDate,
+        estimatedMinutes: parsedEstimate,
+        ...(isClosedTask ? {} : { plannedDate: finalPlannedDate }),
         dueDate: finalDueDate,
       };
 
@@ -240,6 +268,58 @@ export default function TaskModal({
             </div>
           </div>
 
+          {/* Estimated Effort (Optional, separate from time-block duration) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Estimated Effort (Optional)
+              </label>
+              <div className="flex items-center gap-1">
+                {[15, 30, 45, 60].map((mins) => {
+                  const isActive = estimatedMinutes === String(mins);
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => {
+                        setEstimateError("");
+                        setEstimatedMinutes(isActive ? "" : String(mins));
+                      }}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
+                        isActive
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-secondary/40 text-muted-foreground border-border/60 hover:text-foreground"
+                      }`}
+                    >
+                      {mins}m
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="relative flex items-center">
+              <Input
+                type="number"
+                min={1}
+                max={1440}
+                step={1}
+                placeholder="No estimate (1–1440 min)"
+                value={estimatedMinutes}
+                onChange={(e) => {
+                  setEstimateError("");
+                  setEstimatedMinutes(e.target.value);
+                }}
+                className="h-9 rounded-xl pr-12 text-sm tabular-nums"
+              />
+              <span className="text-xs font-medium text-muted-foreground absolute right-3 pointer-events-none">
+                min
+              </span>
+            </div>
+            {estimateError && (
+              <p className="text-[11px] text-destructive font-medium">{estimateError}</p>
+            )}
+          </div>
+
           {/* PART 1: Plan Section (When to work on this task) */}
           <div className="space-y-2 pt-1">
             <div className="flex items-center justify-between">
@@ -247,6 +327,11 @@ export default function TaskModal({
                 <Clock className="w-3.5 h-3.5 text-primary" />
                 Plan (When do you intend to work on this?)
               </label>
+              {isClosedTask && (
+                <span className="text-[11px] text-muted-foreground">
+                  Reopen task to change schedule
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-4 gap-2">
@@ -262,13 +347,15 @@ export default function TaskModal({
                   <button
                     key={item.id}
                     type="button"
+                    disabled={isClosedTask}
                     onClick={() => {
+                      if (isClosedTask) return;
                       setPlanMode(item.id);
                       if (item.id === "custom" && !customPlannedDate) {
                         setCustomPlannedDate(formatDateToInput(new Date()));
                       }
                     }}
-                    className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-medium border transition-all ${
+                    className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-medium border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                       isSelected
                         ? "bg-primary text-primary-foreground border-primary shadow-2xs font-semibold"
                         : "bg-secondary/40 text-muted-foreground border-border hover:text-foreground hover:bg-secondary"
@@ -286,6 +373,7 @@ export default function TaskModal({
               <div className="pt-1 space-y-1.5">
                 <Input
                   type="date"
+                  disabled={isClosedTask}
                   value={customPlannedDate}
                   onChange={(e) => setCustomPlannedDate(e.target.value)}
                   className="h-9 rounded-xl text-xs"

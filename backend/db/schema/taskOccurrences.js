@@ -3,12 +3,15 @@ import {
   uuid,
   varchar,
   text,
+  integer,
   date,
   timestamp,
   pgEnum,
   unique,
   index,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { users } from "./users.js";
 import { tasks, taskPriorityEnum } from "./tasks.js";
 
@@ -42,6 +45,7 @@ export const taskOccurrences = pgTable(
     snapshotPriority: taskPriorityEnum("snapshot_priority")
       .notNull()
       .default("medium"),
+    snapshotEstimatedMinutes: integer("snapshot_estimated_minutes"),
 
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -59,5 +63,9 @@ export const taskOccurrences = pgTable(
     index("idx_occurrences_user_date").on(table.userId, table.productDate),
     index("idx_occurrences_outcome").on(table.userId, table.outcome),
     index("idx_occurrences_task_id").on(table.taskId),
+    check(
+      "chk_task_occ_snapshot_est_range",
+      sql`snapshot_estimated_minutes IS NULL OR (snapshot_estimated_minutes >= 1 AND snapshot_estimated_minutes <= 1440)`
+    ),
   ]
 );

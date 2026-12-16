@@ -401,6 +401,12 @@ export default function UnscheduledTasks({
                           </span>
                         )}
 
+                        {task.estimatedMinutes != null && (
+                          <span className="font-mono text-[10px] bg-secondary/70 px-1.5 py-0.2 rounded-sm">
+                            ~{task.estimatedMinutes}m
+                          </span>
+                        )}
+
                         {isDifferentDate && (
                           <span
                             className="flex items-center gap-1 text-[10px] font-medium text-sky-600 dark:text-sky-400 bg-sky-500/10 px-1.5 py-0.5 rounded"

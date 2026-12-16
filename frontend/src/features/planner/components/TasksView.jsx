@@ -185,7 +185,9 @@ export default function TasksView({
         return new Date(a.plannedDate) - new Date(b.plannedDate);
       }
       if (sortBy === "duration") {
-        return (a.durationEstimate || 0) - (b.durationEstimate || 0);
+        const estA = a.estimatedMinutes ?? Number.MAX_SAFE_INTEGER;
+        const estB = b.estimatedMinutes ?? Number.MAX_SAFE_INTEGER;
+        return estA - estB;
       }
       if (sortBy === "title") {
         return (a.title || "").localeCompare(b.title || "");
@@ -204,6 +206,17 @@ export default function TasksView({
   const selectedTaskSchedule = useMemo(() => {
     return selectedTask ? getTaskScheduleInfo(selectedTask) : null;
   }, [selectedTask]);
+
+  const isSelectedTaskClosed =
+    selectedTask?.status === "completed" || selectedTask?.status === "cancelled";
+
+  const activeSelectedIds = useMemo(() => {
+    const taskMap = new Map(tasks.map((t) => [t._id, t]));
+    return Array.from(selectedBatchIds).filter((id) => {
+      const t = taskMap.get(id);
+      return t && t.status !== "completed" && t.status !== "cancelled";
+    });
+  }, [selectedBatchIds, tasks]);
 
   const activeBlockTime = useMemo(() => {
     if (!taskBlocks || taskBlocks.length === 0) return null;
@@ -256,36 +269,33 @@ export default function TasksView({
   };
 
   const handleBatchMoveToToday = () => {
-    const ids = Array.from(selectedBatchIds);
-    if (ids.length === 0) return;
+    if (activeSelectedIds.length === 0) return;
     const todayProduct = getTodayProductDate();
     onBatchUpdateTasks?.(
-      ids,
+      activeSelectedIds,
       { plannedDate: todayProduct },
-      `${ids.length} ${ids.length === 1 ? "task" : "tasks"} scheduled for Today (${formatDisplayDate(todayProduct)})`
+      `${activeSelectedIds.length} ${activeSelectedIds.length === 1 ? "task" : "tasks"} scheduled for Today (${formatDisplayDate(todayProduct)})`
     );
     handleClearSelection();
   };
 
   const handleBatchMoveToTomorrow = () => {
-    const ids = Array.from(selectedBatchIds);
-    if (ids.length === 0) return;
+    if (activeSelectedIds.length === 0) return;
     const tomorrowProduct = getTomorrowProductDate();
     onBatchUpdateTasks?.(
-      ids,
+      activeSelectedIds,
       { plannedDate: tomorrowProduct },
-      `${ids.length} ${ids.length === 1 ? "task" : "tasks"} scheduled for Tomorrow (${formatDisplayDate(tomorrowProduct)})`
+      `${activeSelectedIds.length} ${activeSelectedIds.length === 1 ? "task" : "tasks"} scheduled for Tomorrow (${formatDisplayDate(tomorrowProduct)})`
     );
     handleClearSelection();
   };
 
   const handleBatchMoveToBacklog = () => {
-    const ids = Array.from(selectedBatchIds);
-    if (ids.length === 0) return;
+    if (activeSelectedIds.length === 0) return;
     onBatchUpdateTasks?.(
-      ids,
+      activeSelectedIds,
       { plannedDate: null },
-      `${ids.length} ${ids.length === 1 ? "task" : "tasks"} moved to Backlog`
+      `${activeSelectedIds.length} ${activeSelectedIds.length === 1 ? "task" : "tasks"} moved to Backlog`
     );
     handleClearSelection();
   };
@@ -640,6 +650,14 @@ export default function TasksView({
                             High
                           </span>
                         )}
+                        {task.estimatedMinutes != null && (
+                          <>
+                            {(goalObj || task.priority === "high") && <span>·</span>}
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              ~{task.estimatedMinutes}m
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -685,7 +703,7 @@ export default function TasksView({
                       </Badge>
                     )}
 
-                    {!scheduleInfo.productDate && !isCompleted && (
+                    {!scheduleInfo.productDate && !isCompleted && task.status !== "cancelled" && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -696,7 +714,7 @@ export default function TasksView({
                       </Button>
                     )}
 
-                    {!isCompleted && (
+                    {!isCompleted && task.status !== "cancelled" && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -813,20 +831,22 @@ export default function TasksView({
                 </div>
 
                 {/* Adaptive Task Friction Advisory */}
-                <TaskFrictionBadge
-                  frictionSignal={frictionSignal}
-                  task={selectedTask}
-                  isDismissed={dismissedFrictionTaskIds.has(selectedTask._id || selectedTask.id)}
-                  onDismiss={() =>
-                    setDismissedFrictionTaskIds(
-                      (prev) => new Set([...prev, selectedTask._id || selectedTask.id])
-                    )
-                  }
-                  onBreakDown={() => onEditTask && onEditTask(selectedTask)}
-                  onMoveToBacklog={() =>
-                    onRemoveFromToday && onRemoveFromToday(selectedTask._id || selectedTask.id)
-                  }
-                />
+                {!isSelectedTaskClosed && (
+                  <TaskFrictionBadge
+                    frictionSignal={frictionSignal}
+                    task={selectedTask}
+                    isDismissed={dismissedFrictionTaskIds.has(selectedTask._id || selectedTask.id)}
+                    onDismiss={() =>
+                      setDismissedFrictionTaskIds(
+                        (prev) => new Set([...prev, selectedTask._id || selectedTask.id])
+                      )
+                    }
+                    onBreakDown={() => onEditTask && onEditTask(selectedTask)}
+                    onMoveToBacklog={() =>
+                      onRemoveFromToday && onRemoveFromToday(selectedTask._id || selectedTask.id)
+                    }
+                  />
+                )}
 
                 {/* Key metadata */}
                 <div className="space-y-2.5 pt-2 border-t border-border/50 text-xs">
@@ -857,6 +877,27 @@ export default function TasksView({
                     </span>
                   </div>
 
+                  {selectedTask.estimatedMinutes != null && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">Estimated Effort</span>
+                      <span className="font-mono font-medium text-foreground">
+                        {selectedTask.estimatedMinutes}m
+                      </span>
+                    </div>
+                  )}
+
+                  {selectedTask.status === "completed" && selectedTask.completedAt && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">Completed</span>
+                      <span className="text-foreground font-medium">
+                        {new Date(selectedTask.completedAt).toLocaleDateString([], {
+                          month: "short",
+                          day: "numeric",
+                        })}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="space-y-1.5 pt-1">
                     <div className="flex items-center justify-between">
                       <span className="text-muted-foreground font-medium">Scheduled</span>
@@ -865,34 +906,37 @@ export default function TasksView({
                           <span className="font-semibold text-foreground">
                             {selectedTaskSchedule.detailLabel}
                           </span>
-                          {selectedTaskSchedule.isToday ? (
-                            <button
-                              type="button"
-                              onClick={() => onRemoveFromToday(selectedTask._id)}
-                              className="text-xs text-muted-foreground hover:text-foreground underline"
-                            >
-                              Remove
-                            </button>
-                          ) : (
+                          {!isSelectedTaskClosed &&
+                            (selectedTaskSchedule.isToday ? (
+                              <button
+                                type="button"
+                                onClick={() => onRemoveFromToday(selectedTask._id)}
+                                className="text-xs text-muted-foreground hover:text-foreground underline"
+                              >
+                                Remove
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onAddToToday(selectedTask._id)}
+                                className="text-xs font-semibold text-primary hover:underline"
+                              >
+                                Move to Today
+                              </button>
+                            ))}
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <span className="text-muted-foreground">Unscheduled</span>
+                          {!isSelectedTaskClosed && (
                             <button
                               type="button"
                               onClick={() => onAddToToday(selectedTask._id)}
                               className="text-xs font-semibold text-primary hover:underline"
                             >
-                              Move to Today
+                              + Add to Today
                             </button>
                           )}
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <span className="text-muted-foreground">Unscheduled</span>
-                          <button
-                            type="button"
-                            onClick={() => onAddToToday(selectedTask._id)}
-                            className="text-xs font-semibold text-primary hover:underline"
-                          >
-                            + Add to Today
-                          </button>
                         </div>
                       )}
                     </div>
@@ -923,12 +967,14 @@ export default function TasksView({
                 <div className="pt-3 border-t border-border/50">
                   <Button
                     className="w-full gap-2 font-semibold h-11 rounded-xl shadow-xs"
-                    disabled={selectedTask.status === "completed"}
+                    disabled={isSelectedTaskClosed}
                     onClick={() => onStartFocus(selectedTask)}
                   >
                     <Play className="w-4 h-4 fill-current" />
                     {selectedTask.status === "completed"
                       ? "Task Completed"
+                      : selectedTask.status === "cancelled"
+                      ? "Task Cancelled"
                       : "Start Focus Session"}
                   </Button>
                 </div>
@@ -966,6 +1012,7 @@ export default function TasksView({
             <Button
               size="sm"
               variant="ghost"
+              disabled={activeSelectedIds.length === 0}
               className="h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-xl hover:bg-primary/10 hover:text-primary"
               onClick={handleBatchMoveToToday}
             >
@@ -976,6 +1023,7 @@ export default function TasksView({
             <Button
               size="sm"
               variant="ghost"
+              disabled={activeSelectedIds.length === 0}
               className="h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-xl hover:bg-sky-500/10 hover:text-sky-600 dark:hover:text-sky-400"
               onClick={handleBatchMoveToTomorrow}
             >
@@ -986,6 +1034,7 @@ export default function TasksView({
             <Button
               size="sm"
               variant="ghost"
+              disabled={activeSelectedIds.length === 0}
               className="h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-xl hover:bg-secondary text-muted-foreground hover:text-foreground"
               onClick={handleBatchMoveToBacklog}
             >

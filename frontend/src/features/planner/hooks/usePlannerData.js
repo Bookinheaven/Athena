@@ -152,34 +152,60 @@ export const usePlannerData = () => {
     []
   );
 
-  const handleAddToToday = useCallback(async (taskId) => {
-    const today = getTodayProductDate();
-    setTasks((prev) =>
-      prev.map((t) => (t._id === taskId ? { ...t, plannedDate: today, customPlannedDate: today } : t))
-    );
-    try {
-      await taskService.updateTask(taskId, { plannedDate: today, customPlannedDate: today });
-      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
-      toast.success("Task scheduled for Today");
-    } catch (err) {
-      console.error("Failed to add task to today:", err);
-      toast.error("Failed to add task to Today");
-    }
-  }, []);
+  const handleAddToToday = useCallback(
+    async (taskId) => {
+      const target = tasks.find((t) => t._id === taskId);
+      if (target && (target.status === "completed" || target.status === "cancelled")) {
+        toast.error("Reopen this task before scheduling it");
+        return;
+      }
+      const today = getTodayProductDate();
+      setTasks((prev) =>
+        prev.map((t) =>
+          t._id === taskId && t.status !== "completed" && t.status !== "cancelled"
+            ? { ...t, plannedDate: today, customPlannedDate: today }
+            : t
+        )
+      );
+      try {
+        await taskService.updateTask(taskId, { plannedDate: today, customPlannedDate: today });
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+        toast.success("Task scheduled for Today");
+      } catch (err) {
+        console.error("Failed to add task to today:", err);
+        toast.error(err?.message || "Failed to add task to Today");
+        loadPlannerData();
+      }
+    },
+    [tasks, loadPlannerData]
+  );
 
-  const handleRemoveFromToday = useCallback(async (taskId) => {
-    setTasks((prev) =>
-      prev.map((t) => (t._id === taskId ? { ...t, plannedDate: null, customPlannedDate: null } : t))
-    );
-    try {
-      await taskService.updateTask(taskId, { plannedDate: null, customPlannedDate: null });
-      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
-      toast.success("Task moved to backlog");
-    } catch (err) {
-      console.error("Failed to remove task from today:", err);
-      toast.error("Failed to remove task from Today");
-    }
-  }, []);
+  const handleRemoveFromToday = useCallback(
+    async (taskId) => {
+      const target = tasks.find((t) => t._id === taskId);
+      if (target && (target.status === "completed" || target.status === "cancelled")) {
+        toast.error("Reopen this task before changing its schedule");
+        return;
+      }
+      setTasks((prev) =>
+        prev.map((t) =>
+          t._id === taskId && t.status !== "completed" && t.status !== "cancelled"
+            ? { ...t, plannedDate: null, customPlannedDate: null }
+            : t
+        )
+      );
+      try {
+        await taskService.updateTask(taskId, { plannedDate: null, customPlannedDate: null });
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+        toast.success("Task moved to backlog");
+      } catch (err) {
+        console.error("Failed to remove task from today:", err);
+        toast.error(err?.message || "Failed to remove task from Today");
+        loadPlannerData();
+      }
+    },
+    [tasks, loadPlannerData]
+  );
 
   const handleBatchUpdateTasks = useCallback(
     async (taskIds, updatePayload, successMessage) => {

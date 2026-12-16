@@ -7,6 +7,8 @@ import {
 } from "../services/requestService";
 import { normalizeUser, clearUserTransientState } from "../services/userStateService";
 import { useUIStore } from "@/stores/uiStore";
+import { syncFocusSettingsCache } from "@/features/focus/hooks/useFocusSettings";
+import { APP_EVENTS } from "@/config/events";
 
 export const AUTH_BROADCAST_CHANNEL = "app-auth";
 
@@ -46,6 +48,9 @@ export const AuthProvider = ({ children }) => {
     const normalized = normalizeUser(rawUser);
     setUser(normalized);
     setActiveAccountId(normalized?.id ?? null);
+    if (normalized?.id && normalized?.settings?.session) {
+      syncFocusSettingsCache(normalized.id, normalized.settings.session);
+    }
     useUIStore.getState().initSidebarForUser(normalized?.id ?? null);
     return normalized;
   }, []);
@@ -98,6 +103,33 @@ export const AuthProvider = ({ children }) => {
     };
     checkAuth();
   }, [applyAuthenticatedUser, clearClientSession]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const handleFocusSettingsChanged = (event) => {
+      const detail = event?.detail;
+      if (!detail?.userId || !detail?.settings) return;
+      setUser((prev) => {
+        if (!prev?.id || String(prev.id) !== String(detail.userId)) return prev;
+        return {
+          ...prev,
+          settings: {
+            ...(prev.settings || {}),
+            session: {
+              ...(prev.settings?.session || {}),
+              ...detail.settings,
+            },
+          },
+        };
+      });
+    };
+    window.addEventListener(APP_EVENTS.FOCUS_SETTINGS_CHANGED, handleFocusSettingsChanged);
+    return () =>
+      window.removeEventListener(
+        APP_EVENTS.FOCUS_SETTINGS_CHANGED,
+        handleFocusSettingsChanged
+      );
+  }, []);
 
   useEffect(() => {
     setOnUnauthorizedHandler(({ status, code }) => {

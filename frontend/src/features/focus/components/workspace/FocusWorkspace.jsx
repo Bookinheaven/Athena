@@ -35,15 +35,37 @@ export const FocusWorkspace = ({
   const containerRef = useRef(null);
 
   // Duration selection in IDLE state before start
-  const [selectedDuration, setSelectedDuration] = useState(
-    runtime.state.plannedDuration || 1500
+  const hasExplicitDuration = Boolean(
+    runtime?.state?.isScheduled ||
+    runtime?.state?.routineStepOccurrenceId ||
+    navContext?.plannedDuration
+  );
+  const [hasCustomDurationSelected, setHasCustomDurationSelected] = useState(false);
+  const [selectedDuration, setSelectedDurationState] = useState(
+    navContext?.plannedDuration || runtime.state.plannedDuration || settings?.focusDuration || 1500
   );
 
+  const setSelectedDuration = useCallback((durationSec) => {
+    setHasCustomDurationSelected(true);
+    setSelectedDurationState(durationSec);
+  }, []);
+
   useEffect(() => {
-    if (runtime.state.plannedDuration) {
-      setSelectedDuration(runtime.state.plannedDuration);
+    if (runtime.state.plannedDuration && hasExplicitDuration) {
+      setSelectedDurationState(runtime.state.plannedDuration);
     }
-  }, [runtime.state.plannedDuration]);
+  }, [runtime.state.plannedDuration, hasExplicitDuration]);
+
+  useEffect(() => {
+    if (
+      runtime.isIdle &&
+      !hasExplicitDuration &&
+      !hasCustomDurationSelected &&
+      settings?.focusDuration
+    ) {
+      setSelectedDurationState(settings.focusDuration);
+    }
+  }, [runtime.isIdle, hasExplicitDuration, hasCustomDurationSelected, settings?.focusDuration]);
 
   const effectiveNavContext = useMemo(() => {
     if (navContext?.source) return navContext;
@@ -176,7 +198,7 @@ export const FocusWorkspace = ({
         s.breakDuration ?? 5 * 60,
         s.breaksNumber ?? 4
       );
-      commands.start(segs);
+      commands.start(segs, selectedDuration);
     } else {
       commands.start();
     }

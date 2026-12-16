@@ -124,6 +124,14 @@ export const FocusSettings = () => {
     triggerSaveFeedback();
   };
 
+  const handleFocusDurationChange = (seconds) => {
+    const num = Number(seconds);
+    if (!Number.isInteger(num) || num < 300 || num > 14400) return;
+    setSetting("focusDuration", num);
+    saveSettingsToBackend({ focusDuration: num });
+    triggerSaveFeedback();
+  };
+
   const handleBreaksNumberChange = (count) => {
     setSetting("breaksNumber", count);
     saveSettingsToBackend({ breaksNumber: count });
@@ -364,8 +372,60 @@ export const FocusSettings = () => {
           </div>
 
           <div className="space-y-4 pt-1">
-            {/* Break Duration Presets */}
+            {/* Default Focus Duration Presets */}
             <div className="space-y-2">
+              <div className="flex items-center justify-between max-w-md">
+                <label className="text-xs font-medium text-foreground">
+                  Default Focus Duration
+                </label>
+                <span className="text-[11px] text-muted-foreground">
+                  Applies to unscheduled sessions
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 max-w-md">
+                <div className="grid grid-cols-4 gap-2.5 flex-1 min-w-[260px]">
+                  {[15, 25, 45, 60].map((mins) => {
+                    const secs = mins * 60;
+                    const isSelected = (settings.focusDuration ?? 1500) === secs;
+                    return (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => handleFocusDurationChange(secs)}
+                        className={`h-9 rounded-lg text-xs font-mono font-medium border transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-primary text-primary-foreground border-primary"
+                            : "bg-secondary/40 text-foreground border-border/60 hover:bg-secondary"
+                        }`}
+                      >
+                        {mins} min
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={5}
+                    max={240}
+                    step={5}
+                    aria-label="Custom default focus minutes"
+                    value={Math.round((settings.focusDuration ?? 1500) / 60)}
+                    onChange={(e) => {
+                      const mins = Number.parseInt(e.target.value, 10);
+                      if (Number.isInteger(mins) && mins >= 5 && mins <= 240) {
+                        handleFocusDurationChange(mins * 60);
+                      }
+                    }}
+                    className="h-9 w-16 px-2 rounded-lg border border-border/60 bg-secondary/40 text-xs font-mono text-foreground text-center tabular-nums"
+                  />
+                  <span className="text-[11px] text-muted-foreground">min</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Break Duration Presets */}
+            <div className="space-y-2 pt-2">
               <label className="text-xs font-medium text-foreground">Break Duration</label>
               <div className="grid grid-cols-4 gap-2.5 max-w-md">
                 {[3, 5, 10, 15].map((mins) => {

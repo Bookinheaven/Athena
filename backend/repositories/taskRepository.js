@@ -12,6 +12,33 @@ export function normalizeTaskId(id) {
   return null;
 }
 
+export function normalizeEstimatedMinutes(val) {
+  if (val === undefined) return undefined;
+  if (val === null || val === "") return null;
+  let num;
+  if (typeof val === "number") {
+    num = val;
+  } else if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      const err = new Error("estimatedMinutes must be an integer between 1 and 1440");
+      err.statusCode = 400;
+      throw err;
+    }
+    num = Number.parseInt(trimmed, 10);
+  } else {
+    const err = new Error("estimatedMinutes must be an integer between 1 and 1440");
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!Number.isInteger(num) || num < 1 || num > 1440) {
+    const err = new Error("estimatedMinutes must be an integer between 1 and 1440");
+    err.statusCode = 400;
+    throw err;
+  }
+  return num;
+}
+
 export function toDomainTask(row) {
   if (!row) return null;
   const pDate = row.plannedProductDate instanceof Date
@@ -38,6 +65,8 @@ export function toDomainTask(row) {
     plannedDate: pDate ? new Date(`${pDate}T00:00:00.000Z`) : null,
     customPlannedDate: pDate,
     plannedProductDate: pDate,
+    estimatedMinutes: row.estimatedMinutes ?? null,
+    completedAt: row.completedAt ?? null,
     tags: Array.isArray(row.tags) ? row.tags : [],
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -112,6 +141,14 @@ class TaskRepository {
 
     const validStatuses = ["todo", "in-progress", "completed", "cancelled"];
     const validPriorities = ["low", "medium", "high"];
+    const resolvedStatus = validStatuses.includes(data.status) ? data.status : "todo";
+    const resolvedEstimatedMinutes = normalizeEstimatedMinutes(data.estimatedMinutes);
+    const resolvedCompletedAt =
+      resolvedStatus === "completed"
+        ? data.completedAt
+          ? new Date(data.completedAt)
+          : new Date()
+        : null;
 
     const db = getDrizzleDb();
     const rows = await db
@@ -121,11 +158,13 @@ class TaskRepository {
         goalId: cleanGoalId,
         title: (data.title || "").trim().slice(0, 200),
         description: data.description || "",
-        status: validStatuses.includes(data.status) ? data.status : "todo",
+        status: resolvedStatus,
         priority: validPriorities.includes(data.priority) ? data.priority : "medium",
         orderIndex: typeof data.order === "number" ? data.order : (data.orderIndex ?? 0),
         dueDate: dDate,
         plannedProductDate: pDate,
+        estimatedMinutes: resolvedEstimatedMinutes ?? null,
+        completedAt: resolvedCompletedAt,
         tags: Array.isArray(data.tags) ? data.tags.filter(t => typeof t === "string") : [],
       })
       .returning();
@@ -146,9 +185,17 @@ class TaskRepository {
     if (data.description !== undefined) fieldsToSet.description = data.description;
     if (data.status !== undefined && ["todo", "in-progress", "completed", "cancelled"].includes(data.status)) {
       fieldsToSet.status = data.status;
+      if (data.status === "completed") {
+        fieldsToSet.completedAt = sql`CASE WHEN ${tasks.status} = 'completed' THEN COALESCE(${tasks.completedAt}, NOW()) ELSE NOW() END`;
+      } else {
+        fieldsToSet.completedAt = null;
+      }
     }
     if (data.priority !== undefined && ["low", "medium", "high"].includes(data.priority)) {
       fieldsToSet.priority = data.priority;
+    }
+    if (data.estimatedMinutes !== undefined) {
+      fieldsToSet.estimatedMinutes = normalizeEstimatedMinutes(data.estimatedMinutes);
     }
     if (data.order !== undefined || data.orderIndex !== undefined) {
       fieldsToSet.orderIndex = Number(data.order ?? data.orderIndex) || 0;

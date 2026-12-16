@@ -6,7 +6,9 @@ import {
   integer,
   timestamp,
   index,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const users = pgTable(
   "users",
@@ -28,6 +30,7 @@ export const users = pgTable(
     timezone: varchar("timezone", { length: 50 }).notNull().default("UTC"),
 
     // Focus Session Preferences
+    focusDurationSeconds: integer("focus_duration_seconds").notNull().default(1500),
     breakDurationSeconds: integer("break_duration_seconds").notNull().default(300),
     autoStartBreaks: boolean("auto_start_breaks").notNull().default(true),
     breaksNumber: integer("breaks_number").notNull().default(4),
@@ -42,5 +45,9 @@ export const users = pgTable(
   (table) => [
     index("idx_users_email").on(table.email),
     index("idx_users_username_lower").on(table.usernameLower),
+    check(
+      "chk_users_focus_duration_range",
+      sql`focus_duration_seconds >= 300 AND focus_duration_seconds <= 14400`
+    ),
   ]
 );

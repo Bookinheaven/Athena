@@ -8,6 +8,7 @@ import {
   timestamp,
   pgEnum,
   index,
+  check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { users } from "./users.js";
@@ -43,6 +44,8 @@ export const tasks = pgTable(
     orderIndex: integer("order_index").notNull().default(0),
     dueDate: date("due_date"),
     plannedProductDate: date("planned_product_date"),
+    estimatedMinutes: integer("estimated_minutes"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
     tags: text("tags")
       .array()
       .notNull()
@@ -59,5 +62,10 @@ export const tasks = pgTable(
     index("idx_tasks_user_status").on(table.userId, table.status),
     index("idx_tasks_planned_date").on(table.userId, table.plannedProductDate),
     index("idx_tasks_goal_id").on(table.goalId),
+    index("idx_tasks_user_completed_at").on(table.userId, table.completedAt),
+    check(
+      "chk_tasks_estimated_minutes_range",
+      sql`estimated_minutes IS NULL OR (estimated_minutes >= 1 AND estimated_minutes <= 1440)`
+    ),
   ]
 );
