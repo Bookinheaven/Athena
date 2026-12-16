@@ -16,6 +16,23 @@ export const usePlannerStore = create((set) => ({
   taskFilter: "all", // 'all' | 'active' | 'completed' | 'today'
   searchQuery: "",
 
+  // Per-tab UI filter & search state (preserved across tab switches)
+  todaySearch: "",
+  timelineMobileView: "timeline",
+  timelineQueueType: "tasks",
+  timelineQueueFilter: "all",
+  timelineRoutineFilter: "all",
+  timelineQueueSearch: "",
+  tasksGoalFilter: "all",
+  tasksPriorityFilter: "all",
+  tasksSortBy: "default",
+  tasksSearch: "",
+  routinesFilter: "active_paused",
+  routinesSearch: "",
+  notesSearch: "",
+  notesFilterMode: "all",
+  tabScrollPositions: {},
+
   setActiveTab: (activeTab) => set({ activeTab }),
   setSelectedDate: (date) => set({ selectedDate: date }),
   setViewMode: (viewMode) => set({ viewMode }),
@@ -24,6 +41,33 @@ export const usePlannerStore = create((set) => ({
   setSelectedNoteId: (selectedNoteId) => set({ selectedNoteId }),
   setTaskFilter: (taskFilter) => set({ taskFilter }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
+
+  setTodaySearch: (todaySearch) => set({ todaySearch }),
+  setTimelineMobileView: (timelineMobileView) => set({ timelineMobileView }),
+  setTimelineQueueType: (timelineQueueType) => set({ timelineQueueType }),
+  setTimelineQueueFilter: (timelineQueueFilter) => set({ timelineQueueFilter }),
+  setTimelineRoutineFilter: (timelineRoutineFilter) => set({ timelineRoutineFilter }),
+  setTimelineQueueSearch: (timelineQueueSearch) => set({ timelineQueueSearch }),
+  setTasksGoalFilter: (tasksGoalFilter) => set({ tasksGoalFilter }),
+  setTasksPriorityFilter: (tasksPriorityFilter) => set({ tasksPriorityFilter }),
+  setTasksSortBy: (tasksSortBy) => set({ tasksSortBy }),
+  setTasksSearch: (tasksSearch) => set({ tasksSearch }),
+  setRoutinesFilter: (routinesFilter) => set({ routinesFilter }),
+  setRoutinesSearch: (routinesSearch) => set({ routinesSearch }),
+  setNotesSearch: (notesSearch) => set({ notesSearch }),
+  setNotesFilterMode: (notesFilterMode) => set({ notesFilterMode }),
+  setTabScrollPosition: (tab, scrollTop) =>
+    set((state) => {
+      const nextVal = Math.max(0, Number(scrollTop) || 0);
+      if (state.tabScrollPositions[tab] === nextVal) return state;
+      return {
+        tabScrollPositions: {
+          ...state.tabScrollPositions,
+          [tab]: nextVal,
+        },
+      };
+    }),
+
   reset: () =>
     set({
       activeTab: "today",
@@ -34,5 +78,20 @@ export const usePlannerStore = create((set) => ({
       selectedNoteId: null,
       taskFilter: "all",
       searchQuery: "",
+      todaySearch: "",
+      timelineMobileView: "timeline",
+      timelineQueueType: "tasks",
+      timelineQueueFilter: "all",
+      timelineRoutineFilter: "all",
+      timelineQueueSearch: "",
+      tasksGoalFilter: "all",
+      tasksPriorityFilter: "all",
+      tasksSortBy: "default",
+      tasksSearch: "",
+      routinesFilter: "active_paused",
+      routinesSearch: "",
+      notesSearch: "",
+      notesFilterMode: "all",
+      tabScrollPositions: {},
     }),
 }));

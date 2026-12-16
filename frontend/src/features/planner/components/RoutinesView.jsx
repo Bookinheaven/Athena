@@ -22,6 +22,10 @@ import { useRoutinesData } from "../hooks/useRoutinesData.js";
 export default function RoutinesView({
   goals = [],
   onOpenCreateRoutineFromHeader = null,
+  activeFilter: controlledFilter,
+  onActiveFilterChange,
+  searchQuery: controlledSearch,
+  onSearchQueryChange,
 }) {
   const {
     routines,
@@ -46,7 +50,12 @@ export default function RoutinesView({
     toggleRoutineStatus,
     archiveRoutine,
     confirmDeleteRoutine,
-  } = useRoutinesData();
+  } = useRoutinesData({
+    activeFilter: controlledFilter,
+    onActiveFilterChange,
+    searchQuery: controlledSearch,
+    onSearchQueryChange,
+  });
 
   const goalsById = useMemo(() => {
     const map = new Map();

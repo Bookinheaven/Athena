@@ -1,6 +1,10 @@
 import { useState, useCallback, useMemo } from "react";
 import { usePlannerStore } from "../../../stores/plannerStore.js";
 import { useTimelineData, START_HOUR, END_HOUR } from "../hooks/useTimelineData.js";
+import {
+  buildExcludedDecomposedParentIds,
+  isActionableTimelineBacklogTask,
+} from "../utils/taskHierarchy.js";
 import TimelineHeader from "./TimelineHeader.jsx";
 import TimelineGrid from "./TimelineGrid.jsx";
 import UnscheduledTasks from "./UnscheduledTasks.jsx";
@@ -56,6 +60,63 @@ export function hasTimelineOverlap(blocks = [], startTime, endTime) {
   });
 }
 
+export function validateSlotSelection({
+  selectedDate,
+  timeInput,
+  durationMinutes,
+  blocks = [],
+}) {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(timeInput || "").trim());
+  if (!match) {
+    return {
+      valid: false,
+      reason: "time",
+      message: "Enter a valid start time.",
+    };
+  }
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  const startMinutes = h * 60 + m;
+  const minStart = START_HOUR * 60;
+  const maxEnd = END_HOUR * 60;
+
+  if (h < 0 || h > 23 || m < 0 || m > 59 || startMinutes < minStart) {
+    return {
+      valid: false,
+      reason: "boundary",
+      message: `Start time must be at or after ${String(START_HOUR).padStart(2, "0")}:00.`,
+    };
+  }
+
+  const safeDuration = Number(durationMinutes);
+  if (!Number.isFinite(safeDuration) || safeDuration < 15 || safeDuration > 480) {
+    return {
+      valid: false,
+      reason: "duration",
+      message: "Duration must be between 15 and 480 minutes.",
+    };
+  }
+
+  if (startMinutes + safeDuration > maxEnd) {
+    return {
+      valid: false,
+      reason: "boundary",
+      message: "Selected block extends past 12:00 AM timeline boundary.",
+    };
+  }
+
+  const range = buildSlotRange(selectedDate, timeInput, safeDuration);
+  if (hasTimelineOverlap(blocks, range.startTime, range.endTime)) {
+    return {
+      valid: false,
+      reason: "overlap",
+      message: "This time overlaps an existing scheduled block.",
+    };
+  }
+
+  return { valid: true, reason: null, message: "", range };
+}
+
 export function shouldDisplayCapacityBanner(capacityAlert) {
   return Boolean(capacityAlert?.isOverloaded && !capacityAlert?.isSuppressed);
 }
@@ -64,10 +125,20 @@ export default function TimelineView({
   tasks = [],
   goals = [],
   onOpenCreateTask,
+  onCreateTask,
 }) {
   const selectedDate = usePlannerStore((state) => state.selectedDate);
   const setSelectedDate = usePlannerStore((state) => state.setSelectedDate);
-  const [mobileView, setMobileView] = useState("timeline"); // 'timeline' | 'tasks'
+  const mobileView = usePlannerStore((state) => state.timelineMobileView);
+  const setMobileView = usePlannerStore((state) => state.setTimelineMobileView);
+  const queueType = usePlannerStore((state) => state.timelineQueueType);
+  const setQueueType = usePlannerStore((state) => state.setTimelineQueueType);
+  const queueFilterMode = usePlannerStore((state) => state.timelineQueueFilter);
+  const setQueueFilterMode = usePlannerStore((state) => state.setTimelineQueueFilter);
+  const routineFilterMode = usePlannerStore((state) => state.timelineRoutineFilter);
+  const setRoutineFilterMode = usePlannerStore((state) => state.setTimelineRoutineFilter);
+  const queueSearchQuery = usePlannerStore((state) => state.timelineQueueSearch);
+  const setQueueSearchQuery = usePlannerStore((state) => state.setTimelineQueueSearch);
 
   const {
     blocks,
@@ -148,65 +219,155 @@ export default function TimelineView({
   );
 
   const [slotDialogOpen, setSlotDialogOpen] = useState(false);
-  const [slotKind, setSlotKind] = useState("task"); // 'task' | 'routine'
+  const [slotKind, setSlotKind] = useState("task"); // 'task' | 'routine' | 'new_task'
   const [slotTimeInput, setSlotTimeInput] = useState("09:00");
   const [slotDuration, setSlotDuration] = useState(60);
   const [slotTargetId, setSlotTargetId] = useState("");
+  const [slotNewTaskTitle, setSlotNewTaskTitle] = useState("");
+  const [slotNewTaskPriority, setSlotNewTaskPriority] = useState("medium");
+  const [slotError, setSlotError] = useState("");
   const [slotSubmitting, setSlotSubmitting] = useState(false);
+
+  const excludedParentIds = useMemo(
+    () => buildExcludedDecomposedParentIds(tasks),
+    [tasks]
+  );
+
+  const scheduledTaskIds = useMemo(() => {
+    const set = new Set();
+    for (const b of blocks) {
+      const id = b.taskId?._id || b.taskId?.id || b.taskId;
+      if (id) set.add(String(id));
+    }
+    return set;
+  }, [blocks]);
+
+  const scheduledRoutineIds = useMemo(() => {
+    const set = new Set();
+    for (const b of blocks) {
+      const id = b.routineOccurrenceId || b.routineOccurrence?._id || b.routineOccurrence?.id;
+      if (id) set.add(String(id));
+    }
+    return set;
+  }, [blocks]);
 
   const actionableSlotTasks = useMemo(() => {
     return tasks.filter((t) => {
-      if (t.status === "completed" || t.status === "cancelled") return false;
+      if (!isActionableTimelineBacklogTask(t, excludedParentIds)) return false;
       const tId = (t._id || t.id)?.toString();
-      return !blocks.some((b) => (b.taskId?._id || b.taskId)?.toString() === tId);
+      return Boolean(tId && !scheduledTaskIds.has(tId));
     });
-  }, [tasks, blocks]);
+  }, [tasks, excludedParentIds, scheduledTaskIds]);
 
   const actionableSlotRoutines = useMemo(() => {
     return routineOccurrences.filter((r) => {
       if (r.status === "completed" || r.status === "skipped") return false;
       const rId = (r._id || r.id)?.toString();
-      return !blocks.some(
-        (b) => (b.routineOccurrenceId || b.routineOccurrence?._id || b.routineOccurrence?.id)?.toString() === rId
-      );
+      return Boolean(rId && !scheduledRoutineIds.has(rId));
     });
-  }, [routineOccurrences, blocks]);
+  }, [routineOccurrences, scheduledRoutineIds]);
 
   // Open contextual Schedule Slot Dialog on empty timeline slot click (no automatic scheduling!)
   const handleEmptySlotClick = useCallback(
     (snappedMinutes) => {
       setSlotTimeInput(formatMinutesAsTimeInput(snappedMinutes));
       setSlotDuration(60);
+      setSlotNewTaskTitle("");
+      setSlotNewTaskPriority("medium");
+      setSlotError("");
       if (actionableSlotTasks.length > 0) {
         setSlotKind("task");
         setSlotTargetId((actionableSlotTasks[0]._id || actionableSlotTasks[0].id)?.toString() || "");
       } else if (actionableSlotRoutines.length > 0) {
         setSlotKind("routine");
         setSlotTargetId((actionableSlotRoutines[0]._id || actionableSlotRoutines[0].id)?.toString() || "");
+      } else if (onCreateTask) {
+        setSlotKind("new_task");
+        setSlotTargetId("");
       } else {
         setSlotKind("task");
         setSlotTargetId("");
       }
       setSlotDialogOpen(true);
     },
-    [actionableSlotTasks, actionableSlotRoutines]
+    [actionableSlotTasks, actionableSlotRoutines, onCreateTask]
   );
 
-  const slotCandidateRange = useMemo(
-    () => buildSlotRange(selectedDate, slotTimeInput, slotDuration),
-    [selectedDate, slotTimeInput, slotDuration]
+  const slotValidation = useMemo(
+    () =>
+      validateSlotSelection({
+        selectedDate,
+        timeInput: slotTimeInput,
+        durationMinutes: slotDuration,
+        blocks,
+      }),
+    [selectedDate, slotTimeInput, slotDuration, blocks]
   );
 
-  const slotHasOverlap = useMemo(
-    () => hasTimelineOverlap(blocks, slotCandidateRange.startTime, slotCandidateRange.endTime),
-    [blocks, slotCandidateRange]
+  const slotCandidateRange =
+    slotValidation.range || buildSlotRange(selectedDate, slotTimeInput, slotDuration);
+  const slotHasOverlap = slotValidation.reason === "overlap";
+
+  const handleSlotDialogOpenChange = useCallback(
+    (nextOpen) => {
+      setSlotDialogOpen(nextOpen);
+      if (!nextOpen) {
+        setSlotNewTaskTitle("");
+        setSlotError("");
+      }
+    },
+    []
   );
 
   const handleConfirmSlotSchedule = useCallback(
     async (e) => {
       e.preventDefault();
-      if (!slotTargetId || slotSubmitting) return;
+      if (slotSubmitting || !slotValidation.valid) return;
+
+      if (slotKind === "new_task") {
+        const cleanTitle = slotNewTaskTitle.trim();
+        if (!cleanTitle) {
+          setSlotError("Enter a task title to schedule.");
+          return;
+        }
+        if (!onCreateTask) {
+          setSlotError("Task creation is unavailable right now.");
+          return;
+        }
+        setSlotSubmitting(true);
+        setSlotError("");
+        try {
+          const saveRes = await onCreateTask({
+            title: cleanTitle,
+            priority: slotNewTaskPriority,
+            plannedDate: selectedDate,
+          });
+          const createdTaskId = saveRes?.task?._id || saveRes?.task?.id;
+          if (!createdTaskId) {
+            setSlotError("Could not resolve newly created task.");
+            return;
+          }
+          const createdBlock = await createBlock({
+            taskId: createdTaskId,
+            startTime: slotCandidateRange.startTime,
+            endTime: slotCandidateRange.endTime,
+            date: selectedDate,
+          });
+          if (createdBlock) {
+            setSlotDialogOpen(false);
+            setSlotNewTaskTitle("");
+          }
+        } catch (err) {
+          setSlotError(err?.message || "Failed to create and schedule task.");
+        } finally {
+          setSlotSubmitting(false);
+        }
+        return;
+      }
+
+      if (!slotTargetId) return;
       setSlotSubmitting(true);
+      setSlotError("");
       try {
         const created = await createBlock({
           ...(slotKind === "routine"
@@ -223,7 +384,18 @@ export default function TimelineView({
         setSlotSubmitting(false);
       }
     },
-    [slotTargetId, slotSubmitting, slotKind, slotCandidateRange, selectedDate, createBlock]
+    [
+      slotSubmitting,
+      slotValidation.valid,
+      slotKind,
+      slotNewTaskTitle,
+      slotNewTaskPriority,
+      onCreateTask,
+      selectedDate,
+      slotCandidateRange,
+      slotTargetId,
+      createBlock,
+    ]
   );
 
   return (
@@ -362,44 +534,68 @@ export default function TimelineView({
               onScheduleTask={handleQuickSchedule}
               onScheduleRoutine={handleQuickScheduleRoutine}
               onOpenCreateTask={onOpenCreateTask}
+              queueType={queueType}
+              onQueueTypeChange={setQueueType}
+              filterMode={queueFilterMode}
+              onFilterModeChange={setQueueFilterMode}
+              routineFilterMode={routineFilterMode}
+              onRoutineFilterModeChange={setRoutineFilterMode}
+              searchQuery={queueSearchQuery}
+              onSearchQueryChange={setQueueSearchQuery}
             />
           </div>
         </div>
       )}
       {/* Contextual Schedule Slot Dialog */}
-      <Dialog open={slotDialogOpen} onOpenChange={setSlotDialogOpen}>
+      <Dialog open={slotDialogOpen} onOpenChange={handleSlotDialogOpenChange}>
         <DialogContent className="sm:max-w-md bg-card border-border rounded-2xl">
           <DialogHeader className="text-left">
             <DialogTitle className="text-base font-semibold text-foreground">
               Schedule Time Block
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Choose an active task or routine and confirm the start time and duration.
+              Schedule an existing task, routine, or create a new task block at your selected time.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleConfirmSlotSchedule} className="space-y-4">
-            {actionableSlotRoutines.length > 0 && (
-              <div className="flex items-center gap-1 p-0.5 bg-secondary/60 rounded-xl border border-border/40">
+            <div className="flex items-center gap-1 p-0.5 bg-secondary/60 rounded-xl border border-border/40">
+              <Button
+                type="button"
+                size="sm"
+                variant={slotKind === "task" ? "secondary" : "ghost"}
+                onClick={() => {
+                  setSlotKind("task");
+                  setSlotError("");
+                  const first = actionableSlotTasks[0];
+                  setSlotTargetId(first ? String(first._id || first.id) : "");
+                }}
+                className="flex-1 h-7 rounded-lg text-xs"
+              >
+                Existing ({actionableSlotTasks.length})
+              </Button>
+              {onCreateTask && (
                 <Button
                   type="button"
                   size="sm"
-                  variant={slotKind === "task" ? "secondary" : "ghost"}
+                  variant={slotKind === "new_task" ? "secondary" : "ghost"}
                   onClick={() => {
-                    setSlotKind("task");
-                    const first = actionableSlotTasks[0];
-                    setSlotTargetId(first ? String(first._id || first.id) : "");
+                    setSlotKind("new_task");
+                    setSlotError("");
                   }}
-                  className="flex-1 h-7 rounded-lg text-xs"
+                  className="flex-1 h-7 rounded-lg text-xs gap-1"
                 >
-                  Existing Task ({actionableSlotTasks.length})
+                  <Plus className="w-3 h-3" /> New Task
                 </Button>
+              )}
+              {actionableSlotRoutines.length > 0 && (
                 <Button
                   type="button"
                   size="sm"
                   variant={slotKind === "routine" ? "secondary" : "ghost"}
                   onClick={() => {
                     setSlotKind("routine");
+                    setSlotError("");
                     const first = actionableSlotRoutines[0];
                     setSlotTargetId(first ? String(first._id || first.id) : "");
                   }}
@@ -407,65 +603,116 @@ export default function TimelineView({
                 >
                   Routine ({actionableSlotRoutines.length})
                 </Button>
-              </div>
-            )}
-
-            {/* Target Item Select */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {slotKind === "routine" ? "Routine" : "Task"}
-              </label>
-              {(slotKind === "routine" ? actionableSlotRoutines : actionableSlotTasks).length > 0 ? (
-                <Select value={slotTargetId} onValueChange={setSlotTargetId}>
-                  <SelectTrigger aria-label="Select item to schedule" className="w-full h-9 rounded-xl text-xs">
-                    <SelectValue>
-                      <span className="truncate">
-                        {slotKind === "routine"
-                          ? actionableSlotRoutines.find((r) => String(r._id || r.id) === slotTargetId)?.snapshotTitle ||
-                            actionableSlotRoutines.find((r) => String(r._id || r.id) === slotTargetId)?.title ||
-                            "Select a routine"
-                          : actionableSlotTasks.find((t) => String(t._id || t.id) === slotTargetId)?.title ||
-                            "Select a task"}
-                      </span>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent align="start" className="max-h-60 text-xs">
-                    {(slotKind === "routine" ? actionableSlotRoutines : actionableSlotTasks).map((item) => {
-                      const id = String(item._id || item.id);
-                      const label =
-                        slotKind === "routine"
-                          ? item.snapshotTitle || item.titleSnapshot || item.title || "Routine"
-                          : item.title;
-                      return (
-                        <SelectItem key={id} value={id} className="text-xs">
-                          {label}
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <div className="flex items-center justify-between gap-2 p-3 rounded-xl border border-dashed border-border bg-muted/20">
-                  <span className="text-xs text-muted-foreground">
-                    No unscheduled {slotKind === "routine" ? "routines" : "active tasks"} left.
-                  </span>
-                  {onOpenCreateTask && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => {
-                        setSlotDialogOpen(false);
-                        onOpenCreateTask();
-                      }}
-                      className="rounded-lg text-xs gap-1"
-                    >
-                      <Plus className="w-3 h-3" /> New Task
-                    </Button>
-                  )}
-                </div>
               )}
             </div>
+
+            {slotKind === "new_task" ? (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    New Task Title
+                  </label>
+                  <Input
+                    type="text"
+                    aria-label="New task title"
+                    value={slotNewTaskTitle}
+                    onChange={(e) => {
+                      setSlotNewTaskTitle(e.target.value);
+                      if (slotError) setSlotError("");
+                    }}
+                    placeholder="What will you focus on in this block?"
+                    className="h-9 rounded-xl text-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Priority
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {["low", "medium", "high"].map((prio) => (
+                      <Button
+                        key={prio}
+                        type="button"
+                        size="xs"
+                        variant={slotNewTaskPriority === prio ? "default" : "outline"}
+                        onClick={() => setSlotNewTaskPriority(prio)}
+                        className="flex-1 h-7 rounded-lg text-xs capitalize"
+                      >
+                        {prio}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  {slotKind === "routine" ? "Routine" : "Task"}
+                </label>
+                {(slotKind === "routine" ? actionableSlotRoutines : actionableSlotTasks).length > 0 ? (
+                  <Select value={slotTargetId} onValueChange={setSlotTargetId}>
+                    <SelectTrigger aria-label="Select item to schedule" className="w-full h-9 rounded-xl text-xs">
+                      <SelectValue>
+                        <span className="truncate">
+                          {slotKind === "routine"
+                            ? actionableSlotRoutines.find((r) => String(r._id || r.id) === slotTargetId)?.snapshotTitle ||
+                              actionableSlotRoutines.find((r) => String(r._id || r.id) === slotTargetId)?.title ||
+                              "Select a routine"
+                            : actionableSlotTasks.find((t) => String(t._id || t.id) === slotTargetId)?.title ||
+                              "Select a task"}
+                        </span>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="start" className="max-h-60 text-xs">
+                      {(slotKind === "routine" ? actionableSlotRoutines : actionableSlotTasks).map((item) => {
+                        const id = String(item._id || item.id);
+                        const label =
+                          slotKind === "routine"
+                            ? item.snapshotTitle || item.titleSnapshot || item.title || "Routine"
+                            : item.title;
+                        return (
+                          <SelectItem key={id} value={id} className="text-xs">
+                            {label}
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 p-3 rounded-xl border border-dashed border-border bg-muted/20">
+                    <span className="text-xs text-muted-foreground">
+                      No unscheduled {slotKind === "routine" ? "routines" : "active tasks"} left.
+                    </span>
+                    {onCreateTask ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setSlotKind("new_task")}
+                        className="rounded-lg text-xs gap-1"
+                      >
+                        <Plus className="w-3 h-3" /> New Task
+                      </Button>
+                    ) : (
+                      onOpenCreateTask && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => {
+                            setSlotDialogOpen(false);
+                            onOpenCreateTask();
+                          }}
+                          className="rounded-lg text-xs gap-1"
+                        >
+                          <Plus className="w-3 h-3" /> New Task
+                        </Button>
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Start Time & Duration */}
             <div className="grid grid-cols-2 gap-3">
@@ -507,18 +754,22 @@ export default function TimelineView({
               </div>
             </div>
 
-            {slotHasOverlap && (
+            {(!slotValidation.valid || slotError) && (
               <div
-                role="status"
-                className="flex items-center gap-2 px-3 py-2 rounded-xl border border-warning/30 bg-warning/10 text-xs text-warning"
+                role="alert"
+                className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs ${
+                  slotHasOverlap
+                    ? "border-warning/30 bg-warning/10 text-warning"
+                    : "border-destructive/30 bg-destructive/10 text-destructive"
+                }`}
               >
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>This time overlaps an existing scheduled block.</span>
+                <span>{slotError || slotValidation.message}</span>
               </div>
             )}
 
             <DialogFooter className="gap-2 pt-2">
-              {onOpenCreateTask && actionableSlotTasks.length > 0 && (
+              {onOpenCreateTask && slotKind !== "new_task" && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -529,14 +780,14 @@ export default function TimelineView({
                   }}
                   className="mr-auto text-xs text-muted-foreground hover:text-foreground gap-1"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Create new task
+                  <Plus className="w-3.5 h-3.5" /> Full task form
                 </Button>
               )}
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setSlotDialogOpen(false)}
+                onClick={() => handleSlotDialogOpenChange(false)}
                 className="rounded-xl text-xs"
               >
                 Cancel
@@ -544,10 +795,18 @@ export default function TimelineView({
               <Button
                 type="submit"
                 size="sm"
-                disabled={!slotTargetId || slotSubmitting}
+                disabled={
+                  !slotValidation.valid ||
+                  slotSubmitting ||
+                  (slotKind === "new_task" ? !slotNewTaskTitle.trim() : !slotTargetId)
+                }
                 className="rounded-xl text-xs font-semibold"
               >
-                {slotSubmitting ? "Scheduling..." : "Schedule Block"}
+                {slotSubmitting
+                  ? "Scheduling..."
+                  : slotKind === "new_task"
+                    ? "Create & Schedule"
+                    : "Schedule Block"}
               </Button>
             </DialogFooter>
           </form>

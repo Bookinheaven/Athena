@@ -31,9 +31,18 @@ export default function NotesView({
   onUpdateNote,
   onDeleteNote,
   onOpenCreateNote,
+  searchQuery: controlledSearch,
+  onSearchChange,
+  filterMode: controlledFilterMode,
+  onFilterModeChange,
 }) {
-  const [search, setSearch] = useState("");
-  const [filterMode, setFilterMode] = useState("all"); // 'all' | 'pinned'
+  const [localSearch, setLocalSearch] = useState("");
+  const [localFilterMode, setLocalFilterMode] = useState("all"); // 'all' | 'pinned'
+  const search = controlledSearch !== undefined ? controlledSearch : localSearch;
+  const setSearch = onSearchChange || setLocalSearch;
+  const filterMode =
+    controlledFilterMode !== undefined ? controlledFilterMode : localFilterMode;
+  const setFilterMode = onFilterModeChange || setLocalFilterMode;
   const noteIndexCacheRef = useRef(new Map());
 
   const noteIndex = useMemo(

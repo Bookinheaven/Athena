@@ -34,8 +34,14 @@ export default function TodayPlanView({
   onEditTask,
   onDeleteTask,
   onOpenCreateTask,
+  unplannedSearch: controlledSearch,
+  onUnplannedSearchChange,
 }) {
-  const [unplannedSearch, setUnplannedSearch] = useState("");
+  const [localUnplannedSearch, setLocalUnplannedSearch] = useState("");
+  const unplannedSearch =
+    controlledSearch !== undefined ? controlledSearch : localUnplannedSearch;
+  const setUnplannedSearch =
+    onUnplannedSearchChange || setLocalUnplannedSearch;
 
   const taskMap = useMemo(() => buildTaskMap(tasks), [tasks]);
   const excludedParentIds = useMemo(

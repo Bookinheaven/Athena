@@ -22,19 +22,96 @@ import {
   AlertCircle,
   Tag,
   Target,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 import { Separator } from "@/components/ui/separator.jsx";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select.jsx";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu.jsx";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
 
-const UNLINKED_OPTION = "__none__";
+function ContextLinkMenu({
+  label,
+  sectionTitle,
+  emptyLabel,
+  selectedId,
+  selectedTitle,
+  items,
+  icon,
+  menuWidthClass = "w-64",
+  triggerMaxWidthClass = "max-w-[210px]",
+  onSelect,
+}) {
+  const Icon = icon;
+  const isSelected = Boolean(selectedId);
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={label}
+        title={selectedTitle || emptyLabel}
+        className={`flex items-center gap-1.5 h-8 px-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer select-none ${triggerMaxWidthClass} ${
+          isSelected
+            ? "bg-primary/10 border-primary/30 text-primary font-semibold hover:bg-primary/15"
+            : "bg-card border-border text-foreground hover:bg-secondary/60"
+        }`}
+      >
+        <Icon className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">{selectedTitle || emptyLabel}</span>
+        <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className={`${menuWidthClass} p-1.5 bg-popover/95 backdrop-blur-xl border border-border/80 shadow-xl rounded-2xl`}
+      >
+        <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          {sectionTitle}
+        </div>
+        <DropdownMenuItem
+          onClick={() => onSelect("")}
+          className={`flex items-center justify-between px-2.5 py-1.5 text-xs rounded-xl cursor-pointer ${
+            !isSelected
+              ? "bg-accent font-semibold text-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <span>{emptyLabel}</span>
+          {!isSelected && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+        </DropdownMenuItem>
+        {items.length > 0 && (
+          <>
+            <DropdownMenuSeparator className="my-1 border-border/40" />
+            <div className="max-h-56 overflow-y-auto custom-scrollbar space-y-0.5">
+              {items.map((item) => {
+                const itemId = String(item._id || item.id);
+                const active = String(selectedId || "") === itemId;
+                return (
+                  <DropdownMenuItem
+                    key={itemId}
+                    onClick={() => onSelect(itemId)}
+                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs rounded-xl cursor-pointer ${
+                      active
+                        ? "bg-accent font-semibold text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <span className="truncate">{item.title}</span>
+                    {active && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                  </DropdownMenuItem>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 const EditorToolbar = ({ editor }) => {
   if (!editor) return null;
@@ -402,10 +479,10 @@ export default function NoteEditor({
             onClick={handlePinToggle}
             aria-pressed={Boolean(note.pinned)}
             aria-label={note.pinned ? "Unpin note" : "Pin note"}
-            className={`h-7 px-2.5 rounded-lg text-xs font-medium gap-1.5 ${
+            className={`h-8 px-2.5 rounded-xl text-xs font-medium gap-1.5 ${
               note.pinned
                 ? "bg-primary/10 text-primary border-primary/25 hover:bg-primary/15"
-                : "text-muted-foreground hover:text-foreground"
+                : "bg-card border-border text-foreground hover:bg-secondary/60"
             }`}
             title={note.pinned ? "Unpin note" : "Pin note to top"}
           >
@@ -413,73 +490,33 @@ export default function NoteEditor({
             <span>{note.pinned ? "Pinned" : "Pin"}</span>
           </Button>
 
-          {/* Interactive Goal Link (shadcn Select) */}
-          <Select
-            value={currentGoalId ? String(currentGoalId) : UNLINKED_OPTION}
-            onValueChange={(next) =>
-              handleGoalLinkChange(next === UNLINKED_OPTION ? "" : next)
-            }
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label="Linked goal"
-              className="h-7 rounded-lg border-border/70 bg-background/60 px-2.5 text-xs font-medium max-w-[195px]"
-            >
-              <Target className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
-              <SelectValue>
-                <span className="truncate">
-                  {selectedGoal ? selectedGoal.title : "No goal"}
-                </span>
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent align="start" className="w-64 min-w-(--anchor-width) max-h-60 text-xs">
-              <SelectItem value={UNLINKED_OPTION} className="text-xs">
-                No goal
-              </SelectItem>
-              {goals.map((g) => {
-                const gId = String(g._id || g.id);
-                return (
-                  <SelectItem key={gId} value={gId} className="text-xs">
-                    {g.title}
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
+          {/* Interactive Goal Link (modern DropdownMenu matching Tasks Filter/Sort) */}
+          <ContextLinkMenu
+            label="Linked goal"
+            sectionTitle="Link Goal"
+            emptyLabel="No goal"
+            selectedId={currentGoalId ? String(currentGoalId) : ""}
+            selectedTitle={selectedGoal ? selectedGoal.title : ""}
+            items={goals}
+            icon={Target}
+            menuWidthClass="w-64"
+            triggerMaxWidthClass="max-w-[195px]"
+            onSelect={handleGoalLinkChange}
+          />
 
-          {/* Interactive Task Link (shadcn Select) */}
-          <Select
-            value={currentTaskId ? String(currentTaskId) : UNLINKED_OPTION}
-            onValueChange={(next) =>
-              handleTaskLinkChange(next === UNLINKED_OPTION ? "" : next)
-            }
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label="Linked task"
-              className="h-7 rounded-lg border-border/70 bg-background/60 px-2.5 text-xs font-medium max-w-[230px]"
-            >
-              <Tag className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
-              <SelectValue>
-                <span className="truncate">
-                  {selectedTask ? selectedTask.title : "No task"}
-                </span>
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent align="start" className="w-72 min-w-(--anchor-width) max-h-60 text-xs">
-              <SelectItem value={UNLINKED_OPTION} className="text-xs">
-                No task
-              </SelectItem>
-              {tasks.map((t) => {
-                const tId = String(t._id || t.id);
-                return (
-                  <SelectItem key={tId} value={tId} className="text-xs">
-                    {t.title}
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
+          {/* Interactive Task Link (modern DropdownMenu matching Tasks Filter/Sort) */}
+          <ContextLinkMenu
+            label="Linked task"
+            sectionTitle="Link Task"
+            emptyLabel="No task"
+            selectedId={currentTaskId ? String(currentTaskId) : ""}
+            selectedTitle={selectedTask ? selectedTask.title : ""}
+            items={tasks}
+            icon={Tag}
+            menuWidthClass="w-72"
+            triggerMaxWidthClass="max-w-[230px]"
+            onSelect={handleTaskLinkChange}
+          />
         </div>
 
         {/* Save Status & Actions */}

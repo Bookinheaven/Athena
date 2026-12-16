@@ -77,12 +77,36 @@ export default function TasksView({
   onReparentTask,
   onOpenCreateTask,
   onBatchUpdateTasks,
+  filter: controlledFilter,
+  onFilterChange,
+  goalFilter: controlledGoalFilter,
+  onGoalFilterChange,
+  priorityFilter: controlledPriorityFilter,
+  onPriorityFilterChange,
+  sortBy: controlledSortBy,
+  onSortByChange,
+  search: controlledSearch,
+  onSearchChange,
 }) {
-  const [filter, setFilter] = useState("all");
-  const [goalFilter, setGoalFilter] = useState("all");
-  const [priorityFilter, setPriorityFilter] = useState("all");
-  const [sortBy, setSortBy] = useState("default");
-  const [search, setSearch] = useState("");
+  const [localFilter, setLocalFilter] = useState("all");
+  const [localGoalFilter, setLocalGoalFilter] = useState("all");
+  const [localPriorityFilter, setLocalPriorityFilter] = useState("all");
+  const [localSortBy, setLocalSortBy] = useState("default");
+  const [localSearch, setLocalSearch] = useState("");
+  const filter = controlledFilter !== undefined ? controlledFilter : localFilter;
+  const setFilter = onFilterChange || setLocalFilter;
+  const goalFilter =
+    controlledGoalFilter !== undefined ? controlledGoalFilter : localGoalFilter;
+  const setGoalFilter = onGoalFilterChange || setLocalGoalFilter;
+  const priorityFilter =
+    controlledPriorityFilter !== undefined
+      ? controlledPriorityFilter
+      : localPriorityFilter;
+  const setPriorityFilter = onPriorityFilterChange || setLocalPriorityFilter;
+  const sortBy = controlledSortBy !== undefined ? controlledSortBy : localSortBy;
+  const setSortBy = onSortByChange || setLocalSortBy;
+  const search = controlledSearch !== undefined ? controlledSearch : localSearch;
+  const setSearch = onSearchChange || setLocalSearch;
   const [taskBlocks, setTaskBlocks] = useState([]);
   const [selectedBatchIds, setSelectedBatchIds] = useState(new Set());
   const [isSelectionMode, setIsSelectionMode] = useState(false);

@@ -2,9 +2,16 @@ import { useState, useRef, useMemo, useEffect } from "react";
 import { Plus } from "lucide-react";
 import ScheduleBlockItem from "./ScheduleBlockItem.jsx";
 import { START_HOUR, END_HOUR, TOTAL_MINUTES } from "../hooks/useTimelineData.js";
+import { getTodayProductDate } from "@/utils/dateUtils.js";
 
 const HOURS = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => START_HOUR + i);
 const HOUR_HEIGHT_PX = 72;
+
+function getCurrentTimelineMinute() {
+  const now = new Date();
+  const mins = now.getHours() * 60 + now.getMinutes() - START_HOUR * 60;
+  return mins >= 0 && mins <= TOTAL_MINUTES ? mins : null;
+}
 
 export default function TimelineGrid({
   blocks = [],
@@ -18,12 +25,11 @@ export default function TimelineGrid({
   const gridRef = useRef(null);
   const scrollContainerRef = useRef(null);
   const [dragPreview, setDragPreview] = useState(null);
-  const [nowMinute, setNowMinute] = useState(null);
+  const [nowMinute, setNowMinute] = useState(getCurrentTimelineMinute);
 
-  // Check if viewing today to render current time line
+  // Check if viewing today in user's local timezone to render current time line
   const isToday = useMemo(() => {
-    const today = new Date().toISOString().split("T")[0];
-    return selectedDate === today;
+    return selectedDate === getTodayProductDate();
   }, [selectedDate]);
 
   // Initial scroll to current time or morning on mount
@@ -39,9 +45,7 @@ export default function TimelineGrid({
 
   useEffect(() => {
     const updateCurrentTime = () => {
-      const now = new Date();
-      const mins = now.getHours() * 60 + now.getMinutes() - START_HOUR * 60;
-      setNowMinute(mins >= 0 && mins <= TOTAL_MINUTES ? mins : null);
+      setNowMinute(getCurrentTimelineMinute());
     };
     updateCurrentTime();
     const interval = setInterval(updateCurrentTime, 60000);
@@ -236,6 +240,7 @@ export default function TimelineGrid({
   const handleGridClick = (e) => {
     if (!gridRef.current) return;
     const rect = gridRef.current.getBoundingClientRect();
+    if (!rect || rect.height <= 0) return;
     const offsetY = e.clientY - rect.top;
     const ratio = Math.max(0, Math.min(1, offsetY / rect.height));
     const rawMinutes = Math.round(ratio * TOTAL_MINUTES) + START_HOUR * 60;
@@ -243,6 +248,16 @@ export default function TimelineGrid({
 
     if (onEmptySlotClick) {
       onEmptySlotClick(snappedMinutes);
+    }
+  };
+
+  const handleGridKeyDown = (e) => {
+    if (e.target !== gridRef.current) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (onEmptySlotClick) {
+        onEmptySlotClick(Math.max(START_HOUR * 60, 9 * 60));
+      }
     }
   };
 
@@ -291,11 +306,15 @@ export default function TimelineGrid({
           {/* Right Column: Interactive Grid Container */}
           <div
             ref={gridRef}
+            role="region"
+            tabIndex={0}
+            aria-label="Timeline schedule grid. Click a time slot or press Enter to schedule."
             onClick={handleGridClick}
+            onKeyDown={handleGridKeyDown}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className="timeline-grid-container flex-1 relative border-l border-border/70 h-full cursor-pointer select-none"
+            className="timeline-grid-container flex-1 relative border-l border-border/70 h-full cursor-pointer select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/40 rounded-r-xl"
           >
             {/* Hour grid lines & 30-minute dashed guides */}
             {HOURS.map((hour, idx) => (
@@ -313,11 +332,12 @@ export default function TimelineGrid({
               </div>
             ))}
 
-            {/* Current time indicator line (kept beneath hovered/active blocks) */}
+            {/* Current time indicator line (kept underneath all schedule blocks) */}
             {isToday && nowMinute !== null && (
               <div
+                data-testid="timeline-now-indicator"
                 style={{ top: `${(nowMinute / TOTAL_MINUTES) * 100}%` }}
-                className="absolute left-0 right-0 z-10 flex items-center pointer-events-none"
+                className="absolute left-0 right-0 z-[5] flex items-center pointer-events-none"
               >
                 <div className="w-2.5 h-2.5 rounded-full bg-primary -ml-1.25 shadow-xs motion-safe:animate-pulse" />
                 <div className="flex-1 border-t-2 border-primary/80" />

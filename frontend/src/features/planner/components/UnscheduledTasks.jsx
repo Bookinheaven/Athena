@@ -29,6 +29,7 @@ import {
   getParentTitle,
   isActionableTimelineBacklogTask,
 } from "../utils/taskHierarchy.js";
+import { attachCompactDragPreview } from "../utils/dragPreview.js";
 
 const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
 const formatDurationLabel = (mins) => (mins >= 60 ? `${mins / 60}h` : `${mins}m`);
@@ -42,11 +43,34 @@ export default function UnscheduledTasks({
   onScheduleTask,
   onScheduleRoutine,
   onOpenCreateTask,
+  queueType: controlledQueueType,
+  onQueueTypeChange,
+  filterMode: controlledFilterMode,
+  onFilterModeChange,
+  routineFilterMode: controlledRoutineFilterMode,
+  onRoutineFilterModeChange,
+  searchQuery: controlledSearchQuery,
+  onSearchQueryChange,
 }) {
-  const [queueType, setQueueType] = useState("tasks"); // 'tasks' | 'routines'
-  const [filterMode, setFilterMode] = useState("all"); // 'all' | 'planned' | 'unscheduled'
-  const [routineFilterMode, setRoutineFilterMode] = useState("all"); // 'all' | 'unscheduled' | 'completed'
-  const [searchQuery, setSearchQuery] = useState("");
+  const [localQueueType, setLocalQueueType] = useState("tasks"); // 'tasks' | 'routines'
+  const [localFilterMode, setLocalFilterMode] = useState("all"); // 'all' | 'planned' | 'unscheduled'
+  const [localRoutineFilterMode, setLocalRoutineFilterMode] = useState("all"); // 'all' | 'unscheduled' | 'completed'
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const queueType =
+    controlledQueueType !== undefined ? controlledQueueType : localQueueType;
+  const setQueueType = onQueueTypeChange || setLocalQueueType;
+  const filterMode =
+    controlledFilterMode !== undefined ? controlledFilterMode : localFilterMode;
+  const setFilterMode = onFilterModeChange || setLocalFilterMode;
+  const routineFilterMode =
+    controlledRoutineFilterMode !== undefined
+      ? controlledRoutineFilterMode
+      : localRoutineFilterMode;
+  const setRoutineFilterMode =
+    onRoutineFilterModeChange || setLocalRoutineFilterMode;
+  const searchQuery =
+    controlledSearchQuery !== undefined ? controlledSearchQuery : localSearchQuery;
+  const setSearchQuery = onSearchQueryChange || setLocalSearchQuery;
   const [defaultDuration, setDefaultDuration] = useState(60);
   const [defaultRoutineDuration, setDefaultRoutineDuration] = useState(30);
   const [taskDurations, setTaskDurations] = useState({});
@@ -134,6 +158,11 @@ export default function UnscheduledTasks({
       })
     );
     e.dataTransfer.effectAllowed = "copyMove";
+    attachCompactDragPreview(e, {
+      title: task.title || "Schedule task",
+      subtitle: `${formatDurationLabel(duration)} task block`,
+      accent: "primary",
+    });
   };
 
   const handleRoutineDragStart = (e, routine) => {
@@ -146,6 +175,8 @@ export default function UnscheduledTasks({
       return;
     }
     const duration = routineDurations[occId] || defaultRoutineDuration || routine.estimatedMinutes || 30;
+    const routineTitle =
+      routine.snapshotTitle || routine.titleSnapshot || routine.title || "Routine";
     e.dataTransfer.setData(
       "application/json",
       JSON.stringify({
@@ -155,6 +186,11 @@ export default function UnscheduledTasks({
       })
     );
     e.dataTransfer.effectAllowed = "copyMove";
+    attachCompactDragPreview(e, {
+      title: routineTitle,
+      subtitle: `${formatDurationLabel(duration)} routine block`,
+      accent: "routine",
+    });
   };
 
   const goalsMap = useMemo(() => {

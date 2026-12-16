@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 import { START_HOUR, END_HOUR, TOTAL_MINUTES } from "../hooks/useTimelineData.js";
+import { attachCompactDragPreview } from "../utils/dragPreview.js";
 
 export const MIN_BLOCK_DURATION_MINUTES = 15;
 export const MAX_BLOCK_DURATION_MINUTES = TOTAL_MINUTES;
@@ -178,6 +179,11 @@ export default React.memo(function ScheduleBlockItem({
       })
     );
     e.dataTransfer.effectAllowed = "move";
+    attachCompactDragPreview(e, {
+      title,
+      subtitle: `${resolvedDuration || block.durationMinutes || 60}m${timeLabel ? ` · ${timeLabel}` : ""}`,
+      accent: isRoutine ? "routine" : "primary",
+    });
   };
 
   // Resize handler using Pointer Events with local preview and single commit on completion
@@ -316,11 +322,11 @@ export default React.memo(function ScheduleBlockItem({
       } ${
         isScheduled
           ? isRoutine
-            ? "bg-card hover:bg-accent/25 border-border hover:border-info/60 border-l-[3px] border-l-info text-card-foreground shadow-2xs cursor-grab active:cursor-grabbing"
-            : "bg-card hover:bg-accent/25 border-border hover:border-primary/60 border-l-[3px] border-l-primary text-card-foreground shadow-2xs cursor-grab active:cursor-grabbing"
+            ? "bg-card hover:bg-secondary border-border hover:border-info/60 border-l-[3px] border-l-info text-card-foreground shadow-2xs cursor-grab active:cursor-grabbing"
+            : "bg-card hover:bg-secondary border-border hover:border-primary/60 border-l-[3px] border-l-primary text-card-foreground shadow-2xs cursor-grab active:cursor-grabbing"
           : isCompleted
-          ? "bg-muted/45 border-border/60 border-l-[3px] border-l-success/60 text-muted-foreground"
-          : "bg-muted/20 border-dashed border-border/60 text-muted-foreground opacity-75"
+          ? "bg-card border-border/80 border-l-[3px] border-l-success/70 text-muted-foreground"
+          : "bg-card border-dashed border-border/80 text-muted-foreground"
       }`}
       data-testid={isRoutine ? `routine-block-${blockId}` : `task-block-${blockId}`}
     >

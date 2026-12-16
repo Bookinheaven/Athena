@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useCallback } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@contexts/AuthContext";
 import { getPreferredFocusDurationSeconds } from "../../../features/focus/hooks/useFocusSettings.js";
@@ -31,6 +31,7 @@ export default function Planner() {
   const dateParam = searchParams.get("date");
   const tabParam = searchParams.get("tab");
 
+  const plannerRootRef = useRef(null);
   const activeTab = usePlannerStore((state) => state.activeTab);
   const setActiveTab = usePlannerStore((state) => state.setActiveTab);
   const selectedTaskId = usePlannerStore((state) => state.selectedTaskId);
@@ -40,6 +41,49 @@ export default function Planner() {
   const selectedNoteId = usePlannerStore((state) => state.selectedNoteId);
   const setSelectedNoteId = usePlannerStore((state) => state.setSelectedNoteId);
   const setSelectedDate = usePlannerStore((state) => state.setSelectedDate);
+
+  const todaySearch = usePlannerStore((state) => state.todaySearch);
+  const setTodaySearch = usePlannerStore((state) => state.setTodaySearch);
+  const taskFilter = usePlannerStore((state) => state.taskFilter);
+  const setTaskFilter = usePlannerStore((state) => state.setTaskFilter);
+  const tasksGoalFilter = usePlannerStore((state) => state.tasksGoalFilter);
+  const setTasksGoalFilter = usePlannerStore((state) => state.setTasksGoalFilter);
+  const tasksPriorityFilter = usePlannerStore((state) => state.tasksPriorityFilter);
+  const setTasksPriorityFilter = usePlannerStore((state) => state.setTasksPriorityFilter);
+  const tasksSortBy = usePlannerStore((state) => state.tasksSortBy);
+  const setTasksSortBy = usePlannerStore((state) => state.setTasksSortBy);
+  const tasksSearch = usePlannerStore((state) => state.tasksSearch);
+  const setTasksSearch = usePlannerStore((state) => state.setTasksSearch);
+  const routinesFilter = usePlannerStore((state) => state.routinesFilter);
+  const setRoutinesFilter = usePlannerStore((state) => state.setRoutinesFilter);
+  const routinesSearch = usePlannerStore((state) => state.routinesSearch);
+  const setRoutinesSearch = usePlannerStore((state) => state.setRoutinesSearch);
+  const notesSearch = usePlannerStore((state) => state.notesSearch);
+  const setNotesSearch = usePlannerStore((state) => state.setNotesSearch);
+  const notesFilterMode = usePlannerStore((state) => state.notesFilterMode);
+  const setNotesFilterMode = usePlannerStore((state) => state.setNotesFilterMode);
+  const tabScrollPositions = usePlannerStore((state) => state.tabScrollPositions);
+  const setTabScrollPosition = usePlannerStore((state) => state.setTabScrollPosition);
+  const tabScrollPositionsRef = useRef(tabScrollPositions);
+  tabScrollPositionsRef.current = tabScrollPositions;
+
+  const getScrollContainer = useCallback(() => {
+    const el = plannerRootRef.current;
+    if (!el || typeof el.closest !== "function") return null;
+    return el.closest("main");
+  }, []);
+
+  const handleTabChange = useCallback(
+    (nextTab) => {
+      if (nextTab === activeTab) return;
+      const scroller = getScrollContainer();
+      if (scroller) {
+        setTabScrollPosition(activeTab, scroller.scrollTop);
+      }
+      setActiveTab(nextTab);
+    },
+    [activeTab, getScrollContainer, setTabScrollPosition, setActiveTab]
+  );
 
   useEffect(() => {
     if (dateParam) {
@@ -69,6 +113,18 @@ export default function Planner() {
     modals,
     actions,
   } = usePlannerData();
+
+  useEffect(() => {
+    if (isError) return;
+    const scroller = getScrollContainer();
+    if (!scroller) return;
+    const savedTop = tabScrollPositionsRef.current[activeTab] ?? 0;
+    if (typeof scroller.scrollTo === "function") {
+      scroller.scrollTo({ top: savedTop, behavior: "instant" });
+    } else {
+      scroller.scrollTop = savedTop;
+    }
+  }, [activeTab, isError, getScrollContainer]);
 
   if (isError) {
     return (
@@ -104,7 +160,7 @@ export default function Planner() {
     !isLoading && (Boolean(refreshError) || (hasPartialErrors && partialKeys.length > 0));
 
   return (
-    <div className="flex-1 bg-background text-foreground">
+    <div ref={plannerRootRef} className="flex-1 bg-background text-foreground">
       <div className="max-w-6xl mx-auto px-6 sm:px-8 md:px-10 py-8 lg:py-10 space-y-8 pb-24">
         {/* Active Session Alert Banner */}
         {activeSession && (
@@ -143,7 +199,7 @@ export default function Planner() {
           <>
             <PlannerHeader
               activeTab={activeTab}
-              onTabChange={setActiveTab}
+              onTabChange={handleTabChange}
               todayCount={todayTasks.length}
               tasksCount={activeTasks.length}
               routinesCount={routinesCount}
@@ -191,7 +247,7 @@ export default function Planner() {
             <Skeleton className="h-14 w-full rounded-xl" />
           </div>
         ) : (
-          <div key={activeTab} className="animate-in fade-in-50 duration-200 transition-all">
+          <div key={activeTab}>
             {activeTab === "today" && (
               <TodayPlanView
                 tasks={tasks}
@@ -203,6 +259,8 @@ export default function Planner() {
                 onEditTask={actions.openEditTask}
                 onDeleteTask={actions.deleteTask}
                 onOpenCreateTask={() => actions.openCreateTask(null, true)}
+                unplannedSearch={todaySearch}
+                onUnplannedSearchChange={setTodaySearch}
               />
             )}
 
@@ -211,6 +269,7 @@ export default function Planner() {
                 tasks={tasks}
                 goals={goals}
                 onOpenCreateTask={() => actions.openCreateTask(null, false)}
+                onCreateTask={actions.saveTask}
               />
             )}
 
@@ -232,6 +291,16 @@ export default function Planner() {
                 onReparentTask={actions.requestReparent}
                 onOpenCreateTask={() => actions.openCreateTask(null, false)}
                 onBatchUpdateTasks={actions.batchUpdateTasks}
+                filter={taskFilter}
+                onFilterChange={setTaskFilter}
+                goalFilter={tasksGoalFilter}
+                onGoalFilterChange={setTasksGoalFilter}
+                priorityFilter={tasksPriorityFilter}
+                onPriorityFilterChange={setTasksPriorityFilter}
+                sortBy={tasksSortBy}
+                onSortByChange={setTasksSortBy}
+                search={tasksSearch}
+                onSearchChange={setTasksSearch}
               />
             )}
 
@@ -253,7 +322,13 @@ export default function Planner() {
             )}
 
             {activeTab === "routines" && (
-              <RoutinesView goals={goals} />
+              <RoutinesView
+                goals={goals}
+                activeFilter={routinesFilter}
+                onActiveFilterChange={setRoutinesFilter}
+                searchQuery={routinesSearch}
+                onSearchQueryChange={setRoutinesSearch}
+              />
             )}
 
             {activeTab === "notes" && (
@@ -267,6 +342,10 @@ export default function Planner() {
                 onUpdateNote={actions.saveNote}
                 onDeleteNote={actions.deleteNote}
                 onOpenCreateNote={actions.openCreateNote}
+                searchQuery={notesSearch}
+                onSearchChange={setNotesSearch}
+                filterMode={notesFilterMode}
+                onFilterModeChange={setNotesFilterMode}
               />
             )}
           </div>

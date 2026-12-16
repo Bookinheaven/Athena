@@ -166,6 +166,9 @@ export function SessionHistoryList({
   pagination = {},
   isLoading = false,
   onPageChange,
+  hasActiveFilter = false,
+  activeFilterLabel = "",
+  onResetFilters,
 }) {
   const [expandedId, setExpandedId] = useState(null);
 
@@ -184,6 +187,35 @@ export function SessionHistoryList({
   }
 
   if (!sessions.length) {
+    if (hasActiveFilter) {
+      const outcomeDesc = activeFilterLabel
+        ? `${activeFilterLabel.toLowerCase()} `
+        : "";
+      return (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-dashed border-border/70 bg-muted/20">
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium text-foreground">
+              No {outcomeDesc}sessions match this filter
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Reset the outcome filter to view all focus sessions for this date.
+            </p>
+          </div>
+          {onResetFilters && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onResetFilters}
+              className="rounded-lg text-xs shrink-0"
+            >
+              Reset filter
+            </Button>
+          )}
+        </div>
+      );
+    }
+
     return (
       <p className="text-sm text-muted-foreground py-2">
         No focus sessions recorded for this day.

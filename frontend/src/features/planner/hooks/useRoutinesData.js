@@ -1,15 +1,37 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useContext } from "react";
 import routineService from "../../../../services/routineService.js";
 import toast from "react-hot-toast";
+import { AuthContext } from "../../../../contexts/AuthContext.jsx";
+import { registerTransientCacheCleaner } from "../../../../services/userStateService.js";
 
-export function useRoutinesData() {
-  const [routines, setRoutines] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+const routinesCache = new Map();
+const ROUTINES_CACHE_TTL_MS = 60 * 1000;
+
+registerTransientCacheCleaner(() => routinesCache.clear());
+
+export function useRoutinesData({
+  activeFilter: controlledFilter,
+  onActiveFilterChange,
+  searchQuery: controlledSearch,
+  onSearchQueryChange,
+} = {}) {
+  const auth = useContext(AuthContext);
+  const userId = auth?.user?.id ? String(auth.user.id) : null;
+  const cachedEntry = userId ? routinesCache.get(userId) : null;
+
+  const [routines, setRoutines] = useState(() => cachedEntry?.routines || []);
+  const [isLoading, setIsLoading] = useState(() => !cachedEntry?.routines);
   const [isError, setIsError] = useState(false);
 
-  // Filter & Search
-  const [activeFilter, setActiveFilter] = useState("active_paused"); // 'active_paused' | 'all' | 'active' | 'paused' | 'archived'
-  const [searchQuery, setSearchQuery] = useState("");
+  // Filter & Search (uses lifted store state when provided)
+  const [localFilter, setLocalFilter] = useState("active_paused"); // 'active_paused' | 'all' | 'active' | 'paused' | 'archived'
+  const [localSearch, setLocalSearch] = useState("");
+  const activeFilter =
+    controlledFilter !== undefined ? controlledFilter : localFilter;
+  const setActiveFilter = onActiveFilterChange || setLocalFilter;
+  const searchQuery =
+    controlledSearch !== undefined ? controlledSearch : localSearch;
+  const setSearchQuery = onSearchQueryChange || setLocalSearch;
 
   // Modals state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -19,24 +41,56 @@ export function useRoutinesData() {
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Fetch routines
-  const loadRoutines = useCallback(async () => {
-    setIsLoading(true);
-    setIsError(false);
-    try {
-      const data = await routineService.getRoutines({ includeArchived: true });
-      setRoutines(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error("Failed to load routines:", err);
-      setIsError(true);
-      toast.error(err.message || "Failed to load routines");
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  const loadRoutines = useCallback(
+    async ({ force = false } = {}) => {
+      const cached = userId ? routinesCache.get(userId) : null;
+      if (!force && cached && Date.now() - cached.timestamp < ROUTINES_CACHE_TTL_MS) {
+        setRoutines(cached.routines);
+        setIsLoading(false);
+        setIsError(false);
+        return;
+      }
+
+      if (!cached?.routines) {
+        setIsLoading(true);
+      }
+      setIsError(false);
+      try {
+        const data = await routineService.getRoutines({ includeArchived: true });
+        const list = Array.isArray(data) ? data : [];
+        setRoutines(list);
+        if (userId) {
+          routinesCache.set(userId, { routines: list, timestamp: Date.now() });
+        }
+      } catch (err) {
+        console.error("Failed to load routines:", err);
+        if (!cached?.routines) {
+          setIsError(true);
+        }
+        toast.error(err.message || "Failed to load routines");
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [userId]
+  );
 
   useEffect(() => {
     loadRoutines();
   }, [loadRoutines]);
+
+  const updateRoutinesAndCache = useCallback(
+    (updater) => {
+      setRoutines((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        if (userId) {
+          routinesCache.set(userId, { routines: next, timestamp: Date.now() });
+        }
+        return next;
+      });
+    },
+    [userId]
+  );
 
   // Derived filtered routines
   const filteredRoutines = useMemo(() => {
@@ -95,13 +149,13 @@ export function useRoutinesData() {
     try {
       if (routineId) {
         const updated = await routineService.updateRoutine(routineId, formData);
-        setRoutines((prev) =>
+        updateRoutinesAndCache((prev) =>
           prev.map((r) => ((r.id || r._id) === routineId ? updated : r))
         );
         toast.success("Routine updated");
       } else {
         const created = await routineService.createRoutine(formData);
-        setRoutines((prev) => [created, ...prev]);
+        updateRoutinesAndCache((prev) => [created, ...prev]);
         toast.success("Routine created");
       }
       return true;
@@ -116,7 +170,7 @@ export function useRoutinesData() {
     const nextStatus = routine.status === "active" ? "paused" : "active";
     try {
       const updated = await routineService.updateStatus(rId, nextStatus);
-      setRoutines((prev) =>
+      updateRoutinesAndCache((prev) =>
         prev.map((r) => ((r.id || r._id) === rId ? updated : r))
       );
       toast.success(
@@ -132,7 +186,7 @@ export function useRoutinesData() {
     const nextStatus = routine.status === "archived" ? "active" : "archived";
     try {
       const updated = await routineService.updateStatus(rId, nextStatus);
-      setRoutines((prev) =>
+      updateRoutinesAndCache((prev) =>
         prev.map((r) => ((r.id || r._id) === rId ? updated : r))
       );
       toast.success(
@@ -149,7 +203,7 @@ export function useRoutinesData() {
     setIsDeleting(true);
     try {
       await routineService.deleteRoutine(rId);
-      setRoutines((prev) => prev.filter((r) => (r.id || r._id) !== rId));
+      updateRoutinesAndCache((prev) => prev.filter((r) => (r.id || r._id) !== rId));
       toast.success("Routine deleted");
       setRoutineToDelete(null);
     } catch (err) {

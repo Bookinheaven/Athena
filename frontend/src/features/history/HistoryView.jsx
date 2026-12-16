@@ -4,16 +4,70 @@ import { MonthlyCalendar } from "./components/MonthlyCalendar.jsx";
 import { SelectedDaySummary } from "./components/SelectedDaySummary.jsx";
 import { TaskOccurrenceList } from "./components/TaskOccurrenceList.jsx";
 import { SessionHistoryList } from "./components/SessionHistoryList.jsx";
-import { HistoryFilters } from "./components/HistoryFilters.jsx";
+import { HistoryFilters, getOutcomeFilterLabel } from "./components/HistoryFilters.jsx";
 import { useMonthlyHistory, useDayHistory } from "./hooks/index.js";
 import { EmptyState } from "./components/EmptyState.jsx";
 import { Card } from "@/components/ui/card";
 import {
   getTodayProductDate,
+  formatProductDate,
   parseProductDate,
   navigateMonth,
 } from "./utils/dateUtils.js";
 import { AlertTriangle, Zap, Target, Clock, CheckCircle2, Calendar } from "lucide-react";
+
+export function resolveSelectedDateForMonthChange({
+  currentYear,
+  currentMonth,
+  delta,
+  todayDate,
+}) {
+  const { year, month } = navigateMonth(currentYear, currentMonth, delta);
+  const parsedToday = parseProductDate(todayDate);
+  const nextSelectedDate =
+    year === parsedToday.year && month === parsedToday.month
+      ? todayDate
+      : formatProductDate(year, month, 1);
+  return { year, month, selectedDate: nextSelectedDate };
+}
+
+/**
+ * Computes monthly overview KPIs strictly from authoritative monthly statsMap
+ * so metrics never shift when changing selected date, paginating, or filtering day sessions.
+ */
+export function computeMonthOverview(statsMap) {
+  let totalFocusMins = 0;
+  let totalCompletedTasks = 0;
+  let totalSessions = 0;
+  let activeDaysCount = 0;
+
+  if (statsMap && typeof statsMap.entries === "function") {
+    for (const [, stat] of statsMap.entries()) {
+      if (!stat) continue;
+      const focus = Number(stat.focusMinutes ?? stat.totalFocusMinutes ?? 0);
+      const completed = Number(stat.tasksCompleted ?? 0);
+      const sess = Number(stat.sessions ?? stat.sessionCount ?? stat.totalSessions ?? 0);
+
+      totalFocusMins += focus;
+      totalCompletedTasks += completed;
+      totalSessions += sess;
+      if (focus > 0 || completed > 0 || sess > 0) {
+        activeDaysCount++;
+      }
+    }
+  }
+
+  const hours = Math.floor(totalFocusMins / 60);
+  const mins = totalFocusMins % 60;
+  const focusStr = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+
+  return {
+    focusStr,
+    totalCompletedTasks,
+    totalSessions,
+    activeDaysCount,
+  };
+}
 
 // ─── Main HistoryView ─────────────────────────────────────────────────────────
 export function HistoryView() {
@@ -46,11 +100,18 @@ export function HistoryView() {
 
   const handleNavigateMonth = useCallback(
     (delta) => {
-      const { year, month } = navigateMonth(currentYear, currentMonth, delta);
-      setCurrentYear(year);
-      setCurrentMonth(month);
+      const next = resolveSelectedDateForMonthChange({
+        currentYear,
+        currentMonth,
+        delta,
+        todayDate,
+      });
+      setCurrentYear(next.year);
+      setCurrentMonth(next.month);
+      setSelectedDate(next.selectedDate);
+      setSessionPage(1);
     },
-    [currentYear, currentMonth]
+    [currentYear, currentMonth, todayDate]
   );
 
   const handleGoToToday = useCallback(() => {
@@ -61,10 +122,24 @@ export function HistoryView() {
     setSessionPage(1);
   }, [todayDate]);
 
-  // Changing day resets the session page; inline expansion resets inside
-  // SessionHistoryList (it holds its own expandedId state).
-  const handleSelectDate = useCallback((date) => {
-    setSelectedDate(date);
+  // Changing day resets the session page and syncs calendar month when picking adjacent-month cells.
+  const handleSelectDate = useCallback(
+    (date) => {
+      setSelectedDate(date);
+      setSessionPage(1);
+      if (date) {
+        const parsed = parseProductDate(date);
+        if (parsed.year !== currentYear || parsed.month !== currentMonth) {
+          setCurrentYear(parsed.year);
+          setCurrentMonth(parsed.month);
+        }
+      }
+    },
+    [currentYear, currentMonth]
+  );
+
+  const handleResetFilters = useCallback(() => {
+    setSessionFilters({ completionType: "all" });
     setSessionPage(1);
   }, []);
 
@@ -76,10 +151,26 @@ export function HistoryView() {
   const selectedDayStats = statsMap.get(selectedDate);
   const hasSessions = sessions?.length > 0;
   const sessionTotal = pagination.total ?? sessions.length;
+  const hasActiveFilter =
+    sessionFilters.completionType !== "all" || Boolean(sessionFilters.taskId);
+  const statsSessionCount = Number(
+    selectedDayStats?.sessions ?? selectedDayStats?.sessionCount ?? 0
+  );
+  const daySummarySessionCount = hasActiveFilter
+    ? Math.max(statsSessionCount, sessionTotal)
+    : sessionTotal || statsSessionCount;
+  const showSessionFilters =
+    hasSessions || hasActiveFilter || statsSessionCount > 0;
 
   const computedStats = useMemo(() => {
-    if (selectedDayStats?.totalFocusMinutes !== undefined && selectedDayStats?.totalFocusMinutes > 0) {
-      return selectedDayStats;
+    const statsFocus = Number(
+      selectedDayStats?.totalFocusMinutes ?? selectedDayStats?.focusMinutes ?? 0
+    );
+    if (statsFocus > 0) {
+      return {
+        ...(selectedDayStats || {}),
+        totalFocusMinutes: statsFocus,
+      };
     }
     const liveFocusMinutes = (sessions || []).reduce((acc, s) => {
       const mins = s.totalFocusMinutes ?? Math.round((s.duration || 0) / 60);
@@ -87,53 +178,19 @@ export function HistoryView() {
     }, 0);
     return {
       ...(selectedDayStats || {}),
-      totalFocusMinutes: liveFocusMinutes > 0 ? liveFocusMinutes : (selectedDayStats?.totalFocusMinutes ?? 0),
+      totalFocusMinutes: liveFocusMinutes > 0 ? liveFocusMinutes : statsFocus,
     };
   }, [selectedDayStats, sessions]);
 
-  // Monthly Overview aggregate metrics directly from statsMap
-  const monthOverview = useMemo(() => {
-    let totalFocusMins = 0;
-    let totalCompletedTasks = 0;
-    let totalSessions = 0;
-    let activeDaysCount = 0;
-
-    for (const [dateKey, stat] of statsMap.entries()) {
-      const isSelected = dateKey === selectedDate;
-      const liveSessionsCount = isSelected ? (pagination?.total || sessions?.length || 0) : 0;
-      const liveFocusMins = isSelected
-        ? (sessions || []).reduce((acc, s) => acc + (s.totalFocusMinutes ?? Math.round((s.duration || 0) / 60)), 0)
-        : 0;
-
-      const focus = Math.max(Number(stat.focusMinutes ?? stat.totalFocusMinutes ?? 0), liveFocusMins);
-      const completed = Number(stat.tasksCompleted ?? 0);
-      const sess = Math.max(Number(stat.sessions ?? stat.sessionCount ?? stat.totalSessions ?? 0), liveSessionsCount);
-
-      totalFocusMins += focus;
-      totalCompletedTasks += completed;
-      totalSessions += sess;
-      if (focus > 0 || completed > 0 || sess > 0) {
-        activeDaysCount++;
-      }
-    }
-
-    const hours = Math.floor(totalFocusMins / 60);
-    const mins = totalFocusMins % 60;
-    const focusStr = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
-
-    return {
-      focusStr,
-      totalCompletedTasks,
-      totalSessions,
-      activeDaysCount,
-    };
-  }, [statsMap, selectedDate, pagination, sessions]);
+  // Monthly Overview aggregate metrics strictly from statsMap (never contaminated by day pagination/filters)
+  const monthOverview = useMemo(() => computeMonthOverview(statsMap), [statsMap]);
 
   const isDayEmpty =
     !isLoadingOccurrences &&
     !isLoadingSessions &&
     occurrences.length === 0 &&
-    (!sessions || sessions.length === 0);
+    (!sessions || sessions.length === 0) &&
+    !hasActiveFilter;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -208,7 +265,7 @@ export function HistoryView() {
               productDate={selectedDate}
               stats={computedStats}
               occurrenceCount={occurrences.length}
-              sessionCount={sessionTotal}
+              sessionCount={daySummarySessionCount}
             />
 
             {isDayEmpty ? (
@@ -244,7 +301,7 @@ export function HistoryView() {
                         </span>
                       )}
                     </h2>
-                    {hasSessions && (
+                    {showSessionFilters && (
                       <HistoryFilters
                         completionType={sessionFilters.completionType}
                         onCompletionTypeChange={(val) => {
@@ -254,6 +311,7 @@ export function HistoryView() {
                           }));
                           setSessionPage(1);
                         }}
+                        onResetFilters={handleResetFilters}
                       />
                     )}
                   </div>
@@ -262,6 +320,9 @@ export function HistoryView() {
                     pagination={pagination}
                     isLoading={isLoadingSessions}
                     onPageChange={setSessionPage}
+                    hasActiveFilter={hasActiveFilter}
+                    activeFilterLabel={getOutcomeFilterLabel(sessionFilters.completionType)}
+                    onResetFilters={handleResetFilters}
                   />
                 </section>
               </>
