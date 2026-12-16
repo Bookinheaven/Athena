@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { usePlannerStore } from "../../../stores/plannerStore.js";
 import { useTimelineData, START_HOUR } from "../hooks/useTimelineData.js";
 import TimelineHeader from "./TimelineHeader.jsx";
@@ -9,6 +9,10 @@ import { Button } from "@/components/ui/button.jsx";
 import { ListPlus, Calendar, AlertCircle, X } from "lucide-react";
 import toast from "react-hot-toast";
 
+export function shouldDisplayCapacityBanner(capacityAlert) {
+  return Boolean(capacityAlert?.isOverloaded && !capacityAlert?.isSuppressed);
+}
+
 export default function TimelineView({
   tasks = [],
   goals = [],
@@ -16,12 +20,6 @@ export default function TimelineView({
 }) {
   const { selectedDate, setSelectedDate } = usePlannerStore();
   const [mobileView, setMobileView] = useState("timeline"); // 'timeline' | 'tasks'
-  const [isAlertDismissed, setIsAlertDismissed] = useState(false);
-
-  // Reset alert dismiss state when switching dates
-  useEffect(() => {
-    setIsAlertDismissed(false);
-  }, [selectedDate]);
 
   const {
     blocks,
@@ -29,6 +27,7 @@ export default function TimelineView({
     capacityAlert,
     isLoading,
     isSaving,
+    dismissCapacityAlert,
     createBlock,
     updateBlock,
     deleteBlock,
@@ -145,7 +144,7 @@ export default function TimelineView({
       />
 
       {/* Advisory Capacity Overload Banner */}
-      {capacityAlert?.isOverloaded && !isAlertDismissed && (
+      {shouldDisplayCapacityBanner(capacityAlert) && (
         <div
           data-testid="planner-overload-banner"
           className="flex items-start justify-between gap-4 p-4 bg-amber-500/10 border border-amber-500/25 rounded-2xl text-card-foreground shadow-2xs backdrop-blur-xs transition-all"
@@ -186,7 +185,8 @@ export default function TimelineView({
             </div>
           </div>
           <button
-            onClick={() => setIsAlertDismissed(true)}
+            type="button"
+            onClick={dismissCapacityAlert}
             className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-amber-500/20 rounded-lg transition-colors shrink-0"
             title="Dismiss advisory"
             aria-label="Dismiss advisory"

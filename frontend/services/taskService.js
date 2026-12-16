@@ -24,6 +24,17 @@ class TaskService extends RequestService {
   getTaskFriction(taskId) {
     return this.request(`/task/${taskId}/friction`, { method: "GET" });
   }
+
+  dismissTaskFriction(taskId) {
+    return this.request(`/task/${taskId}/friction/dismiss`, { method: "POST" });
+  }
+
+  snoozeTaskFriction(taskId, payload = {}) {
+    return this.request(`/task/${taskId}/friction/snooze`, {
+      method: "POST",
+      body: payload,
+    });
+  }
 }
 
 export default new TaskService();

@@ -33,6 +33,7 @@ import taskRoutes from "./routes/taskRoutes.js";
 import scheduleRoutes from "./routes/scheduleRoutes.js";
 import taskOccurrenceRoutes from "./routes/taskOccurrenceRoutes.js";
 import routineRoutes from "./routes/routineRoutes.js";
+import advisoryRoutes from "./routes/advisoryRoutes.js";
 
 export const ALLOWED_CORS_HEADERS = [
   "Content-Type",
@@ -269,6 +270,7 @@ export function createApp(options = {}) {
   app.use("/api/task-occurrences", limiters.apiLimiter, taskOccurrenceRoutes);
   app.use("/api/routines", limiters.apiLimiter, routineRoutes);
   app.use("/api/routine", limiters.apiLimiter, routineRoutes);
+  app.use("/api/advisories", limiters.apiLimiter, advisoryRoutes);
 
   if (typeof options.registerExtraRoutes === "function") {
     options.registerExtraRoutes(app, {

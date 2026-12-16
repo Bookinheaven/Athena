@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback, useContext } from "react";
 import {
   Play,
   CheckCircle2,
@@ -16,13 +16,13 @@ import {
   CalendarDays,
   Inbox,
   X,
-  RefreshCw,
-  HelpCircle,
   SlidersHorizontal,
   ArrowUpDown,
   Check as CheckIcon,
   RotateCcw,
 } from "lucide-react";
+import toast from "react-hot-toast";
+import { AuthContext } from "../../../../contexts/AuthContext.jsx";
 import { Card, CardContent } from "@/components/ui/card.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import { Badge } from "@/components/ui/badge.jsx";
@@ -69,9 +69,14 @@ export default function TasksView({
   const [selectedBatchIds, setSelectedBatchIds] = useState(new Set());
   const [isSelectionMode, setIsSelectionMode] = useState(false);
 
+  const authCtx = useContext(AuthContext);
+  const currentUserId = authCtx?.user?.id ?? null;
+
   const [frictionSignal, setFrictionSignal] = useState(null);
-  const [dismissedFrictionTaskIds, setDismissedFrictionTaskIds] = useState(new Set());
-  const [showFrictionWhy, setShowFrictionWhy] = useState(false);
+
+  useEffect(() => {
+    setFrictionSignal(null);
+  }, [currentUserId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -95,7 +100,6 @@ export default function TasksView({
   }, [selectedTaskId]);
 
   useEffect(() => {
-    setShowFrictionWhy(false);
     let isMounted = true;
     if (!selectedTaskId) {
       setFrictionSignal(null);
@@ -126,7 +130,37 @@ export default function TasksView({
     return () => {
       isMounted = false;
     };
-  }, [selectedTaskId, tasks]);
+  }, [selectedTaskId, tasks, currentUserId]);
+
+  const handleDismissFriction = useCallback(async () => {
+    const taskId = selectedTaskId;
+    if (!taskId) return;
+    const prevSignal = frictionSignal;
+    setFrictionSignal((prev) =>
+      prev
+        ? { ...prev, isSuppressed: true, suppressionReason: "dismissed_cooldown" }
+        : prev
+    );
+    try {
+      const res = await taskService.dismissTaskFriction(taskId);
+      setFrictionSignal((prev) =>
+        prev
+          ? {
+              ...prev,
+              isSuppressed: true,
+              dismissedUntil: res?.dismissedUntil ?? prev.dismissedUntil ?? null,
+              suppressionReason: res?.suppressionReason || "dismissed_cooldown",
+              advisoryId: res?.advisory?.id ?? prev.advisoryId ?? null,
+              advisoryStatus: res?.advisory?.status ?? "dismissed",
+            }
+          : prev
+      );
+    } catch (err) {
+      console.error("Failed to dismiss task friction advisory:", err);
+      setFrictionSignal(prevSignal);
+      toast.error(err?.message || "Failed to dismiss advisory");
+    }
+  }, [selectedTaskId, frictionSignal]);
 
   const todayStr = useMemo(() => new Date().toDateString(), []);
 
@@ -835,12 +869,7 @@ export default function TasksView({
                   <TaskFrictionBadge
                     frictionSignal={frictionSignal}
                     task={selectedTask}
-                    isDismissed={dismissedFrictionTaskIds.has(selectedTask._id || selectedTask.id)}
-                    onDismiss={() =>
-                      setDismissedFrictionTaskIds(
-                        (prev) => new Set([...prev, selectedTask._id || selectedTask.id])
-                      )
-                    }
+                    onDismiss={handleDismissFriction}
                     onBreakDown={() => onEditTask && onEditTask(selectedTask)}
                     onMoveToBacklog={() =>
                       onRemoveFromToday && onRemoveFromToday(selectedTask._id || selectedTask.id)

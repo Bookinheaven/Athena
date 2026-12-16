@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useContext } from "react";
 import { useNavigate } from "react-router-dom";
 import scheduleService from "../../../../services/scheduleService.js";
 import routineService from "../../../../services/routineService.js";
 import { getTodayProductDate } from "@/utils/dateUtils.js";
 import toast from "react-hot-toast";
+import { AuthContext } from "../../../../contexts/AuthContext.jsx";
 
 export const START_HOUR = 6;
 export const END_HOUR = 24;
@@ -11,12 +12,21 @@ export const TOTAL_MINUTES = (END_HOUR - START_HOUR) * 60; // 1080 minutes (6 AM
 
 export const useTimelineData = (selectedDate, setSelectedDate) => {
   const navigate = useNavigate();
+  const authCtx = useContext(AuthContext);
+  const currentUserId = authCtx?.user?.id ?? null;
   const [blocks, setBlocks] = useState([]);
   const [routineOccurrences, setRoutineOccurrences] = useState([]);
   const [capacityAlert, setCapacityAlert] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState(null);
+
+  // Reset timeline & advisory state whenever authenticated user changes
+  useEffect(() => {
+    setBlocks([]);
+    setRoutineOccurrences([]);
+    setCapacityAlert(null);
+  }, [currentUserId]);
 
   // Fetch adaptive capacity alert for selected date
   const loadCapacityAlert = useCallback(async (dateStr) => {
@@ -173,6 +183,70 @@ export const useTimelineData = (selectedDate, setSelectedDate) => {
     [blocks, selectedDate, loadCapacityAlert]
   );
 
+  const handleDismissCapacityAlert = useCallback(async () => {
+    if (!selectedDate) return;
+    const prevAlert = capacityAlert;
+    setCapacityAlert((prev) =>
+      prev
+        ? { ...prev, isSuppressed: true, suppressionReason: "dismissed_for_date" }
+        : prev
+    );
+    try {
+      const res = await scheduleService.dismissCapacityAlert({ date: selectedDate });
+      setCapacityAlert((prev) =>
+        prev
+          ? {
+              ...prev,
+              isSuppressed: true,
+              dismissedUntil: res?.dismissedUntil ?? null,
+              suppressionReason: res?.suppressionReason || "dismissed_for_date",
+              advisoryId: res?.advisory?.id ?? prev.advisoryId ?? null,
+              advisoryStatus: res?.advisory?.status ?? "dismissed",
+            }
+          : prev
+      );
+    } catch (err) {
+      console.error("Failed to dismiss capacity alert:", err);
+      setCapacityAlert(prevAlert);
+      toast.error(err?.message || "Failed to dismiss advisory");
+    }
+  }, [selectedDate, capacityAlert]);
+
+  const handleSnoozeCapacityAlert = useCallback(
+    async (options = {}) => {
+      if (!selectedDate) return;
+      const prevAlert = capacityAlert;
+      setCapacityAlert((prev) =>
+        prev
+          ? { ...prev, isSuppressed: true, suppressionReason: "snoozed" }
+          : prev
+      );
+      try {
+        const res = await scheduleService.snoozeCapacityAlert({
+          date: selectedDate,
+          ...options,
+        });
+        setCapacityAlert((prev) =>
+          prev
+            ? {
+                ...prev,
+                isSuppressed: true,
+                dismissedUntil: res?.dismissedUntil ?? null,
+                suppressionReason: res?.suppressionReason || "snoozed",
+                advisoryId: res?.advisory?.id ?? prev.advisoryId ?? null,
+                advisoryStatus: res?.advisory?.status ?? "snoozed",
+              }
+            : prev
+        );
+      } catch (err) {
+        console.error("Failed to snooze capacity alert:", err);
+        setCapacityAlert(prevAlert);
+        toast.error(err?.message || "Failed to snooze advisory");
+      }
+    },
+    [selectedDate, capacityAlert]
+  );
+
   // Start Focus session from a ScheduleBlock.
   // Session creation is owned by Focus runtime (useFocusRuntime);
   // we pass scheduleBlockId in navigation context so the runtime can
@@ -222,6 +296,8 @@ export const useTimelineData = (selectedDate, setSelectedDate) => {
     error,
     refetch: () => loadScheduleBlocks(selectedDate),
     refreshCapacityAlert: () => loadCapacityAlert(selectedDate),
+    dismissCapacityAlert: handleDismissCapacityAlert,
+    snoozeCapacityAlert: handleSnoozeCapacityAlert,
     createBlock: handleCreateBlock,
     updateBlock: handleUpdateBlock,
     deleteBlock: handleDeleteBlock,

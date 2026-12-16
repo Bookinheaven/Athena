@@ -1,5 +1,7 @@
 import express from "express";
+import { body, param } from "express-validator";
 import taskController from "../controllers/taskController.js";
+import behavioralAdvisoryController from "../controllers/behavioralAdvisoryController.js";
 import { appSessionAuth } from "../middlewares/sessionAuthMiddleware.js";
 import { appCsrfProtection } from "../middlewares/csrfMiddleware.js";
 
@@ -13,6 +15,25 @@ router.post("/", taskController.createTask);
 router.patch("/reorder", taskController.reorderTasks);
 
 router.get("/:id/friction", taskController.getTaskFriction);
+router.get(
+  "/:id/friction/advisory",
+  [param("id").isUUID()],
+  behavioralAdvisoryController.getTaskFrictionAdvisory
+);
+router.post(
+  "/:id/friction/dismiss",
+  [param("id").isUUID()],
+  behavioralAdvisoryController.dismissTaskFriction
+);
+router.post(
+  "/:id/friction/snooze",
+  [
+    param("id").isUUID(),
+    body("durationMinutes").optional().isInt({ min: 15, max: 43200 }),
+    body("hours").optional().isFloat({ min: 0.25, max: 720 }),
+  ],
+  behavioralAdvisoryController.snoozeTaskFriction
+);
 router.patch("/:id", taskController.updateTask);
 router.delete("/:id", taskController.deleteTask);
 

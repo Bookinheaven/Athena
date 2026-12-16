@@ -4,6 +4,7 @@ import {
   varchar,
   text,
   integer,
+  boolean,
   date,
   timestamp,
   pgEnum,
@@ -38,6 +39,8 @@ export const taskOccurrences = pgTable(
     outcome: occurrenceOutcomeEnum("outcome").notNull().default("pending"),
     rescheduledToDate: date("rescheduled_to_date"),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    excludedFromStreak: boolean("excluded_from_streak").notNull().default(false),
+    exclusionReason: varchar("exclusion_reason", { length: 32 }),
     notes: text("notes").notNull().default(""),
 
     // Immutable Historical Snapshot of Task Metadata
@@ -66,6 +69,10 @@ export const taskOccurrences = pgTable(
     check(
       "chk_task_occ_snapshot_est_range",
       sql`snapshot_estimated_minutes IS NULL OR (snapshot_estimated_minutes >= 1 AND snapshot_estimated_minutes <= 1440)`
+    ),
+    check(
+      "chk_task_occ_streak_exclusion",
+      sql`(excluded_from_streak = false AND exclusion_reason IS NULL) OR (excluded_from_streak = true AND exclusion_reason IS NOT NULL AND char_length(trim(exclusion_reason)) > 0)`
     ),
   ]
 );

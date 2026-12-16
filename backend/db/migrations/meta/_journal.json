@@ -57,6 +57,20 @@
       "when": 1797396326513,
       "tag": "0007_task_estimation_and_completion",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797399954675,
+      "tag": "0008_behavioral_advisories",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797400782361,
+      "tag": "0009_task_hierarchy",
+      "breakpoints": true
     }
   ]
 }

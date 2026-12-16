@@ -15,6 +15,7 @@ export default function TaskFrictionBadge({
   if (
     !frictionSignal ||
     !frictionSignal.trigger ||
+    frictionSignal.isSuppressed ||
     isDismissed ||
     !task ||
     task.status === "completed" ||

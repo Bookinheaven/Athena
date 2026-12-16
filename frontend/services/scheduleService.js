@@ -56,6 +56,26 @@ class ScheduleService extends RequestService {
   }
 
   /**
+   * Dismiss adaptive capacity overload alert for a product date
+   */
+  dismissCapacityAlert(payload = {}) {
+    return this.request("/schedule-block/capacity/dismiss", {
+      method: "POST",
+      body: payload,
+    });
+  }
+
+  /**
+   * Snooze adaptive capacity overload alert for a product date
+   */
+  snoozeCapacityAlert(payload = {}) {
+    return this.request("/schedule-block/capacity/snooze", {
+      method: "POST",
+      body: payload,
+    });
+  }
+
+  /**
    * Delete a schedule block
    */
   deleteScheduleBlock(id) {

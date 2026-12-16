@@ -79,7 +79,8 @@ class ScheduleController {
     try {
       const alert = await ScheduleService.getCapacityAlert(
         req.user.id,
-        req.query.date
+        req.query.date,
+        req.timezone
       );
       res.json(alert);
     } catch (error) {
