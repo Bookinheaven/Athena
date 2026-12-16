@@ -3,6 +3,10 @@ import { FocusTimerDisplay } from "../FocusTimerDisplay.jsx";
 import { FocusControls } from "../FocusControls.jsx";
 import { FocusTaskCard } from "../../task/FocusTaskCard.jsx";
 import { Eye } from "lucide-react";
+import {
+  resolveFocusTaskTitle,
+  getActivePauseReason,
+} from "../../../utils/sessionContext.js";
 
 export const ZenWorkspace = ({
   runtime,
@@ -15,7 +19,6 @@ export const ZenWorkspace = ({
   selectedDuration,
   setSelectedDuration,
   toggleZenMode,
-  onDistractionToggle,
   onUpdateTodoTitle,
 }) => {
   const {
@@ -38,16 +41,21 @@ export const ZenWorkspace = ({
   const totalBreakSegments = segments.filter((s) => s.type === "break").length || 0;
   const completedBreakSegments = segments.filter((s) => s.type === "break" && s.completedAt).length;
 
-  const activeTaskTitle = useMemo(() => {
-    if (sessionTitle && sessionTitle !== "Untitled Work") {
-      return sessionTitle;
-    }
-    if (state.taskIds?.length > 0) {
-      const task = todos?.find((t) => String(t.id || t._id) === String(state.taskIds[0]));
-      if (task?.title) return task.title;
-    }
-    return navContext?.title || sessionTitle || "Focus Session";
-  }, [sessionTitle, state.taskIds, todos, navContext?.title]);
+  const activeTaskTitle = useMemo(
+    () =>
+      resolveFocusTaskTitle({
+        runtimeState: state,
+        sessionTitle,
+        todos,
+        navContext,
+      }),
+    [sessionTitle, state, todos, navContext]
+  );
+
+  const activePauseReason = useMemo(
+    () => getActivePauseReason(state.pauseEvents, isPaused),
+    [state.pauseEvents, isPaused]
+  );
 
   const handleUpdateTitle = (newTitle) => {
     const trimmed = newTitle?.trim();
@@ -79,6 +87,7 @@ export const ZenWorkspace = ({
           taskTitle={activeTaskTitle}
           setTaskTitle={handleUpdateTitle}
           navContext={navContext}
+          runtimeState={state}
           isScheduled={state.isScheduled}
           scheduleBlock={state.scheduleBlockId}
           currentSegment={currentSegment}
@@ -124,7 +133,8 @@ export const ZenWorkspace = ({
         onStop={handleStop}
         onReset={handleReset}
         onSkipBreak={() => commands.skipBreak()}
-        onSelectPauseReason={(reason) => onDistractionToggle(reason)}
+        activePauseReason={activePauseReason}
+        onSelectPauseReason={(reason) => commands.setPauseReason(reason)}
       />
     </div>
   );

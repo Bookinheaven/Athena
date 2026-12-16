@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import {
   FileText,
   Plus,
@@ -15,20 +15,7 @@ import { Badge } from "@/components/ui/badge.jsx";
 import { Input } from "@/components/ui/input.jsx";
 import NoteEditor from "./NoteEditor.jsx";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
-
-const getPlainTextPreview = (html = "") => {
-  if (!html) return "";
-  return html
-    .replace(/<[^>]*>?/gm, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\s+/g, " ")
-    .trim();
-};
+import { buildNoteSearchIndex } from "@/utils/noteTextUtils.js";
 
 const formatNoteDate = (value) => {
   const date = new Date(value || Date.now());
@@ -47,6 +34,12 @@ export default function NotesView({
 }) {
   const [search, setSearch] = useState("");
   const [filterMode, setFilterMode] = useState("all"); // 'all' | 'pinned'
+  const noteIndexCacheRef = useRef(new Map());
+
+  const noteIndex = useMemo(
+    () => buildNoteSearchIndex(notes, noteIndexCacheRef),
+    [notes]
+  );
 
   const pinnedCount = useMemo(
     () => notes.filter((n) => Boolean(n.pinned)).length,
@@ -54,14 +47,18 @@ export default function NotesView({
   );
 
   const filteredNotes = useMemo(() => {
+    const trimmed = search.trim();
+    const q = trimmed ? trimmed.toLowerCase() : "";
     return notes
-      .filter((n) => {
+      .filter((n, idx) => {
         if (filterMode === "pinned" && !n.pinned) return false;
-        if (!search.trim()) return true;
-        const q = search.toLowerCase();
-        const matchesTitle = n.title?.toLowerCase().includes(q);
-        const plainContent = getPlainTextPreview(n.content).toLowerCase();
-        return matchesTitle || plainContent.includes(q);
+        if (!q) return true;
+        const key = n._id || n.id ? String(n._id || n.id) : `idx-${idx}`;
+        const indexed = noteIndex.get(key);
+        if (indexed) {
+          return indexed.titleLower.includes(q) || indexed.searchLower.includes(q);
+        }
+        return Boolean(n.title?.toLowerCase().includes(q));
       })
       .sort((a, b) => {
         if (a.pinned && !b.pinned) return -1;
@@ -71,7 +68,7 @@ export default function NotesView({
           new Date(a.updatedAt || a.createdAt || 0)
         );
       });
-  }, [notes, search, filterMode]);
+  }, [notes, noteIndex, search, filterMode]);
 
   const goalsById = useMemo(
     () => new Map(goals.map((g) => [String(g._id || g.id), g])),
@@ -191,7 +188,8 @@ export default function NotesView({
                   const taskObj = taskId
                     ? tasksById.get(String(taskId))
                     : null;
-                  const previewText = getPlainTextPreview(note.content);
+                  const previewText =
+                    noteIndex.get(String(noteId))?.preview ?? "";
 
                   return (
                     <button

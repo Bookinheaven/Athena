@@ -93,6 +93,13 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
         });
         break;
 
+      case 'pause_reason':
+        await sessionService.updateProgress({
+          ...base,
+          pauseEvents: payload.pauseEvents,
+        });
+        break;
+
       case 'segment_complete': {
         const completedSeg = payload?.segment || state.segments?.[payload.segmentIndex];
         await sessionService.updateProgress({
@@ -471,6 +478,11 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
         triggerCheckpoint();
         break;
 
+      case EFFECTS.PATCH_PAUSE_REASON:
+        queueRef.current?.enqueue('pause_reason', payload);
+        triggerCheckpoint();
+        break;
+
       case EFFECTS.PATCH_RESUME:
         queueRef.current?.enqueue('resume', payload);
         triggerCheckpoint();
@@ -698,6 +710,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
       runtimeState.plannedDuration,
       s.breakDuration ?? 5 * 60,
       s.breaksNumber ?? 4,
+      { skipBreaks: Boolean(s.skipBreaks) },
     );
 
     dispatch({
@@ -740,6 +753,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
         plannedDurationOverride ?? runtimeStateRef.current.plannedDuration,
         s.breakDuration ?? 5 * 60,
         s.breaksNumber ?? 4,
+        { skipBreaks: Boolean(s.skipBreaks) },
       );
     })();
 
@@ -753,11 +767,18 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     });
   }, [dispatch]);
 
-  const cmdPause = useCallback(() => {
+  const cmdPause = useCallback((reason) => {
     const elapsed = timerRef.current?.getElapsedSeconds() ?? 0;
     dispatch({
       type: EVENTS.PAUSE,
-      payload: { pausedAtMs: Date.now(), elapsedSeconds: elapsed },
+      payload: { pausedAtMs: Date.now(), elapsedSeconds: elapsed, reason },
+    });
+  }, [dispatch]);
+
+  const cmdSetPauseReason = useCallback((reason) => {
+    dispatch({
+      type: EVENTS.SET_PAUSE_REASON,
+      payload: { reason },
     });
   }, [dispatch]);
 
@@ -873,6 +894,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     start: cmdStart,
     pause: cmdPause,
     resume: cmdResume,
+    setPauseReason: cmdSetPauseReason,
     skipBreak: cmdSkipBreak,
     stop: cmdStop,
     discard: cmdDiscard,
@@ -889,6 +911,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     cmdStart,
     cmdPause,
     cmdResume,
+    cmdSetPauseReason,
     cmdSkipBreak,
     cmdStop,
     cmdDiscard,

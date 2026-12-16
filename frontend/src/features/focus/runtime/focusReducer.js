@@ -21,6 +21,7 @@ export const INITIAL_STATE = {
   routineStepOccurrenceId: null,
   routineTitle: null,
   routineStepTitle: null,
+  scheduleSnapshot: null,
 
   // Segments
   segments: [],
@@ -152,6 +153,14 @@ export function transition(state, event) {
           segmentIndex,
           taskIds: session.taskIds || [],
           sessionType: session.sessionType || 'quick',
+          source:
+            session.source ||
+            (session.scheduleBlockId
+              ? 'timeline'
+              : session.routineStepOccurrenceId
+                ? 'today'
+                : null),
+          scheduleSnapshot: session.scheduleSnapshot || null,
           routineOccurrenceId: session.routineOccurrenceId || null,
           routineStepOccurrenceId: session.routineStepOccurrenceId || null,
           routineTitle: session.routineTitle || null,
@@ -211,6 +220,8 @@ export function transition(state, event) {
         routineStepOccurrenceId = null,
         routineTitle = null,
         routineStepTitle = null,
+        startTime = null,
+        endTime = null,
       } = payload.context || {};
 
       const effects = [];
@@ -242,6 +253,10 @@ export function transition(state, event) {
           routineStepOccurrenceId,
           routineTitle,
           routineStepTitle,
+          scheduleSnapshot:
+            startTime || endTime
+              ? { startTime: startTime || null, endTime: endTime || null }
+              : null,
           source,
           backendCreated: false,
           segments: [],        // segments created by hook before START
@@ -312,15 +327,19 @@ export function transition(state, event) {
     case EVENTS.PAUSE: {
       if (state.phase !== PHASES.RUNNING) return noChange(state);
 
-      // payload: { pausedAtMs, elapsedSeconds }
-      const { pausedAtMs, elapsedSeconds } = payload;
+      // payload: { pausedAtMs, elapsedSeconds, reason? }
+      const { pausedAtMs, elapsedSeconds, reason } = payload;
+      const normalizedReason =
+        typeof reason === 'string' && reason.trim()
+          ? reason.trim().slice(0, 100)
+          : 'Manual Pause';
 
       const pauseEvent = {
         id: `p_${pausedAtMs}`,
         startTime: new Date(pausedAtMs).toISOString(),
         endTime: null,
         duration: 0,
-        reason: 'Manual Pause',
+        reason: normalizedReason,
       };
 
       const segments = snapshotElapsed(
@@ -392,6 +411,55 @@ export function transition(state, event) {
           { type: EFFECTS.START_TIMER, payload: { segmentIndex: state.segmentIndex } },
           { type: EFFECTS.PATCH_RESUME, payload: { pauseEvents, pauseDuration } },
         ],
+      };
+    }
+
+    case EVENTS.SET_PAUSE_REASON: {
+      if (state.phase !== PHASES.PAUSED || state.pauseEvents.length === 0) {
+        return noChange(state);
+      }
+
+      const rawReason = typeof payload?.reason === 'string' ? payload.reason.trim() : '';
+      if (!rawReason) return noChange(state);
+      const nextReason = rawReason.slice(0, 100);
+
+      let targetIdx = -1;
+      for (let i = state.pauseEvents.length - 1; i >= 0; i -= 1) {
+        if (!state.pauseEvents[i]?.endTime) {
+          targetIdx = i;
+          break;
+        }
+      }
+      if (targetIdx < 0) {
+        targetIdx = state.pauseEvents.length - 1;
+      }
+
+      const existing = state.pauseEvents[targetIdx];
+      if (!existing || existing.reason === nextReason) {
+        return noChange(state);
+      }
+
+      const pauseEvents = state.pauseEvents.map((pe, idx) =>
+        idx === targetIdx ? { ...pe, reason: nextReason } : pe
+      );
+
+      const effects = [];
+      if (state.sessionId && state.backendCreated) {
+        effects.push({
+          type: EFFECTS.PATCH_PAUSE_REASON,
+          payload: {
+            sessionId: state.sessionId,
+            pauseEvents,
+          },
+        });
+      }
+
+      return {
+        state: {
+          ...state,
+          pauseEvents,
+        },
+        effects,
       };
     }
 
@@ -487,7 +555,16 @@ export function transition(state, event) {
                 sessionStats,
               },
             },
-            { type: EFFECTS.PLAY_SOUND, payload: { event: 'session_complete' } },
+            {
+              type: EFFECTS.PLAY_SOUND,
+              payload: {
+                event: 'session_complete',
+                segType: currentSeg.type,
+                sessionId: state.sessionId,
+                segmentIndex: state.segmentIndex,
+                completedAtIso,
+              },
+            },
           ],
         };
       }
@@ -513,7 +590,16 @@ export function transition(state, event) {
               segment: segments[state.segmentIndex],
             },
           },
-          { type: EFFECTS.PLAY_SOUND, payload: { event: 'segment_complete', segType: currentSeg.type } },
+          {
+            type: EFFECTS.PLAY_SOUND,
+            payload: {
+              event: 'segment_complete',
+              segType: currentSeg.type,
+              sessionId: state.sessionId,
+              segmentIndex: state.segmentIndex,
+              completedAtIso,
+            },
+          },
         ],
       };
     }

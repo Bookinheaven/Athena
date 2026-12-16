@@ -5,6 +5,10 @@ import { useFocusRuntime } from '../hooks/useFocusRuntime.js';
 import { PHASES } from '../runtime/constants.js';
 import sessionService from '@services/sessionService.js';
 import { APP_EVENTS } from '@/config/events';
+import {
+  createTransitionFeedbackController,
+  getBrowserNotificationsEnabled,
+} from '../utils/transitionFeedback.js';
 
 const FocusContext = createContext(null);
 const FocusActionsContext = createContext(null);
@@ -14,10 +18,30 @@ export function FocusProvider({ children, initialContext }) {
   const userId = user?.id;
 
   const { settings, setSetting, saveSettingsToBackend, resetSettings } = useFocusSettings(userId);
+  const feedbackControllerRef = useRef(null);
+  if (!feedbackControllerRef.current) {
+    feedbackControllerRef.current = createTransitionFeedbackController();
+  }
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+  const sessionTitleRef = useRef('');
 
-  const handleSoundEvent = useCallback(({ event: soundEvent }) => {
-    if (!settings.isSoundEnabled || !settings.soundOnTransition) return;
-  }, [settings.isSoundEnabled, settings.soundOnTransition]);
+  const handleSoundEvent = useCallback((payload = {}) => {
+    const activeSettings = settingsRef.current || {};
+    feedbackControllerRef.current?.handleTransition(
+      {
+        ...payload,
+        sessionTitle: payload.sessionTitle ?? sessionTitleRef.current,
+      },
+      {
+        isSoundEnabled: activeSettings.isSoundEnabled,
+        soundOnTransition: activeSettings.soundOnTransition,
+        browserNotifications: getBrowserNotificationsEnabled(userIdRef.current),
+      }
+    );
+  }, []);
 
   const runtime = useFocusRuntime({
     context: initialContext,
@@ -25,6 +49,13 @@ export function FocusProvider({ children, initialContext }) {
     onSoundEvent: handleSoundEvent,
     userId,
   });
+  sessionTitleRef.current = runtime.sessionTitle;
+
+  useEffect(() => {
+    if (runtime.phase === PHASES.IDLE) {
+      feedbackControllerRef.current?.reset();
+    }
+  }, [runtime.phase]);
 
   const modifySettings = useCallback(
     async (changed) => {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React, { useState } from "react";
 import {
   Repeat,
   Clock,
@@ -18,9 +18,10 @@ import { Card, CardContent } from "@/components/ui/card.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import { formatRecurrence, formatTargetTime } from "../utils/routineUtils.js";
 
-export default function RoutineCard({
+export default React.memo(function RoutineCard({
   routine,
   goals = [],
+  linkedGoal: linkedGoalProp,
   onEdit,
   onToggleStatus,
   onArchive,
@@ -28,9 +29,12 @@ export default function RoutineCard({
 }) {
   const [stepsExpanded, setStepsExpanded] = useState(false);
 
-  const linkedGoal = goals.find(
-    (g) => (g._id || g.id) === (routine.goalId || routine.goal)
-  );
+  const linkedGoal =
+    linkedGoalProp !== undefined
+      ? linkedGoalProp
+      : goals.find(
+          (g) => (g._id || g.id) === (routine.goalId || routine.goal)
+        );
 
   const recurrenceDisplay = formatRecurrence(
     routine.recurrenceType,
@@ -220,4 +224,4 @@ export default function RoutineCard({
       </CardContent>
     </Card>
   );
-}
+});

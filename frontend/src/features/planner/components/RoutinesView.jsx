@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import {
   Repeat,
   Plus,
@@ -47,6 +47,15 @@ export default function RoutinesView({
     archiveRoutine,
     confirmDeleteRoutine,
   } = useRoutinesData();
+
+  const goalsById = useMemo(() => {
+    const map = new Map();
+    for (const g of goals) {
+      const id = g?._id || g?.id;
+      if (id) map.set(String(id), g);
+    }
+    return map;
+  }, [goals]);
 
   if (isError) {
     return (
@@ -168,17 +177,23 @@ export default function RoutinesView({
         </div>
       ) : filteredRoutines.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredRoutines.map((routine) => (
-            <RoutineCard
-              key={routine.id || routine._id}
-              routine={routine}
-              goals={goals}
-              onEdit={openEditRoutine}
-              onToggleStatus={toggleRoutineStatus}
-              onArchive={archiveRoutine}
-              onDelete={setRoutineToDelete}
-            />
-          ))}
+          {filteredRoutines.map((routine) => {
+            const rawGoalId = routine.goalId || routine.goal;
+            const linkedGoal = rawGoalId
+              ? goalsById.get(String(rawGoalId)) || null
+              : null;
+            return (
+              <RoutineCard
+                key={routine.id || routine._id}
+                routine={routine}
+                linkedGoal={linkedGoal}
+                onEdit={openEditRoutine}
+                onToggleStatus={toggleRoutineStatus}
+                onArchive={archiveRoutine}
+                onDelete={setRoutineToDelete}
+              />
+            );
+          })}
         </div>
       ) : routines.length === 0 ? (
         /* Zero routines empty state */

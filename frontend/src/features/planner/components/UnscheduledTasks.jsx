@@ -24,6 +24,7 @@ import {
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
 import { getTaskProductDate, getTaskScheduleInfo } from "@/utils/dateUtils.js";
 import {
+  buildExcludedDecomposedParentIds,
   buildTaskMap,
   getParentTitle,
   isActionableTimelineBacklogTask,
@@ -68,11 +69,17 @@ export default function UnscheduledTasks({
   }, [scheduledBlocks]);
 
   const taskMap = useMemo(() => buildTaskMap(tasks), [tasks]);
+  const excludedParentIds = useMemo(
+    () => buildExcludedDecomposedParentIds(tasks),
+    [tasks]
+  );
 
   const filteredTasks = useMemo(() => {
+    const hasSearch = Boolean(searchQuery.trim());
+    const query = hasSearch ? searchQuery.toLowerCase() : "";
     return tasks.filter((t) => {
       // Exclude closed tasks and container parents with active scheduled children
-      if (!isActionableTimelineBacklogTask(t, tasks)) return false;
+      if (!isActionableTimelineBacklogTask(t, excludedParentIds)) return false;
 
       // Filter Mode
       if (filterMode === "unscheduled" && scheduledTaskIds.has(t._id.toString())) {
@@ -84,8 +91,7 @@ export default function UnscheduledTasks({
       }
 
       // Search Query
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
+      if (hasSearch) {
         const matchesTitle = t.title.toLowerCase().includes(query);
         const matchesDescription = t.description?.toLowerCase().includes(query);
         if (!matchesTitle && !matchesDescription) return false;
@@ -93,7 +99,7 @@ export default function UnscheduledTasks({
 
       return true;
     });
-  }, [tasks, filterMode, scheduledTaskIds, selectedDate, searchQuery]);
+  }, [tasks, excludedParentIds, filterMode, scheduledTaskIds, selectedDate, searchQuery]);
 
   const filteredRoutines = useMemo(() => {
     return routineOccurrences.filter((r) => {

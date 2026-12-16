@@ -17,6 +17,7 @@ import {
 import { registerTransientCacheCleaner } from "../../../../services/userStateService.js";
 import { getPreferredFocusDurationSeconds } from "../../focus/hooks/useFocusSettings.js";
 import {
+  buildExcludedDecomposedParentIds,
   getParentTaskId,
   getTaskId,
   isActionableTodayTask,
@@ -428,8 +429,9 @@ export const useTodayData = () => {
 
   // Derived today's tasks matching canonical product date & backend container exclusion rules
   const todayTasks = useMemo(() => {
+    const excludedParentIds = buildExcludedDecomposedParentIds(data.tasks);
     return data.tasks
-      .filter((t) => isActionableTodayTask(t, data.tasks))
+      .filter((t) => isActionableTodayTask(t, excludedParentIds))
       .sort((a, b) => (a.order || 0) - (b.order || 0));
   }, [data.tasks]);
 
@@ -545,7 +547,7 @@ export const useTodayData = () => {
 
   const handleToggleTaskStatus = useCallback(
     async (taskId, currentStatus) => {
-      const targetTask = data.tasks.find((t) => getTaskId(t) === taskId);
+      const targetTask = dataRef.current.tasks.find((t) => getTaskId(t) === taskId);
       const newStatus = currentStatus === "completed" ? "todo" : "completed";
       const optimisticData = {
         ...dataRef.current,
@@ -609,7 +611,7 @@ export const useTodayData = () => {
         toast.error(err?.message || "Failed to update task status");
       }
     },
-    [data.tasks, syncCache, instanceId]
+    [syncCache, instanceId]
   );
 
   const handleConfirmHierarchyPrompt = useCallback(async () => {
@@ -723,7 +725,7 @@ export const useTodayData = () => {
 
   const handleCompleteRoutineStep = useCallback(
     async (occurrenceId, stepId, isCompleted = true) => {
-      const prevOccurrences = [...routineOccurrences];
+      const prevOccurrences = [...routinesRef.current];
 
       // Optimistic update
       setRoutineOccurrences((prev) =>
@@ -773,12 +775,12 @@ export const useTodayData = () => {
         return false;
       }
     },
-    [routineOccurrences]
+    []
   );
 
   const handleSkipRoutineOccurrence = useCallback(
     async (occurrenceId) => {
-      const prevOccurrences = [...routineOccurrences];
+      const prevOccurrences = [...routinesRef.current];
 
       // Optimistic update
       setRoutineOccurrences((prev) =>
@@ -804,12 +806,12 @@ export const useTodayData = () => {
         return false;
       }
     },
-    [routineOccurrences]
+    []
   );
 
   const handleUnskipRoutineOccurrence = useCallback(
     async (occurrenceId) => {
-      const prevOccurrences = [...routineOccurrences];
+      const prevOccurrences = [...routinesRef.current];
 
       // Optimistic update
       setRoutineOccurrences((prev) =>
@@ -844,7 +846,7 @@ export const useTodayData = () => {
         return false;
       }
     },
-    [routineOccurrences]
+    []
   );
 
   const handleRefetchRoutines = useCallback(async () => {

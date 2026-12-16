@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef, useEffect } from "react";
+import React, { useMemo, useState, useRef, useEffect } from "react";
 import {
   Play,
   Trash2,
@@ -85,7 +85,7 @@ export function computeResizedBlockRange({
   };
 }
 
-export default function ScheduleBlockItem({
+export default React.memo(function ScheduleBlockItem({
   block,
   column = 0,
   totalColumns = 1,
@@ -561,4 +561,4 @@ export default function ScheduleBlockItem({
       )}
     </div>
   );
-}
+});

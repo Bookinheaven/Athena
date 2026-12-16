@@ -1,12 +1,14 @@
 import React from "react";
 import { Clock, Calendar, Target, Coffee, Repeat } from "lucide-react";
 import { EditableTitle } from "./EditableTitle.jsx";
+import { resolveAuthoritativeSessionContext } from "../../utils/sessionContext.js";
 
 export const FocusTaskCard = ({
   taskTitle,
   setTaskTitle,
   navContext,
-  isScheduled,
+  runtimeState,
+  isScheduled: isScheduledProp,
   scheduleBlock,
   currentSegment,
   segmentIndex,
@@ -17,6 +19,13 @@ export const FocusTaskCard = ({
   todos = [],
 }) => {
   const plannedMinutes = Math.round((plannedDuration || 1500) / 60);
+
+  const authCtx = resolveAuthoritativeSessionContext({
+    runtimeState,
+    navContext,
+    scheduleBlock,
+  });
+  const isScheduled = Boolean(isScheduledProp || authCtx.isScheduled);
 
   // Format scheduled block time interval
   const formatTime = (isoString) => {
@@ -29,12 +38,8 @@ export const FocusTaskCard = ({
     }
   };
 
-  const startTimeStr =
-    formatTime(navContext?.startTime) ||
-    formatTime(scheduleBlock?.startTime);
-  const endTimeStr =
-    formatTime(navContext?.endTime) ||
-    formatTime(scheduleBlock?.endTime);
+  const startTimeStr = formatTime(authCtx.startTime);
+  const endTimeStr = formatTime(authCtx.endTime);
 
   const scheduledTimeInterval =
     startTimeStr && endTimeStr ? `${startTimeStr} – ${endTimeStr}` : null;
@@ -44,7 +49,7 @@ export const FocusTaskCard = ({
   return (
     <div className="w-full flex flex-col items-center text-center max-w-xl mx-auto mb-6 px-4">
       <div className="flex items-center gap-2 flex-wrap justify-center mb-3">
-        {isScheduled || navContext?.source === "timeline" ? (
+        {isScheduled || authCtx.source === "timeline" ? (
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-400 text-xs font-bold tracking-wide">
             <Calendar size={13} />
             <span>
@@ -55,21 +60,23 @@ export const FocusTaskCard = ({
             <span className="opacity-40">•</span>
             <span>{plannedMinutes}m</span>
           </div>
-        ) : navContext?.routineStepOccurrenceId ? (
+        ) : authCtx.routineStepOccurrenceId || authCtx.routineOccurrenceId ? (
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold tracking-wide">
             <Repeat size={13} />
-            <span>Routine Step</span>
+            <span>
+              {authCtx.routineTitle ? `Routine • ${authCtx.routineTitle}` : "Routine Step"}
+            </span>
             <span className="opacity-40">•</span>
             <span>{plannedMinutes}m</span>
           </div>
-        ) : navContext?.source === "today" ? (
+        ) : authCtx.source === "today" ? (
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/10 border border-purple-500/30 text-purple-400 text-xs font-bold tracking-wide">
             <Target size={13} />
             <span>Today's Priority</span>
             <span className="opacity-40">•</span>
             <span>{plannedMinutes}m</span>
           </div>
-        ) : navContext?.source === "planner" ? (
+        ) : authCtx.source === "planner" ? (
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 text-xs font-bold tracking-wide">
             <Target size={13} />
             <span>Planner Task</span>

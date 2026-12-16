@@ -19,6 +19,10 @@ import { DistractionsWidget } from "./widgets/DistractionsWidget.jsx";
 import { SessionStatsWidget } from "./widgets/SessionStatsWidget.jsx";
 import { MotivationalBanner } from "../../shared/MotivationalBanner.jsx";
 import toast from "react-hot-toast";
+import {
+  resolveFocusTaskTitle,
+  getActivePauseReason,
+} from "../../../utils/sessionContext.js";
 
 export const DEFAULT_CUSTOM_LAYOUT = [
   { id: "task", visible: true, x: 16, y: 16, width: 720, height: 176, zIndex: 1 },
@@ -675,16 +679,21 @@ export const CustomWorkspace = ({
   const totalBreakSegments = segments.filter((s) => s.type === "break").length || 0;
   const completedBreakSegments = segments.filter((s) => s.type === "break" && s.completedAt).length;
 
-  const activeTaskTitle = useMemo(() => {
-    if (sessionTitle && sessionTitle !== "Untitled Work") {
-      return sessionTitle;
-    }
-    if (state.taskIds?.length > 0) {
-      const task = todos?.find((t) => String(t.id || t._id) === String(state.taskIds[0]));
-      if (task?.title) return task.title;
-    }
-    return navContext?.title || sessionTitle || "Focus Session";
-  }, [sessionTitle, state.taskIds, todos, navContext?.title]);
+  const activeTaskTitle = useMemo(
+    () =>
+      resolveFocusTaskTitle({
+        runtimeState: state,
+        sessionTitle,
+        todos,
+        navContext,
+      }),
+    [sessionTitle, state, todos, navContext]
+  );
+
+  const activePauseReason = useMemo(
+    () => getActivePauseReason(state.pauseEvents, isPaused),
+    [state.pauseEvents, isPaused]
+  );
 
   const handleUpdateTitle = (newTitle) => {
     const trimmed = newTitle?.trim();
@@ -706,6 +715,7 @@ export const CustomWorkspace = ({
               taskTitle={activeTaskTitle}
               setTaskTitle={handleUpdateTitle}
               navContext={navContext}
+              runtimeState={state}
               isScheduled={state.isScheduled}
               scheduleBlock={state.scheduleBlockId}
               currentSegment={currentSegment}
@@ -760,7 +770,8 @@ export const CustomWorkspace = ({
               onStop={handleStop}
               onReset={handleReset}
               onSkipBreak={() => commands.skipBreak()}
-              onSelectPauseReason={(reason) => onDistractionToggle(reason)}
+              activePauseReason={activePauseReason}
+              onSelectPauseReason={(reason) => commands.setPauseReason(reason)}
             />
           </div>
         );
@@ -899,6 +910,7 @@ export const CustomWorkspace = ({
       sessionReview,
       selectedDuration,
       activeTaskTitle,
+      activePauseReason,
       totalFocusSegments,
       completedFocusSegments,
       totalBreakSegments,

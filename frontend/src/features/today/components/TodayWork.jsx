@@ -29,6 +29,14 @@ export default function TodayWork({
     () => buildTaskMap(Array.isArray(allTasks) ? allTasks : tasks),
     [allTasks, tasks]
   );
+  const goalsById = useMemo(() => {
+    const map = new Map();
+    for (const g of goals) {
+      const id = g?._id || g?.id;
+      if (id) map.set(String(id), g);
+    }
+    return map;
+  }, [goals]);
 
   const handleFormSubmit = async (e) => {
     e.preventDefault();
@@ -133,7 +141,7 @@ export default function TodayWork({
       <div className="space-y-2.5 max-h-[520px] sm:max-h-[620px] overflow-y-auto custom-scrollbar pr-1">
         {tasks.length > 0 ? (
           tasks.map((task) => {
-            const goalObj = goals.find((g) => g._id === task.goal);
+            const goalObj = task.goal ? goalsById.get(String(task.goal)) || null : null;
             return (
               <TodayTaskItem
                 key={task._id}

@@ -109,10 +109,51 @@ export const FocusWorkspace = ({
   }, [runtime.isIdle, hasExplicitDuration, hasCustomDurationSelected, settings?.focusDuration]);
 
   const effectiveNavContext = useMemo(() => {
-    if (navContext?.source) return navContext;
-    if (runtime?.state?.source) return { ...navContext, source: runtime.state.source };
-    return navContext;
-  }, [navContext, runtime?.state?.source]);
+    const rs = runtime?.state;
+    const hasRuntimeIdentity = Boolean(
+      rs &&
+        (rs.backendCreated ||
+          rs.sessionId ||
+          rs.routineStepOccurrenceId ||
+          rs.routineOccurrenceId ||
+          rs.scheduleBlockId ||
+          rs.isScheduled ||
+          rs.source)
+    );
+    const navMatchesRuntime =
+      !hasRuntimeIdentity ||
+      Boolean(
+        navContext &&
+          ((rs?.routineStepOccurrenceId &&
+            navContext.routineStepOccurrenceId === rs.routineStepOccurrenceId) ||
+            (rs?.scheduleBlockId &&
+              navContext.scheduleBlockId === rs.scheduleBlockId) ||
+            (rs?.sessionTitle && navContext.title === rs.sessionTitle))
+      );
+    const baseNav = navMatchesRuntime ? navContext : null;
+
+    if (!rs) return baseNav;
+    return {
+      ...(baseNav || {}),
+      source:
+        rs.source ||
+        baseNav?.source ||
+        (rs.scheduleBlockId
+          ? "timeline"
+          : rs.routineStepOccurrenceId
+            ? "today"
+            : null),
+      routineOccurrenceId:
+        rs.routineOccurrenceId || baseNav?.routineOccurrenceId || null,
+      routineStepOccurrenceId:
+        rs.routineStepOccurrenceId || baseNav?.routineStepOccurrenceId || null,
+      routineTitle: rs.routineTitle || baseNav?.routineTitle || null,
+      routineStepTitle: rs.routineStepTitle || baseNav?.routineStepTitle || null,
+      scheduleBlockId: rs.scheduleBlockId || baseNav?.scheduleBlockId || null,
+      startTime: rs.scheduleSnapshot?.startTime || baseNav?.startTime || null,
+      endTime: rs.scheduleSnapshot?.endTime || baseNav?.endTime || null,
+    };
+  }, [navContext, runtime?.state]);
 
   // Workspace mode: standard | zen | custom
   const modeKey = useMemo(
@@ -238,7 +279,8 @@ export const FocusWorkspace = ({
       const segs = createSegments(
         selectedDuration,
         s.breakDuration ?? 5 * 60,
-        s.breaksNumber ?? 4
+        s.breaksNumber ?? 4,
+        { skipBreaks: Boolean(s.skipBreaks) }
       );
       commands.start(segs, selectedDuration);
     } else {

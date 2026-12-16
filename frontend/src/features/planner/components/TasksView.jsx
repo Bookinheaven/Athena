@@ -307,6 +307,14 @@ export default function TasksView({
   }, [filteredTasks, sortBy]);
 
   const taskMap = useMemo(() => buildTaskMap(tasks), [tasks]);
+  const goalsById = useMemo(() => {
+    const map = new Map();
+    for (const g of goals) {
+      const id = g?._id || g?.id;
+      if (id) map.set(String(id), g);
+    }
+    return map;
+  }, [goals]);
 
   const hierarchyNodes = useMemo(
     () => groupTasksForHierarchyView(tasks, sortedTasks),
@@ -327,8 +335,8 @@ export default function TasksView({
 
   const selectedTask = useMemo(() => {
     if (!selectedTaskId) return null;
-    return tasks.find((t) => getTaskId(t) === selectedTaskId) || null;
-  }, [tasks, selectedTaskId]);
+    return taskMap.get(String(selectedTaskId)) || null;
+  }, [taskMap, selectedTaskId]);
 
   const selectedTaskHierarchy = useMemo(() => {
     if (!selectedTask) return null;
@@ -783,7 +791,7 @@ export default function TasksView({
                 const isSelected = taskId === selectedTaskId;
                 const isBatchSelected = selectedBatchIds.has(taskId);
                 const scheduleInfo = getTaskScheduleInfo(task);
-                const goalObj = goals.find((g) => g._id === task.goal);
+                const goalObj = task.goal ? goalsById.get(String(task.goal)) || null : null;
                 const summary = task.subtaskSummary;
                 const progressDenom = summary
                   ? summary.completedCount + summary.activeCount
@@ -1073,7 +1081,7 @@ export default function TasksView({
                       variant="secondary"
                       className="rounded-md font-medium"
                     >
-                      {goals.find((g) => g._id === selectedTask.goal)?.title ||
+                      {(selectedTask.goal && goalsById.get(String(selectedTask.goal))?.title) ||
                         "Goal Task"}
                     </Badge>
                   ) : (

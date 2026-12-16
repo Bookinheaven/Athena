@@ -1,7 +1,8 @@
+import React from "react";
 import { CheckCircle2, Circle, Play } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 
-export default function TodayTaskItem({
+export default React.memo(function TodayTaskItem({
   task,
   goalObj,
   parentTitle = null,
@@ -89,4 +90,4 @@ export default function TodayTaskItem({
       </div>
     </div>
   );
-}
+});

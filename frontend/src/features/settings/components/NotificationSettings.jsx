@@ -2,7 +2,16 @@ import React, { useState, useEffect, useRef } from "react";
 import { Volume2, ShieldCheck, Check, Loader2, AlertCircle } from "lucide-react";
 import { useAuth } from "@contexts/AuthContext";
 import { useFocusSettings } from "@/features/focus/hooks/useFocusSettings";
+import {
+  getBrowserNotificationsEnabled,
+  setBrowserNotificationsEnabled,
+} from "@/features/focus/utils/transitionFeedback";
 import { APP_CONFIG } from "@/config/branding";
+
+function readBrowserNotificationPermission() {
+  if (typeof Notification === "undefined") return "unsupported";
+  return Notification.permission || "default";
+}
 
 export const NotificationSettings = () => {
   const { user } = useAuth();
@@ -10,9 +19,20 @@ export const NotificationSettings = () => {
   const { settings, setSetting, saveSettingsToBackend } = useFocusSettings(userId);
   const [saveStatus, setSaveStatus] = useState("idle"); // 'idle' | 'saving' | 'saved' | 'error'
   const [saveError, setSaveError] = useState("");
+  const [browserNotifications, setBrowserNotifications] = useState(() =>
+    getBrowserNotificationsEnabled(userId)
+  );
+  const [permissionState, setPermissionState] = useState(() =>
+    readBrowserNotificationPermission()
+  );
   const saveTimerRef = useRef(null);
   const saveSeqRef = useRef(0);
   const lastFailedActionRef = useRef(null);
+
+  useEffect(() => {
+    setBrowserNotifications(getBrowserNotificationsEnabled(userId));
+    setPermissionState(readBrowserNotificationPermission());
+  }, [userId]);
 
   useEffect(() => {
     return () => {
@@ -48,6 +68,43 @@ export const NotificationSettings = () => {
   const handleToggle = (key) => {
     const updated = !settings[key];
     return persistToggle(key, updated);
+  };
+
+  const handleToggleBrowserNotifications = async () => {
+    const currentPerm = readBrowserNotificationPermission();
+    setPermissionState(currentPerm);
+
+    if (currentPerm === "unsupported") {
+      setBrowserNotifications(false);
+      setBrowserNotificationsEnabled(userId, false);
+      return;
+    }
+
+    if (browserNotifications) {
+      setBrowserNotifications(false);
+      setBrowserNotificationsEnabled(userId, false);
+      return;
+    }
+
+    if (currentPerm === "denied") {
+      setBrowserNotifications(false);
+      setBrowserNotificationsEnabled(userId, false);
+      return;
+    }
+
+    let nextPerm = currentPerm;
+    if (currentPerm === "default" && typeof Notification?.requestPermission === "function") {
+      try {
+        nextPerm = await Notification.requestPermission();
+      } catch {
+        nextPerm = "denied";
+      }
+      setPermissionState(nextPerm);
+    }
+
+    const enabled = nextPerm === "granted";
+    setBrowserNotifications(enabled);
+    setBrowserNotificationsEnabled(userId, enabled);
   };
 
   return (
@@ -158,6 +215,43 @@ export const NotificationSettings = () => {
               />
             </button>
           </div>
+
+          <div className="flex items-center justify-between py-3">
+            <div className="space-y-0.5 pr-4">
+              <p className="text-xs font-medium text-foreground">Browser Transition Notifications</p>
+              <p className="text-[11px] text-muted-foreground">
+                {permissionState === "denied"
+                  ? "Notifications are blocked in your browser settings."
+                  : permissionState === "unsupported"
+                    ? "Desktop notifications are unavailable in this environment."
+                    : "Show an optional desktop notification when focus or break segments finish."}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-label="Browser Transition Notifications"
+              aria-checked={browserNotifications && permissionState === "granted"}
+              disabled={permissionState === "denied" || permissionState === "unsupported"}
+              onClick={handleToggleBrowserNotifications}
+              className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                permissionState === "denied" || permissionState === "unsupported"
+                  ? "opacity-50 cursor-not-allowed bg-muted"
+                  : browserNotifications && permissionState === "granted"
+                    ? "cursor-pointer bg-primary"
+                    : "cursor-pointer bg-muted"
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out ${
+                  browserNotifications && permissionState === "granted"
+                    ? "translate-x-4"
+                    : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -168,7 +262,7 @@ export const NotificationSettings = () => {
           <span>Distraction-Free Architecture</span>
         </div>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          {APP_CONFIG.shortName} prioritizes deep uninterrupted work. Operating system push popups and browser desktop notifications are omitted by design to protect flow state from external interruptions.
+          {APP_CONFIG.shortName} prioritizes deep uninterrupted work. Desktop transition alerts remain off by default so external popups only appear if you explicitly enable them.
         </p>
       </div>
     </div>

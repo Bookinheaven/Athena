@@ -667,8 +667,8 @@ export const FocusSettings = () => {
               onChange={() => handleToggle("autoStartBreaks")}
             />
             <ToggleRow
-              label="Allow Skipping Breaks"
-              description="Allow immediately starting the next focus segment without completing the break."
+              label="Skip All Breaks"
+              description="Run continuous focus sessions without scheduling break intervals."
               checked={settings.skipBreaks ?? false}
               onChange={() => handleToggle("skipBreaks")}
             />

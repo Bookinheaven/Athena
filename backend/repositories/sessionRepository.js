@@ -445,7 +445,13 @@ async function mergeSessionPausesInTx(client, sessionId, pauseEvents) {
       )
       ON CONFLICT (session_id, client_pause_id)
       DO UPDATE SET end_time = COALESCE(EXCLUDED.end_time, session_pause_events.end_time),
-                    duration_seconds = GREATEST(session_pause_events.duration_seconds, EXCLUDED.duration_seconds)`,
+                    duration_seconds = GREATEST(session_pause_events.duration_seconds, EXCLUDED.duration_seconds),
+                    reason = CASE
+                      WHEN NULLIF(BTRIM(EXCLUDED.reason), '') IS NOT NULL
+                           AND EXCLUDED.reason <> 'Manual Pause'
+                      THEN EXCLUDED.reason
+                      ELSE session_pause_events.reason
+                    END`,
       [
         sessionId,
         pId,

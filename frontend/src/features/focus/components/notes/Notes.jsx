@@ -27,6 +27,7 @@ import { PLACEHOLDERS } from "@/constants/placeholders.js";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
+import { buildNoteSearchIndex } from "@/utils/noteTextUtils.js";
 
 const MenuBar = ({ editor }) => {
   if (!editor) return null;
@@ -246,7 +247,9 @@ export const Notes = ({
     previousEditingId.current = editingId;
   }, [editingId, deleteNote]);
 
-  const allAvailableTasks = useMemo(() => {
+  const notesIndexCacheRef = useRef(new Map());
+
+  const { allAvailableTasks, availableTasksById } = useMemo(() => {
     const map = new Map();
     // 1. Tasks from tasks prop (hydrated by useFocusTasks)
     (tasks || []).forEach((t) => {
@@ -287,12 +290,20 @@ export const Notes = ({
         }
       }
     });
-    return Array.from(map.values());
+    return {
+      allAvailableTasks: Array.from(map.values()),
+      availableTasksById: map,
+    };
   }, [tasks, todos, notes]);
 
+  const noteSearchIndex = useMemo(
+    () => buildNoteSearchIndex(notes, notesIndexCacheRef),
+    [notes]
+  );
+
   const selectedTask = useMemo(
-    () => allAvailableTasks.find((t) => String(t.id) === String(selectedTaskId)),
-    [selectedTaskId, allAvailableTasks],
+    () => (selectedTaskId ? availableTasksById.get(String(selectedTaskId)) : undefined),
+    [selectedTaskId, availableTasksById]
   );
 
   const filteredNotes = useMemo(() => {
@@ -305,23 +316,31 @@ export const Notes = ({
         return !raw;
       });
     } else {
+      const targetId = String(selectedTaskId);
       baseNotes = notes.filter((n) => {
         const raw = n.taskId || (typeof n.task === "object" ? n.task?._id : n.task);
-        return String(raw) === String(selectedTaskId);
+        return String(raw) === targetId;
       });
     }
 
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      return baseNotes.filter(n =>
-        n.title?.toLowerCase().includes(query) ||
-        n.content?.toLowerCase().includes(query)
-      );
+    const trimmed = searchQuery.trim();
+    if (trimmed) {
+      const query = trimmed.toLowerCase();
+      return baseNotes.filter((n) => {
+        const indexed = noteSearchIndex.get(String(n._id || n.id));
+        if (indexed) {
+          return indexed.titleLower.includes(query) || indexed.searchLower.includes(query);
+        }
+        return Boolean(n.title?.toLowerCase().includes(query));
+      });
     }
     return baseNotes;
-  }, [notes, selectedTaskId, searchQuery]);
+  }, [notes, noteSearchIndex, selectedTaskId, searchQuery]);
 
-  const currentNote = notes.find((n) => n.id === editingId);
+  const currentNote = useMemo(
+    () => notes.find((n) => n.id === editingId),
+    [notes, editingId]
+  );
 
   const noteCounts = useMemo(() => {
     return notes.reduce((acc, note) => {
@@ -842,10 +861,10 @@ export const Notes = ({
                       note.taskId ||
                       (typeof note.task === "object" ? note.task?._id : note.task);
                     const linkedTask = rawTaskId
-                      ? allAvailableTasks.find(
-                        (item) => String(item.id) === String(rawTaskId)
-                      )
+                      ? availableTasksById.get(String(rawTaskId)) || null
                       : null;
+                    const notePreview =
+                      noteSearchIndex.get(String(note._id || note.id))?.preview || "";
 
                     return (
                       <div
@@ -874,7 +893,7 @@ export const Notes = ({
                         </div>
 
                         <div className="text-[11px] text-muted-foreground line-clamp-2 opacity-80 mb-2 leading-relaxed">
-                          {note.content?.replace(/<[^>]*>?/gm, "").trim() || "Empty note content..."}
+                          {notePreview || "Empty note content..."}
                         </div>
 
                         <div className="flex items-center justify-between text-[10px] text-muted-foreground opacity-70">

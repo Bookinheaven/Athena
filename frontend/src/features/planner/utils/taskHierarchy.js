@@ -41,32 +41,59 @@ export function hasTaskScheduledDate(task) {
 }
 
 /**
+ * Precomputes the Set of decomposed parent task IDs that must be excluded from
+ * daily actionable lists in a single O(N) pass over `allTasks`.
+ */
+export function buildExcludedDecomposedParentIds(allTasks = []) {
+  const excluded = new Set();
+  for (const candidate of allTasks) {
+    if (!candidate || candidate.status === "cancelled") continue;
+    const parentId = getParentTaskId(candidate);
+    if (!parentId || excluded.has(parentId)) continue;
+    if (hasTaskScheduledDate(candidate)) {
+      excluded.add(parentId);
+    }
+  }
+  return excluded;
+}
+
+/**
  * Mirrors backend TaskOccurrenceRepository.reconcileParentStreakExclusion:
  * A container parent is excluded from daily actionable commitment lists when it has
  * at least one non-cancelled child that has a planned date. When all children are
  * unscheduled, cancelled, or detached, the parent remains actionable.
+ *
+ * Accepts either a precomputed Set (from buildExcludedDecomposedParentIds) for O(1)
+ * lookup or the full tasks array for standalone callers.
  */
-export function isExcludedDecomposedParent(task, allTasks = []) {
+export function isExcludedDecomposedParent(task, allTasksOrExcludedSet = []) {
   const taskId = getTaskId(task);
   if (!taskId) return false;
-  const activeChildren = allTasks.filter(
-    (candidate) =>
-      getParentTaskId(candidate) === taskId && candidate.status !== "cancelled"
-  );
-  if (activeChildren.length === 0) return false;
-  return activeChildren.some((child) => hasTaskScheduledDate(child));
+  if (allTasksOrExcludedSet instanceof Set) {
+    return allTasksOrExcludedSet.has(taskId);
+  }
+  for (const candidate of allTasksOrExcludedSet) {
+    if (
+      getParentTaskId(candidate) === taskId &&
+      candidate.status !== "cancelled" &&
+      hasTaskScheduledDate(candidate)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
-export function isActionableTodayTask(task, allTasks = []) {
+export function isActionableTodayTask(task, allTasksOrExcludedSet = []) {
   if (!isTaskPlannedForToday(task)) return false;
-  return !isExcludedDecomposedParent(task, allTasks);
+  return !isExcludedDecomposedParent(task, allTasksOrExcludedSet);
 }
 
-export function isActionableTimelineBacklogTask(task, allTasks = []) {
+export function isActionableTimelineBacklogTask(task, allTasksOrExcludedSet = []) {
   if (!task || task.status === "completed" || task.status === "cancelled") {
     return false;
   }
-  return !isExcludedDecomposedParent(task, allTasks);
+  return !isExcludedDecomposedParent(task, allTasksOrExcludedSet);
 }
 
 /**

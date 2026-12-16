@@ -800,6 +800,11 @@ export const usePlannerData = () => {
     setNoteModalOpen(true);
   }, []);
 
+  const routinesCount = useMemo(
+    () => routines.filter((r) => r.status === "active").length,
+    [routines]
+  );
+
   const hasPartialErrors = Object.keys(partialErrors).length > 0;
 
   return {
@@ -818,7 +823,7 @@ export const usePlannerData = () => {
     goals,
     notes,
     routines,
-    routinesCount: routines.filter((r) => r.status === "active").length,
+    routinesCount,
     modals: {
       taskModalOpen,
       setTaskModalOpen,

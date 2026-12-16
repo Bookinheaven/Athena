@@ -130,34 +130,47 @@ export default function TimelineGrid({
     return result;
   }, [blocks]);
 
-  // Drag over grid calculation
+  // Drag over grid calculation (only updates state when snapped 15-min slot changes)
   const handleDragOver = (e) => {
     e.preventDefault();
     if (!gridRef.current) return;
 
     const rect = gridRef.current.getBoundingClientRect();
+    if (!rect || rect.height <= 0) return;
+
     const offsetY = e.clientY - rect.top;
     const ratio = Math.max(0, Math.min(1, offsetY / rect.height));
 
     const rawMinutes = Math.round(ratio * TOTAL_MINUTES) + START_HOUR * 60;
     const snappedMinutes = Math.floor(rawMinutes / 15) * 15; // snap to 15 min
-
-    const startMinutesInGrid = snappedMinutes - START_HOUR * 60;
-    const topPercent = (startMinutesInGrid / TOTAL_MINUTES) * 100;
     const durationMinutes = 60; // default 60 min preview
-    const heightPercent = (durationMinutes / TOTAL_MINUTES) * 100;
 
-    const hours = Math.floor(snappedMinutes / 60);
-    const mins = snappedMinutes % 60;
-    const timeLabel = `${hours.toString().padStart(2, "0")}:${mins
-      .toString()
-      .padStart(2, "0")}`;
+    setDragPreview((prev) => {
+      if (
+        prev &&
+        prev.snappedMinutes === snappedMinutes &&
+        prev.durationMinutes === durationMinutes
+      ) {
+        return prev;
+      }
 
-    setDragPreview({
-      topPercent,
-      heightPercent,
-      timeLabel,
-      snappedMinutes,
+      const startMinutesInGrid = snappedMinutes - START_HOUR * 60;
+      const topPercent = (startMinutesInGrid / TOTAL_MINUTES) * 100;
+      const heightPercent = (durationMinutes / TOTAL_MINUTES) * 100;
+
+      const hours = Math.floor(snappedMinutes / 60);
+      const mins = snappedMinutes % 60;
+      const timeLabel = `${hours.toString().padStart(2, "0")}:${mins
+        .toString()
+        .padStart(2, "0")}`;
+
+      return {
+        topPercent,
+        heightPercent,
+        timeLabel,
+        snappedMinutes,
+        durationMinutes,
+      };
     });
   };
 

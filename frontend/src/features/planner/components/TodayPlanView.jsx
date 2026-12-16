@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input.jsx";
 import { isTaskPlannedForToday, getTaskScheduleInfo } from "@/utils/dateUtils.js";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
 import {
+  buildExcludedDecomposedParentIds,
   buildTaskMap,
   getParentTitle,
   isActionableTodayTask,
@@ -37,29 +38,39 @@ export default function TodayPlanView({
   const [unplannedSearch, setUnplannedSearch] = useState("");
 
   const taskMap = useMemo(() => buildTaskMap(tasks), [tasks]);
+  const excludedParentIds = useMemo(
+    () => buildExcludedDecomposedParentIds(tasks),
+    [tasks]
+  );
+  const goalsById = useMemo(() => {
+    const map = new Map();
+    for (const g of goals) {
+      const id = g?._id || g?.id;
+      if (id) map.set(String(id), g);
+    }
+    return map;
+  }, [goals]);
 
   const todayTasks = useMemo(() => {
     return tasks
-      .filter((t) => isActionableTodayTask(t, tasks))
+      .filter((t) => isActionableTodayTask(t, excludedParentIds))
       .sort((a, b) => (a.order || 0) - (b.order || 0));
-  }, [tasks]);
+  }, [tasks, excludedParentIds]);
 
   const completedTodayTasks = useMemo(() => {
     return todayTasks.filter((t) => t.status === "completed");
   }, [todayTasks]);
 
   const unplannedTasks = useMemo(() => {
-    return tasks
-      .filter((t) => {
-        if (t.status === "completed" || t.status === "cancelled") return false;
-        if (isTaskPlannedForToday(t)) return false;
-        return !isExcludedDecomposedParent(t, tasks);
-      })
-      .filter((t) => {
-        if (!unplannedSearch.trim()) return true;
-        return t.title.toLowerCase().includes(unplannedSearch.toLowerCase());
-      });
-  }, [tasks, unplannedSearch]);
+    const query = unplannedSearch.trim().toLowerCase();
+    return tasks.filter((t) => {
+      if (t.status === "completed" || t.status === "cancelled") return false;
+      if (isTaskPlannedForToday(t)) return false;
+      if (isExcludedDecomposedParent(t, excludedParentIds)) return false;
+      if (query && !t.title.toLowerCase().includes(query)) return false;
+      return true;
+    });
+  }, [tasks, excludedParentIds, unplannedSearch]);
 
   return (
     <div className="space-y-6">
@@ -93,7 +104,7 @@ export default function TodayPlanView({
           {todayTasks.length > 0 ? (
             todayTasks.map((task) => {
               const isCompleted = task.status === "completed";
-              const goalObj = goals.find((g) => g._id === task.goal);
+              const goalObj = task.goal ? goalsById.get(String(task.goal)) || null : null;
               const parentTitle = getParentTitle(task, taskMap);
 
               return (
@@ -264,7 +275,7 @@ export default function TodayPlanView({
               <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
                 {unplannedTasks.length > 0 ? (
                   unplannedTasks.map((task) => {
-                    const goalObj = goals.find((g) => g._id === task.goal);
+                    const goalObj = task.goal ? goalsById.get(String(task.goal)) || null : null;
                     const scheduleInfo = getTaskScheduleInfo(task);
                     const parentTitle = getParentTitle(task, taskMap);
 
