@@ -10,6 +10,7 @@ import routineOccurrenceRepository from "../repositories/routineOccurrenceReposi
 import sessionRepository from "../repositories/sessionRepository.js";
 import { normalizeUserId } from "../repositories/userRepository.js";
 import {
+  MIN_ACTIVE_DAYS_REQUIRED,
   calculateAdaptiveTarget,
   formatTargetRecommendation,
   getPrecedingDateWindow,
@@ -17,6 +18,7 @@ import {
 import {
   BASELINE_ALGORITHM_KEY,
   BASELINE_ALGORITHM_VERSION,
+  areAllShadowsRecorded,
   buildBoundedBehavioralContext,
   computeRecommendationMetrics,
   evaluateDismissalCooldown,
@@ -514,12 +516,11 @@ class StreakService {
     const tz = timezone || (await resolveUserTimezone(userId));
     const todayProductDate = getProductDate(asOfDate, tz);
 
-    const [pgStreak, adaptiveTarget] = await Promise.all([
-      streakRepository.findByUserId(userId).catch(() => null),
-      this.evaluateAdaptiveTarget(userId, asOfDate, tz).catch(() => null),
+    const pgStreak = await streakRepository.findByUserId(userId).catch(() => null);
+    const [adaptiveTarget, view] = await Promise.all([
+      this.evaluateAdaptiveTarget(userId, asOfDate, tz, { streak: pgStreak }).catch(() => null),
+      this._projectSummaryReadView(userId, todayProductDate, pgStreak),
     ]);
-
-    const view = await this._projectSummaryReadView(userId, todayProductDate, pgStreak);
     const { streak, todayStats, todayEval, currentStreak, longestStreak, lastCountedDate } = view;
 
     return {
@@ -956,18 +957,22 @@ class StreakService {
    * @param {string} [timezone=null]
    * @returns {Promise<object>}
    */
-  async evaluateAdaptiveTarget(userId, asOfDate = new Date(), timezone = null) {
+  async evaluateAdaptiveTarget(userId, asOfDate = new Date(), timezone = null, preloaded = {}) {
     const asOf = asOfDate instanceof Date ? asOfDate : new Date(asOfDate);
     const tz = timezone || (await resolveUserTimezone(userId));
     const targetProductDate = getProductDate(asOf, tz);
 
-    const streak = (await streakRepository.findByUserId(userId).catch(() => null)) || {
+    const fallbackStreak = {
       dailyTargetMinutes: 25,
       minTargetMinutes: 20,
       maxTargetMinutes: 90,
       adaptiveTargetEnabled: true,
       lastTargetReason: "no_change",
     };
+    const streak =
+      preloaded.streak !== undefined
+        ? preloaded.streak || fallbackStreak
+        : (await streakRepository.findByUserId(userId).catch(() => null)) || fallbackStreak;
 
     const currentTarget = streak.dailyTargetMinutes ?? 25;
     const minTarget = streak.minTargetMinutes ?? 20;
@@ -976,8 +981,12 @@ class StreakService {
 
     const { windowStart, windowEnd } = getPrecedingDateWindow(targetProductDate, 14);
     const [pastStats, recentRecs] = await Promise.all([
-      dailyStatsRepository.findByUserAndDateRange(userId, windowStart, windowEnd).catch(() => []),
-      adaptiveRecommendationRepository.listRecentForUser(userId, { limit: 30 }).catch(() => []),
+      preloaded.pastStats !== undefined
+        ? Promise.resolve(preloaded.pastStats)
+        : dailyStatsRepository.findByUserAndDateRange(userId, windowStart, windowEnd).catch(() => []),
+      preloaded.recentRecs !== undefined
+        ? Promise.resolve(preloaded.recentRecs)
+        : adaptiveRecommendationRepository.listRecentForUser(userId, { limit: 30 }).catch(() => []),
     ]);
 
     const decision = calculateAdaptiveTarget(pastStats, targetProductDate, {
@@ -987,6 +996,19 @@ class StreakService {
     });
     const projection = formatTargetRecommendation(decision);
     const cooldown = evaluateDismissalCooldown(recentRecs, targetProductDate);
+    const activeDaysCount = decision.evidence?.activeDaysCount ?? 0;
+    const shadowEligibleToday = Boolean(adaptiveEnabled && activeDaysCount >= MIN_ACTIVE_DAYS_REQUIRED);
+
+    let shadowEvaluatedToday = false;
+    if (shadowEligibleToday) {
+      const shadowKeys =
+        preloaded.shadowKeysOnDate !== undefined
+          ? preloaded.shadowKeysOnDate
+          : await adaptiveRecommendationRepository
+              .listShadowKeysForUserOnDate(userId, targetProductDate)
+              .catch(() => []);
+      shadowEvaluatedToday = areAllShadowsRecorded(shadowKeys);
+    }
 
     if (!adaptiveEnabled) {
       return {
@@ -999,6 +1021,8 @@ class StreakService {
         explanation: "You opted out of adaptive target suggestions in Focus Settings.",
         badgeText: "Disabled",
         adaptiveTargetEnabled: false,
+        shadowEligibleToday: false,
+        shadowEvaluatedToday: false,
         recommendationId: null,
         recommendationStatus: null,
         cooldown,
@@ -1024,6 +1048,8 @@ class StreakService {
         ...decision,
         ...projection,
         adaptiveTargetEnabled: true,
+        shadowEligibleToday,
+        shadowEvaluatedToday,
         recommendationId: openRec.id,
         recommendationStatus: openRec.status,
         expiresAt: openRec.expiresAt,
@@ -1049,6 +1075,8 @@ class StreakService {
         badgeText:
           cooldown.todayResolvedStatus === "accepted" ? "Applied Today" : "Resolved",
         adaptiveTargetEnabled: true,
+        shadowEligibleToday,
+        shadowEvaluatedToday,
         recommendationId: cooldown.todayResolvedId,
         recommendationStatus: cooldown.todayResolvedStatus,
         settledTargetMinutes: todayRec?.appliedTargetMinutes ?? null,
@@ -1070,6 +1098,8 @@ class StreakService {
           "Giving your current focus target a few settled days before suggesting another adjustment.",
         badgeText: "Cooldown",
         adaptiveTargetEnabled: true,
+        shadowEligibleToday,
+        shadowEvaluatedToday,
         recommendationId: null,
         recommendationStatus: null,
         cooldown,
@@ -1081,6 +1111,8 @@ class StreakService {
       ...decision,
       ...projection,
       adaptiveTargetEnabled: true,
+      shadowEligibleToday,
+      shadowEvaluatedToday,
       recommendationId: null,
       recommendationStatus: null,
       cooldown,
@@ -1103,19 +1135,19 @@ class StreakService {
     }
 
     const adaptiveEnabled = streak?.adaptiveTargetEnabled ?? true;
-    await adaptiveRecommendationRepository.expireStaleForUser(
-      userId,
-      asOf,
-      targetProductDate
-    );
 
     if (!adaptiveEnabled) {
+      await adaptiveRecommendationRepository.expireStaleForUser(
+        userId,
+        asOf,
+        targetProductDate
+      );
       await adaptiveRecommendationRepository.supersedeOpenForUser(
         userId,
         "user_opted_out",
         asOf
       );
-      const view = await this.evaluateAdaptiveTarget(userId, asOf, tz);
+      const view = await this.evaluateAdaptiveTarget(userId, asOf, tz, { streak });
       return {
         created: false,
         recommendation: null,
@@ -1134,13 +1166,30 @@ class StreakService {
       7
     );
 
-    const [pastStats, recentRecs, boundedExec] = await Promise.all([
+    const [pastStats, rawRecentRecs, existingShadowKeys] = await Promise.all([
       dailyStatsRepository.findByUserAndDateRange(userId, windowStart, windowEnd),
       adaptiveRecommendationRepository.listRecentForUser(userId, { limit: 30 }),
       adaptiveRecommendationRepository
-        .getBoundedExecutionSummary(userId, execStart, execEnd)
-        .catch(() => ({ sessionSummary7d: {}, scheduleSummary7d: {} })),
+        .listShadowKeysForUserOnDate(userId, targetProductDate)
+        .catch(() => []),
     ]);
+
+    let recentRecs = rawRecentRecs;
+    const hasStaleOpen = rawRecentRecs.some(
+      (r) =>
+        ["generated", "presented"].includes(r.status) &&
+        (r.productDate < targetProductDate || new Date(r.expiresAt).getTime() <= asOf.getTime())
+    );
+    if (hasStaleOpen) {
+      const expiredCount = await adaptiveRecommendationRepository.expireStaleForUser(
+        userId,
+        asOf,
+        targetProductDate
+      );
+      if (expiredCount > 0) {
+        recentRecs = await adaptiveRecommendationRepository.listRecentForUser(userId, { limit: 30 });
+      }
+    }
 
     const decision = calculateAdaptiveTarget(pastStats, targetProductDate, {
       currentTargetMinutes: currentTarget,
@@ -1148,22 +1197,35 @@ class StreakService {
       maxTargetMinutes: maxTarget,
     });
     const cooldown = evaluateDismissalCooldown(recentRecs, targetProductDate);
-    const contextSnapshot = buildBoundedBehavioralContext({
-      decision,
-      dailyStats: pastStats,
-      sessionSummary7d: boundedExec.sessionSummary7d,
-      scheduleSummary7d: boundedExec.scheduleSummary7d,
-      cooldown,
-    });
+
+    const shouldEnsureProductionRec =
+      decision.status === "recommended" &&
+      !cooldown.settledToday &&
+      !cooldown.cooldownActive;
+
+    const activeDaysCount = decision.evidence?.activeDaysCount ?? 0;
+    const needsShadowInsert =
+      activeDaysCount >= MIN_ACTIVE_DAYS_REQUIRED &&
+      !areAllShadowsRecorded(existingShadowKeys);
+
+    let contextSnapshot = null;
+    if (shouldEnsureProductionRec || needsShadowInsert) {
+      const boundedExec = await adaptiveRecommendationRepository
+        .getBoundedExecutionSummary(userId, execStart, execEnd)
+        .catch(() => ({ sessionSummary7d: {}, scheduleSummary7d: {} }));
+      contextSnapshot = buildBoundedBehavioralContext({
+        decision,
+        dailyStats: pastStats,
+        sessionSummary7d: boundedExec.sessionSummary7d,
+        scheduleSummary7d: boundedExec.scheduleSummary7d,
+        cooldown,
+      });
+    }
 
     let recommendation = null;
     let created = false;
 
-    if (
-      decision.status === "recommended" &&
-      !cooldown.settledToday &&
-      !cooldown.cooldownActive
-    ) {
+    if (shouldEnsureProductionRec) {
       const expiresAt = new Date(asOf.getTime() + 24 * 60 * 60 * 1000);
       const res = await adaptiveRecommendationRepository.createOrReturnActive({
         userId,
@@ -1181,19 +1243,27 @@ class StreakService {
       });
       recommendation = res.recommendation;
       created = Boolean(res.created);
+      if (recommendation) {
+        recentRecs = [
+          recommendation,
+          ...recentRecs.filter((r) => r.id !== recommendation.id),
+        ];
+      }
     }
 
-    // Record shadow candidates strictly separately when active-day threshold is met (never modifies settings!)
+    // Record shadow candidates independently of whether baseline proposed a change (never mutates settings!)
     let shadowCount = 0;
-    if ((decision.evidence?.activeDaysCount ?? 0) >= 5) {
+    let finalShadowKeys = existingShadowKeys;
+    if (needsShadowInsert) {
       const shadowCandidates = evaluateShadowCandidates(contextSnapshot, {
         dailyStats: pastStats,
       });
       const insertedShadows = await adaptiveRecommendationRepository
-        .insertShadowBatch(
+        .recordShadowsTransactional(
+          userId,
           shadowCandidates.map((cand) => ({
             ...cand,
-            baselineRecommendationId: recommendation?.id || null,
+            baselineRecommendationId: recommendation?.id || cooldown.todayResolvedId || null,
             userId,
             productDate: targetProductDate,
             contextSnapshot,
@@ -1201,9 +1271,27 @@ class StreakService {
         )
         .catch(() => []);
       shadowCount = insertedShadows.length;
+      if (insertedShadows.length > 0) {
+        finalShadowKeys = [
+          ...existingShadowKeys,
+          ...insertedShadows.map((s) => ({
+            algorithmKey: s.algorithmKey,
+            algorithmVersion: s.algorithmVersion,
+          })),
+        ];
+      } else {
+        finalShadowKeys = await adaptiveRecommendationRepository
+          .listShadowKeysForUserOnDate(userId, targetProductDate)
+          .catch(() => existingShadowKeys);
+      }
     }
 
-    const view = await this.evaluateAdaptiveTarget(userId, asOf, tz);
+    const view = await this.evaluateAdaptiveTarget(userId, asOf, tz, {
+      streak,
+      pastStats,
+      recentRecs,
+      shadowKeysOnDate: finalShadowKeys,
+    });
     return {
       created,
       recommendation,

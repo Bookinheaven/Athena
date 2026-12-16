@@ -26,7 +26,7 @@
 ---
 
 ## 03. Features
-- [[Authentication]] — JWT cookies, bcrypt hashing, email OTP verification, password reset flows.
+- [[Authentication]] — Opaque Redis-backed sessions, CSRF protection, bcrypt hashing, email OTP verification, password reset flows.
 - [[Profile]] — User identity management, security boundaries, allowlisted fields.
 - [[Settings]] — User preferences, scoped configuration, 14-theme engine, retired legacy options.
 - [[Today]] — Execution command center, Next Action derivation, planned work filtering, progress metrics.

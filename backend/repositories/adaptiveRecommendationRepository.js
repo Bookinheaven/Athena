@@ -725,6 +725,38 @@ class AdaptiveRecommendationRepository {
     return outcome.streak;
   }
 
+  async listShadowKeysForUserOnDate(userId, productDate, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    if (!cleanUserId || !productDate) return [];
+
+    const db = dbClient || getDrizzleDb();
+    const cleanDate = String(productDate).slice(0, 10);
+    return await db
+      .select({
+        algorithmKey: adaptiveShadowRecommendations.algorithmKey,
+        algorithmVersion: adaptiveShadowRecommendations.algorithmVersion,
+      })
+      .from(adaptiveShadowRecommendations)
+      .where(
+        and(
+          eq(adaptiveShadowRecommendations.userId, cleanUserId),
+          eq(adaptiveShadowRecommendations.productDate, cleanDate)
+        )
+      );
+  }
+
+  async recordShadowsTransactional(userId, shadowRows = [], dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    if (!cleanUserId || !Array.isArray(shadowRows) || shadowRows.length === 0) {
+      return [];
+    }
+    const db = dbClient || getDrizzleDb();
+    return await db.transaction(async (tx) => {
+      await acquireUserAdaptiveLock(tx, cleanUserId);
+      return await this.insertShadowBatch(shadowRows, tx);
+    });
+  }
+
   async insertShadowBatch(shadowRows = [], dbClient = null) {
     if (!shadowRows.length) return [];
     const db = dbClient || getDrizzleDb();

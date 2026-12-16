@@ -9,6 +9,7 @@ import routineService from "../../../../services/routineService.js";
 import { isTaskPlannedForToday, getTodayProductDate } from "@/utils/dateUtils.js";
 import toast from "react-hot-toast";
 import { APP_EVENTS } from "@/config/events";
+import { registerTransientCacheCleaner } from "../../../../services/userStateService.js";
 
 export const formatMinutes = (minutes = 0) => {
   if (isNaN(minutes) || minutes <= 0) return "0m";
@@ -25,6 +26,42 @@ let todayDataCache = {
   routineOccurrences: null,
   userId: null,
 };
+
+// Coalesce concurrent in-flight adaptive/shadow ensure calls per user without relying on client storage for idempotency
+const inFlightAdaptiveEnsureByUser = new Map();
+
+registerTransientCacheCleaner(() => {
+  todayDataCache = { data: null, routineOccurrences: null, userId: null };
+  inFlightAdaptiveEnsureByUser.clear();
+});
+
+export function shouldEnsureAdaptiveToday(streakData) {
+  if (!streakData || streakData.adaptiveTargetEnabled === false) return false;
+  const adaptiveTarget = streakData.adaptiveTarget;
+  if (!adaptiveTarget || adaptiveTarget.adaptiveTargetEnabled === false) return false;
+
+  const shouldEnsureRecommendation =
+    adaptiveTarget.status === "recommended" && !adaptiveTarget.recommendationId;
+  const shouldEnsureShadow =
+    adaptiveTarget.shadowEligibleToday === true &&
+    adaptiveTarget.shadowEvaluatedToday === false;
+
+  return Boolean(shouldEnsureRecommendation || shouldEnsureShadow);
+}
+
+async function ensureAdaptiveOnceInFlight(userId) {
+  const key = userId || "__anon__";
+  if (inFlightAdaptiveEnsureByUser.has(key)) {
+    return inFlightAdaptiveEnsureByUser.get(key);
+  }
+  const promise = StreakService.ensureAdaptiveRecommendation()
+    .catch(() => null)
+    .finally(() => {
+      inFlightAdaptiveEnsureByUser.delete(key);
+    });
+  inFlightAdaptiveEnsureByUser.set(key, promise);
+  return promise;
+}
 
 export const useTodayData = () => {
   const { user } = useAuth();
@@ -76,12 +113,8 @@ export const useTodayData = () => {
         ]);
 
       let resolvedStreak = streakData || null;
-      if (
-        resolvedStreak?.adaptiveTarget?.status === "recommended" &&
-        !resolvedStreak.adaptiveTarget.recommendationId &&
-        resolvedStreak.adaptiveTargetEnabled !== false
-      ) {
-        const ensured = await StreakService.ensureAdaptiveRecommendation().catch(() => null);
+      if (shouldEnsureAdaptiveToday(resolvedStreak)) {
+        const ensured = await ensureAdaptiveOnceInFlight(currentUserId);
         if (ensured?.recommendation) {
           resolvedStreak = {
             ...resolvedStreak,

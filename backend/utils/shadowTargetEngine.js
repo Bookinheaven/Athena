@@ -11,6 +11,31 @@ import {
 export const BASELINE_ALGORITHM_KEY = "prod_target_engine_v1";
 export const BASELINE_ALGORITHM_VERSION = "1.0.0";
 
+export const EXPECTED_SHADOW_ALGORITHMS = Object.freeze([
+  Object.freeze({
+    algorithmKey: "rule_v3_target_only",
+    algorithmVersion: "3.0.0-shadow",
+  }),
+  Object.freeze({
+    algorithmKey: "prod_v1_cooldown_backoff",
+    algorithmVersion: "1.1.0-shadow",
+  }),
+]);
+
+export function areAllShadowsRecorded(recordedRows = []) {
+  if (!Array.isArray(recordedRows) || recordedRows.length < EXPECTED_SHADOW_ALGORITHMS.length) {
+    return false;
+  }
+  const recordedSet = new Set(
+    recordedRows
+      .filter((row) => row && row.algorithmKey && row.algorithmVersion)
+      .map((row) => `${row.algorithmKey}@${row.algorithmVersion}`)
+  );
+  return EXPECTED_SHADOW_ALGORITHMS.every((alg) =>
+    recordedSet.has(`${alg.algorithmKey}@${alg.algorithmVersion}`)
+  );
+}
+
 export const SINGLE_DISMISSAL_COOLDOWN_DAYS = 3;
 export const REPEATED_DISMISSAL_COOLDOWN_DAYS = 7;
 
@@ -57,7 +82,7 @@ export function evaluateDismissalCooldown(recentRecommendations = [], targetProd
     }
 
     const daysAgo = diffProductDays(targetProductDate, pDate);
-    if (rec.direction && rec.direction !== "none" && !lastNonHoldDate && daysAgo >= 0) {
+    if (rec.direction && rec.direction !== "none" && !lastNonHoldDate && daysAgo >= 1) {
       lastNonHoldDate = pDate;
       lastDirection = rec.direction === "increase" ? 1 : -1;
     }

@@ -1,46 +1,26 @@
 # Known Issues
 
-This document records confirmed technical limitations, unpopulated schema fields, and semantic mismatches verified directly in the current codebase.
+This document records confirmed technical limitations and remaining schema/behavioral gaps verified in the current PostgreSQL + Express + React codebase (`dev` branch).
 
 ---
 
-## 1. Schema Gaps in Task Model (`backend/models/taskModel.js`)
+## 1. Remaining Schema Gaps in Task Model (`backend/db/schema/tasks.js`)
 
-- **No Estimate Field:** The `Task` schema contains no `estimatedDuration` or `estimateMinutes` field. Planning capacity cannot currently compare estimated vs. actual duration.
-- **No Completion Timestamp:** `Task` has timestamps for `createdAt` and `updatedAt`, but no dedicated `completedAt` Date field. As a result, calculating historical task completion velocity requires parsing audit logs rather than simple database queries.
-- **No Aggregated Time Spent:** Time spent is stored on `Session` documents. The parent `Task` document does not maintain a cached `totalFocusMinutes` counter.
-
----
-
-## 2. Unpopulated Field: `DailyStats.tasksCompleted`
-
-- **Location:** `backend/models/dailyStatsModel.js`, `backend/services/streakService.js`
-- **Issue:** The `DailyStats` schema defines `tasksCompleted: { type: Number, default: 0 }`. However, in `streakService.js` (both `dailyStreakUpdate` and `processDailyStreak`), this field is never queried or incremented. It remains `0` on all records.
+- **No Estimate Field:** `tasks` has no `estimated_minutes` column (`schedule_blocks` stores `duration_minutes` and `routine_steps` stores `estimated_minutes`, while unscheduled backlog tasks do not carry time estimates).
+- **No Dedicated Completion Timestamp on `tasks`:** `tasks` stores `created_at` and `updated_at` without a `completed_at` column (`task_occurrences.completed_at` and `routine_occurrences.completed_at` do track occurrence-level completion timestamps).
+- **No Cached Focus Counter on `tasks`:** Aggregate focus seconds per task are computed dynamically by joining `sessions` and `session_tasks` rather than cached on `tasks`.
 
 ---
 
-## 3. Unwired Adaptive Target Utility
+## 2. Previously Documented Issues Now Resolved
 
-- **Location:** `backend/utils/adaptiveTarget.js`
-- **Issue:** A helper function `adaptDailyTarget(user)` exists to algorithmically scale daily focus targets up or down based on past 5-day performance. However, this utility is **never imported or invoked** in `streakService.js` or any controller. Target adjustment remains manual.
-
----
-
-## 4. Today Dashboard Overdue Invisibility
-
-- **Location:** `frontend/src/features/today/hooks/useTodayData.js`
-- **Issue:** The filter for today's tasks strictly requires:
-  ```javascript
-  new Date(t.plannedDate).toDateString() === new Date().toDateString()
-  ```
-  If a task was planned for yesterday and left uncompleted, it completely disappears from the [[Today]] screen. The user must navigate to [[Planner]] to find and reschedule it.
+- **`daily_stats.tasks_completed`:** Now actively populated by `streakService.js` and `dailyStatsRepository.js`.
+- **Adaptive Daily Target Engine:** Replaced the unwired legacy `adaptiveTarget.js` prototype with `targetEngine.js`, `shadowTargetEngine.js`, and PostgreSQL `adaptive_recommendations` / `adaptive_shadow_recommendations` tables (`0005_adaptive_recommendation_telemetry.sql`).
+- **Today Timezone & Focus-Segment Accuracy:** Today filtering and `GET /api/session/today` + `GET /api/session/insights` now use canonical user-timezone `productDate` (`YYYY-MM-DD`) utilities (`backend/utils/dateUtils.js`) and count only `type === "focus"` segments toward focus blocks.
 
 ---
 
-## 5. Local Date vs. UTC Date Mismatch
+## 3. Remaining Verification & Operational Caveats
 
-- **Location:** `frontend/src/features/today` vs. `backend/utils/streakHelpers.js`
-- **Issue:**
-  - Client components group tasks and display day names using local browser time (`toLocaleDateString`).
-  - Backend streak processing groups daily stats using strict UTC midnight (`Date.UTC(year, month, date, 0, 0, 0)`).
-  - **Consequence:** Users working near UTC day boundaries (e.g. late evening in North America or early morning in Asia) may see a session attributed to a different calendar day in [[Streaks and Daily Stats]] compared to [[Today]].
+- **Pre-Review Active Session Continuity vs. OS Sleep:** `WallClockTimer` tracks wall-clock time accurately across tab throttling, while long offline disconnects rely on manual checkpoint / pause reconciliation on reconnect.
+- **Deferred ML / LLM Prototypes:** Experimental Python Q-learning (`ai_service/`) and local LLM planning (`backend/services/ai/*`) work exists only on unmerged branches (`origin/feature/ai`, `research/ai-model-v2`) and is outside production `dev`.

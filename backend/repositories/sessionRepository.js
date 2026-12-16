@@ -503,17 +503,21 @@ class SessionRepository {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return [];
     const db = getDrizzleDb();
+    const dateColumn =
+      options.dateField === "startedAt" ? sessions.startedAt : sessions.createdAt;
+    const upperBoundOp = options.inclusiveEnd ? lte : lt;
+
     let baseQuery = db
       .select()
       .from(sessions)
       .where(
         and(
           eq(sessions.userId, cleanUserId),
-          gte(sessions.createdAt, new Date(startDate)),
-          lt(sessions.createdAt, new Date(endDate))
+          gte(dateColumn, new Date(startDate)),
+          upperBoundOp(dateColumn, new Date(endDate))
         )
       )
-      .orderBy(desc(sessions.createdAt), desc(sessions.id));
+      .orderBy(desc(dateColumn), desc(sessions.id));
 
     if (options.limit !== undefined || options.page !== undefined) {
       const { limit, skip } = parsePaginationParams(options, {
@@ -540,9 +544,11 @@ class SessionRepository {
       .select({
         id: sessions.id,
         title: sessions.title,
+        startedAt: sessions.startedAt,
         createdAt: sessions.createdAt,
         endedAt: sessions.endedAt,
         status: sessions.status,
+        completionType: sessions.completionType,
         plannedDurationSeconds: sessions.plannedDurationSeconds,
         durationSeconds: sessions.durationSeconds,
       })
@@ -609,15 +615,22 @@ class SessionRepository {
       const fb = feedbackBySession.get(s.id);
       const plannedDuration = s.plannedDurationSeconds ?? 1500;
       const duration = s.durationSeconds ?? 0;
+      const completionType = s.completionType || null;
+      const isDone =
+        completionType !== null
+          ? completionType === "completed"
+          : Boolean(s.endedAt != null && plannedDuration == duration);
 
       return {
         _isDashboardSummary: true,
         id: s.id,
         title: s.title,
+        startedAt: s.startedAt || s.createdAt || null,
         createdAt: s.createdAt,
         endedAt: s.endedAt,
         status: s.status,
-        isDone: plannedDuration == duration,
+        completionType,
+        isDone,
         plannedFocusDuration: plannedDuration || 0,
         plannedBreakDuration: 0,
         actualFocusDuration: Number(seg?.actualFocusDuration) || 0,

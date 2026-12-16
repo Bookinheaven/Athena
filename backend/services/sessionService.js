@@ -7,10 +7,16 @@ import routineService from "./routineService.js";
 import TaskOccurrenceService from "./taskOccurrenceService.js";
 import TaskService from "./taskService.js";
 import streakService from "./streakService.js";
+import generateInsights from "../utils/generateInsights.js";
+import transformSessionForDashboard from "../utils/transformSessionForDashboard.js";
 import {
   parseDateRange,
   resolveUserTimezone,
   getProductDate,
+  productDateToStart,
+  productDateToEnd,
+  isValidTimezone,
+  normalizeTimezone,
   toStartOfDayUTC,
 } from "../utils/dateUtils.js";
 
@@ -565,9 +571,82 @@ class SessionService {
     return await sessionRepository.findHistory(userId, query);
   }
 
+  async getTodaysInsights(userId, options = {}) {
+    if (!userId) {
+      const err = new Error("User not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const asOfDate = options.asOfDate ? new Date(options.asOfDate) : new Date();
+    const tz = isValidTimezone(options.timezone)
+      ? normalizeTimezone(options.timezone)
+      : await resolveUserTimezone(userId);
+
+    const todayProductDate = getProductDate(asOfDate, tz);
+    const startOfToday = productDateToStart(todayProductDate, tz);
+    const endOfToday = productDateToEnd(todayProductDate, tz);
+    const endExclusive = new Date(endOfToday.getTime() + 1);
+
+    const todaysSessions = await sessionRepository.findUserSessionsInDateRange(
+      userId,
+      startOfToday,
+      endExclusive,
+      { dateField: "startedAt" }
+    );
+
+    const output = {
+      sessions: todaysSessions.length,
+      focus_blocks: 0,
+      longest_focus: 0,
+      distractions: [],
+    };
+
+    let maxDuration = 0;
+
+    for (const session of todaysSessions) {
+      const segments = Array.isArray(session.sessionSegments) ? session.sessionSegments : [];
+      output.focus_blocks += segments.filter((seg) => seg?.type === "focus").length;
+
+      const sessionDuration = Number(session.duration) || 0;
+      if (sessionDuration > maxDuration) {
+        maxDuration = sessionDuration;
+      }
+
+      const rawDistractions =
+        session.sessionFeedback?.distractions ?? session.sessionFeedback?.distractionsNotes;
+      if (typeof rawDistractions === "string") {
+        const trimmed = rawDistractions.trim();
+        if (trimmed) {
+          output.distractions.push(trimmed);
+        }
+      }
+    }
+
+    output.longest_focus = maxDuration;
+    return output;
+  }
+
   async getInsights(userId, options = {}) {
-    if (!userId) throw new Error("User not found.");
-    return await sessionRepository.findUserSessionDashboardSummaries(userId, options);
+    if (!userId) {
+      const err = new Error("User not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const tz = isValidTimezone(options.timezone)
+      ? normalizeTimezone(options.timezone)
+      : await resolveUserTimezone(userId);
+
+    const summaries = await sessionRepository.findUserSessionDashboardSummaries(userId, options);
+    const insights = await generateInsights(userId, summaries, {
+      timezone: tz,
+      asOfDate: options.asOfDate,
+    });
+    const recentLimit = Math.min(100, Math.max(1, parseInt(options.limit, 10) || 50));
+    const recentSessions = summaries.slice(0, recentLimit).map(transformSessionForDashboard);
+
+    return { insights, recentSessions };
   }
 }
 

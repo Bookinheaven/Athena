@@ -1,85 +1,65 @@
 # Backend Architecture
 
-the platform's backend is an Express 5 Node.js service adhering to a layered architectural pattern:
-
-$$\text{Route} \longrightarrow \text{Middleware} \longrightarrow \text{Controller} \longrightarrow \text{Service} \longrightarrow \text{Repository} \longrightarrow \text{PostgreSQL / Drizzle ORM}$$
+The backend (`backend/`) runs Express 5.1 using a strict layered architecture backed by PostgreSQL 17 (Drizzle ORM) and Redis (`node-redis` locally / Upstash in production).
 
 ---
 
-## The Request Lifecycle
+## Request Lifecycle & Layer Flow
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    actor Client as Browser / Desktop Client
-    participant MW as Express Middleware Chain
-    participant Ctrl as Domain Controller
-    participant Svc as Business Service
-    participant Repo as Data Repository
-    participant DB as PostgreSQL (Drizzle ORM)
+    participant Client
+    participant MW as Middlewares (CORS / Cookie / SessionAuth / CSRF)
+    participant Router as Express Router
+    participant Ctrl as Controller
+    participant Svc as Service Layer
+    participant Repo as Repository Layer
+    participant Store as PostgreSQL / Redis
 
-    Client->>MW: HTTP Request + Cookie (jwt)
-    Note over MW: rateLimiter, cors, cookieParser, authMiddleware
-    MW->>Ctrl: req.user attached
-    Ctrl->>Ctrl: Validate payload & params
-    Ctrl->>Svc: Call business method(userId, data)
-    Svc->>Repo: Query / Mutate with { userId } guard
-    Repo->>DB: Drizzle SQL Execution
-    DB-->>Repo: Query result records
-    Repo-->>Svc: Hydrated domain entities
-    Svc-->>Ctrl: Business entity
-    Ctrl-->>Client: 200/201 JSON { success: true, ... }
+    Client->>MW: HTTP Request (Cookie + X-CSRF-Token, or Bearer)
+    MW->>MW: corsMiddleware, cookieParser, json
+    MW->>Router: Route Match + Redis Rate Limiter
+    Router->>MW: appSessionAuth / appAdminAuth + csrfProtection + express-validator
+    MW->>Ctrl: req.user, req.authSession, req.timezone, req.body
+    Ctrl->>Svc: Delegate business logic & transaction orchestration
+    Svc->>Repo: Domain queries & BEGIN/COMMIT pg pool tx
+    Repo->>Store: Drizzle ORM / SQL / Redis session or OTP commands
+    Store-->>Ctrl: Hydrated Domain Objects
+    Ctrl-->>Client: Standardized JSON Response
 ```
 
 ---
 
-## Layer Definitions & Invariants
+## Folder & Layer Responsibilities
 
-### 1. Routes (`backend/routes/`)
-- Declares HTTP verbs (`GET`, `POST`, `PATCH`, `DELETE`) and URL patterns.
-- Attaches endpoint-specific rate limiters (`authLimiter`, `apiLimiter`, `heavyLimiter`).
-- Attaches route guards (`authMiddleware`, `roleMiddleware`).
-- **Invariant:** Routes contain **zero business logic**; they delegate directly to controllers.
+### 1. Entrypoints & Configuration
+- `app.js`: Exports the configured Express app (CORS, `cookieParser`, `express.json`, Redis-backed limiters, `/health`, and 15 `/api/*` route mounts) — used directly by both `server.js` and Vercel serverless runtime.
+- `server.js`: Verifies PostgreSQL connectivity (`SELECT 1`), starts `http.createServer(app)`, and handles graceful `SIGINT`/`SIGTERM` shutdown of PostgreSQL and Redis pools.
+- `config/`: `env.js` (Zod validation for DB, Redis, HMAC secrets, CORS, Brevo), `branding.js`, `sessionCookies.js`, `sessionPolicy.js`.
 
-### 2. Middleware (`backend/middlewares/`)
-- **`authMiddleware.js`:** Extracts and verifies JWT from cookies or `Authorization: Bearer` headers. Validates user existence and attaches `req.user` (`id`, `email`, `role`).
-- **`roleMiddleware.js`:** Restricts administrative endpoints to `role: "admin"`.
-- **`validationMiddleware.js`:** Sanitizes input strings and guards against injection.
+### 2. `middlewares/`
+- `sessionAuthMiddleware.js`: Exports `appSessionAuth`, `appAdminAuth`, `requireDesktopNonBrowserLogin`, and `createSessionAuthMiddleware()`. Verifies opaque session tokens from `__Host-app_sid`/`app_sid` cookies or `Authorization: Bearer` headers against Redis + PostgreSQL `auth_sessions`, throttles sliding renewal, checks `auth_version`, and populates `req.user` (`req.user.id`, `req.user.timezone`, `req.user.role`), `req.authSession`, and `req.timezone`.
+- `csrfMiddleware.js`: Exports `csrfProtection` and `groupCsrfProtection` verifying Fetch Metadata (`Sec-Fetch-Site`), allowed `Origin`/`Referer`, and constant-time session-bound `X-CSRF-Token` headers for cookie-authenticated mutations.
+- `validation.js`: `express-validator` schemas (`registerValidation`, `loginValidation`, `passwordResetValidation`, `changePasswordValidation`, `profileUpdateValidation`, `adminCreateUserValidation`).
 
-### 3. Controllers (`backend/controllers/`)
-- Extracts parameters from `req.params`, `req.query`, and `req.body`.
-- Performs HTTP status code translation (200, 201, 400, 403, 404, 500).
-- Catches errors and shapes standard JSON response envelopes:
-  ```json
-  { "success": true, "session": { ... } }
-  { "success": false, "message": "Error description" }
-  ```
-- **Invariant:** Controllers do not interact with database tables or repositories directly; they must invoke Services.
+### 3. `routes/` & `controllers/`
+- Mounted in `app.js`: `/api/auth`, `/api/admin`, `/api/user`, `/api/tasks`, `/api/task`, `/api/task-occurrences`, `/api/routines`, `/api/schedule-block`, `/api/session`, `/api/goals`, `/api/notes`, `/api/streak`, `/api/general`, `/api/planner`.
+- Controllers extract HTTP params, user identity (`req.user.id`), and canonical user timezone (`req.timezone`), invoke services, and serialize standard JSON responses.
 
-### 4. Services (`backend/services/`)
-- Encapsulates all domain business logic, invariants, multi-entity transactions, and intelligence engines.
-- Examples:
-  - `sessionService.js`: Session initialization, segment transitions, pause accounting, active session recovery.
-  - `targetService.js`: Dynamic 7-day adaptive daily focus target calculation.
-  - `streakService.js`: Daily streak progression, freeze deductions, target adaptations.
-  - `taskService.js`: Task ordering, occurrence scheduling, status mutations.
-- **Invariant:** Every repository query executed within a service must enforce `userId` tenancy boundaries.
+### 4. `services/`
+- `authService.js` & `sessionAuthService.js`: Registration, OTP email flows (Redis `otpStore.js`), opaque session creation/renewal/revocation (`webLogin`, `desktopLogin`, `switchAccount`, `logoutAll`), password change/reset revocation.
+- `sessionService.js`: Focus session lifecycle (`start`, `update`, `checkpointProgress`, `feedback`, `taskOutcome`), active session lookup, history queries, timezone-aware today insights (`getTodaysInsights`), and analytics (`getInsights`).
+- `streakService.js`: Incremental `daily_stats` and `streaks` evaluation, freeze deduction, monthly calendar aggregation, adaptive target recommendation lifecycle, and decoupled shadow candidate evaluation.
+- `taskService.js`, `taskOccurrenceService.js`, `routineService.js`, `scheduleService.js`, `plannerService.js`, `goalService.js`, `notesService.js`, `userService.js`, `developerDataService.js`, `emailService.js`.
 
-### 5. Repositories (`backend/repositories/`)
-- Clean data access layer abstracting Drizzle ORM operations against PostgreSQL.
-- Performs schema entity hydration (`hydrateSession`, etc.) ensuring consistent object shapes for callers.
-- Enforces SQL indexes, joins, and multi-tenant filtering.
+### 5. Deterministic Intelligence (`utils/`)
+- `dateUtils.js`: Canonical timezone-aware `productDate` (`YYYY-MM-DD`) and local day boundary helpers.
+- `targetEngine.js`: 7-day rolling adaptive target engine (`TARGET_WINDOW_DAYS = 7`, `MIN_ACTIVE_DAYS_REQUIRED = 5`, `±5m` step).
+- `shadowTargetEngine.js`: Shadow candidate evaluation (`rule_v3_target_only`, `prod_v1_cooldown_backoff`) persisted independently of production recommendations.
+- `capacityEngine.js`: 14-day rolling median focus capacity ($C_{14}$) and overload detection (`> 1.30`).
+- `taskFrictionEngine.js`: Repeated deferral friction detector (`>= 3` reschedules and `< 10m` focus).
+- `generateInsights.js`: Timezone-aware session insights & productivity score aggregation.
 
-### 6. Schema Definitions (`backend/db/schema/`)
-- Drizzle ORM PostgreSQL table schemas (`users`, `tasks`, `taskOccurrences`, `scheduleBlocks`, `sessions`, `sessionSegments`, `sessionPauseEvents`, `sessionFeedback`, `streaks`, `dailyStats`, `goals`, `notes`).
-
----
-
-## Architectural Exceptions
-
-Where standard patterns were deviated from due to specific domain constraints:
-
-1. **`plannerController.js` Aggregation:**
-   - Aggregates tasks, notes, goals, and schedule blocks into a single consolidated payload for fast Planner hydration. Rather than calling multiple individual services, it coordinates queries directly within `plannerService` / `plannerController`.
-2. **`sessionController.js` Streak Hook:**
-   - When a session completes (`updateSession`), the controller synchronously invokes `StreakService.dailyStreakUpdate` and `StreakService.processDailyStreak` to immediately calculate updated streak status.
+### 6. `repositories/` & `infrastructure/redis/`
+- 13 Drizzle repositories under `backend/repositories/` enforcing strict `user_id` ownership scoping and atomic PostgreSQL transactions (`getPgPool().connect()` + `pg_advisory_xact_lock` where needed, e.g., single active focus session invariant).
+- `infrastructure/redis/`: `redisClient.js`, `sessionStore.js`, `otpStore.js`, `rateLimiter.js`.

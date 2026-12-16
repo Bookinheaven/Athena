@@ -194,7 +194,7 @@ graph LR
 * **Low Confidence Fallback:** Suppress until 3 sessions have accumulated.
 
 ### Adaptation 4: Dynamic Daily Focus Target Adjustment
-* **Trigger:** Consistency analysis over past 7 product days (leveraging `backend/utils/adaptiveTarget.js` model):
+* **Trigger:** Consistency analysis over past 7 product days (`backend/utils/targetEngine.js` + `backend/services/streakService.js`):
   * **Increase:** Past 5 active days have $\ge 100\%$ target achievement, zero freezes consumed, and current target $< \text{maxTargetMinutes}$.
   * **Decrease:** $\ge 2$ Red days OR $\ge 2$ freezes used in past 7 days, and current target $> \text{minTargetMinutes}$.
 * **Minimum Confidence:** $\ge 5$ evaluated days in the 7-day window.
@@ -321,47 +321,33 @@ the platform's adaptive co-pilot must adhere to strict ethical and operational b
 
 ---
 
-## 10. Initial MVP Scope: Phase 1 Implementation Targets
+## 10. Current Production Implementation vs. Experimental Prototypes
 
-The MVP adaptive implementation will focus exclusively on **3 high-confidence, low-complexity capabilities**:
+### Implemented in Production (`dev` branch)
+1. **Adaptive Daily Focus Target (`backend/utils/targetEngine.js` & `backend/services/streakService.js`):** Evaluates a rolling 7-day window (`TARGET_WINDOW_DAYS = 7`, requiring `>= 5` active days), recommends bounded `±5m` adjustments within `[minTargetMinutes, maxTargetMinutes]`, persists lifecycle events in `adaptive_recommendations`, and enforces dismissal cooldown backoff.
+2. **Shadow Telemetry & Evaluation (`backend/utils/shadowTargetEngine.js` & `adaptiveRecommendationRepository.js`):** Runs candidate policies (`rule_v3_target_only` v3.0.0-shadow, `prod_v1_cooldown_backoff` v1.1.0-shadow) silently on eligible `recommended`, `stable`, and `cooldown` days, guarded by database uniqueness on `(user_id, product_date, algorithm_key, algorithm_version)` and advisory transaction locks without mutating user-facing state.
+3. **Capacity & Overload Intelligence (`backend/utils/capacityEngine.js` & `scheduleService.js`):** Computes 14-day rolling median focus capacity ($C_{14}$) and emits advisory overload warnings via `GET /api/schedule-block/capacity` when scheduled minutes exceed `OVERLOAD_THRESHOLD = 1.30`.
+4. **Task Friction Detection (`backend/utils/taskFrictionEngine.js` & `taskService.js`):** Flags unfinished tasks via `GET /api/task/:id/friction` when `rescheduleCount >= 3` and cumulative focus time is `< 10` minutes.
+5. **Session Analytics (`backend/utils/generateInsights.js` & `sessionService.js`):** Computes timezone-aware weekday distributions, weekly focus comparisons, and productivity scores (`GET /api/session/insights`, `GET /api/session/today`).
 
-```
-┌───────────────────────────────────────────────────────────────────────────┐
-│                           INITIAL MVP SCOPE                               │
-├─────────────────────────────────────┬─────────────────────────────────────┤
-│ 1. Dynamic Daily Focus Target       │ Auto-steps daily goal +/- 5m based  │
-│                                     │ on 7-day consistency and freezes.   │
-├─────────────────────────────────────┼─────────────────────────────────────┤
-│ 2. Planner Capacity Overload Alert  │ Advisory warning when scheduled day │
-│                                     │ exceeds 130% of 14-day capacity.    │
-├─────────────────────────────────────┼─────────────────────────────────────┤
-│ 3. Task Avoidance Drag Diagnostic   │ Subtle badge in Task Inspector for  │
-│                                     │ tasks rescheduled >= 3 times.       │
-└─────────────────────────────────────┴─────────────────────────────────────┘
-```
-
-### Rationale for MVP Selection
-* **Zero New Database Fields:** All 3 capabilities execute directly on existing PostgreSQL data in `daily_stats`, `streaks`, `task_occurrences`, and `schedule_blocks`.
-* **Zero External Dependencies:** 100% computed via pure in-memory JavaScript math functions.
-* **100% Explainable:** Each capability can be verified by the user by reviewing their own History calendar.
+### Experimental / Unmerged AI Prototypes
+Experimental FastAPI RL (`ai_service/`) and local LLM planning (`backend/services/ai/*`) prototypes exist on separate unmerged branches (`origin/feature/ai` and `research/ai-model-v2`). They are not deployed in production `dev`.
 
 ---
 
 ## 11. Explicitly Deferred Capabilities
 
-The following capabilities are recognized as valuable long-term concepts but are **strictly deferred** from Phase 1:
+The following capabilities remain **deferred** from the production runtime:
 
 1. **LLM Task Decomposition:** Generating subtasks using a generative model. *Deferred until prompt safety, latency boundaries, and user opt-in infrastructure are established.*
-2. **Predictive Session Failure Model:** Machine learning model to predict mid-session abandonment based on pause patterns. *Deferred until dataset contains $> 10,000$ validated sessions.*
+2. **Predictive Session Failure Model:** Machine learning model to predict mid-session abandonment based on pause patterns. *Deferred until telemetry history supports validated offline evaluation.*
 3. **Automatic Smart Schedule Block Placement:** Constraint-satisfaction solver to auto-tile the user's day. *Deferred because manual time-blocking is a foundational cognitive habit in the platform's philosophy.*
-4. **Natural Language Weekly Executive Summary:** LLM-generated reflection report. *Deferred to Phase 3.*
+4. **Natural Language Weekly Executive Summary:** LLM-generated reflection report. *Deferred to a later phase.*
 
 ---
 
 ## 12. Verification & Architectural Invariants
 
-* **Schema Independence:** This architecture introduces zero schema migrations and zero breaking API changes.
-* **Testing Strategy for Future Implementation:**
-  * Feature layer must be covered by deterministic unit tests verifying edge cases (0 active days, 1 active day, leap days, timezone crossing).
-  * Decision engine must be covered by tabular truth-table tests asserting exact output intents for simulated inputs.
-* **User Control Guarantee:** Every adaptive feature must include an explicit toggle in `Settings -> Focus` allowing complete opt-out.
+* **Persistence & Idempotency:** Production target recommendations and shadow candidate logs are persisted in PostgreSQL (`0005_adaptive_recommendation_telemetry.sql`) with database-backed uniqueness and zero-PII JSONB snapshots; read endpoints such as `GET /api/streak/summary` remain write-free.
+* **Testing Strategy:** Unit, timezone, shadow concurrency, and PostgreSQL integration tests in `backend/tests/` (`targetEngine`, `shadowTargetEngine`, `adaptiveTelemetry.test.js`, `shadowEvaluation.test.js`, `capacityEngine`, `taskFrictionEngine`) plus frontend UI tests (`adaptiveRecommendation.test.jsx`) verify truth tables and lifecycle invariants.
+* **User Control Guarantee:** Adaptive suggestions require explicit opt-in (`streaks.adaptive_target_enabled`) configurable in Settings -> Focus.

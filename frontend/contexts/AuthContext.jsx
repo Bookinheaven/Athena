@@ -6,7 +6,6 @@ import {
   setOnUnauthorizedHandler,
 } from "../services/requestService";
 import { normalizeUser, clearUserTransientState } from "../services/userStateService";
-import { rlTrackingService } from "../services/rlTrackingService";
 import { useUIStore } from "@/stores/uiStore";
 
 export const AUTH_BROADCAST_CHANNEL = "app-auth";
@@ -47,7 +46,6 @@ export const AuthProvider = ({ children }) => {
     const normalized = normalizeUser(rawUser);
     setUser(normalized);
     setActiveAccountId(normalized?.id ?? null);
-    rlTrackingService.setActiveUser(normalized?.id ?? null);
     useUIStore.getState().initSidebarForUser(normalized?.id ?? null);
     return normalized;
   }, []);
@@ -56,7 +54,6 @@ export const AuthProvider = ({ children }) => {
     clearUserTransientState();
     clearInMemoryAuthState({ clearGroup });
     setUser(null);
-    rlTrackingService.setActiveUser(null);
     useUIStore.getState().initSidebarForUser(null);
   }, []);
 
