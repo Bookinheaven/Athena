@@ -24,15 +24,36 @@ class GoalService {
     return goalRepository.delete(userId, goalId);
   }
 
-  async recalculateProgress(goalId) {
-    const pgTasks = await taskRepository.findByGoalId(goalId);
-    if (pgTasks && pgTasks.length > 0) {
-      const completed = pgTasks.filter((t) => t.status === "completed").length;
-      const progress = Math.round((completed / pgTasks.length) * 100);
-      await goalRepository.updateProgress(goalId, progress);
+  async recalculateProgress(goalId, dbClient = null) {
+    if (!goalId) return;
+    const pgTasks = await taskRepository.findByGoalId(goalId, dbClient);
+    if (!pgTasks || pgTasks.length === 0) {
+      await goalRepository.updateProgress(goalId, 0, dbClient).catch(() => null);
       return;
     }
-    await goalRepository.updateProgress(goalId, 0).catch(() => null);
+
+    const parentIdsWithActiveChildren =
+      await taskRepository.findParentIdsWithActiveChildren(
+        pgTasks.map((t) => t.id),
+        dbClient
+      );
+
+    // Count non-cancelled leaf tasks (standalone leaves + active child tasks;
+    // excludes cancelled tasks and decomposed container parents that have active children).
+    const activeLeafTasks = pgTasks.filter(
+      (t) => t.status !== "cancelled" && !parentIdsWithActiveChildren.has(t.id)
+    );
+
+    if (activeLeafTasks.length > 0) {
+      const completed = activeLeafTasks.filter(
+        (t) => t.status === "completed"
+      ).length;
+      const progress = Math.round((completed / activeLeafTasks.length) * 100);
+      await goalRepository.updateProgress(goalId, progress, dbClient);
+      return;
+    }
+
+    await goalRepository.updateProgress(goalId, 0, dbClient).catch(() => null);
   }
 }
 

@@ -39,6 +39,7 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogClose } from '@/components/ui/dialog';
 import adminService from '../../../../services/adminService';
+import { normalizeAdminSession } from '../utils/formatters';
 import toast from 'react-hot-toast';
 
 const MetricBadge = ({ icon: Icon, label, value, subtext, color = 'text-primary' }) => (
@@ -572,7 +573,7 @@ export function UserDetailModal({
                             type="button"
                             variant="ghost"
                             size="sm"
-                            onClick={() => onInspectSession(s)}
+                            onClick={() => onInspectSession(normalizeAdminSession(s, displayUser))}
                             className="h-7 px-2.5 font-mono text-[10px] gap-1 shrink-0 text-muted-foreground hover:text-foreground"
                           >
                             inspect

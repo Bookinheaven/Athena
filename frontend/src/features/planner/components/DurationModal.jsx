@@ -14,15 +14,22 @@ export default function DurationModal({
   open,
   onOpenChange,
   tasksToStart = [],
+  defaultDurationMinutes = 25,
   onConfirmStart,
 }) {
-  const [duration, setDuration] = useState(25);
+  const initialMins =
+    Number.isInteger(defaultDurationMinutes) &&
+    defaultDurationMinutes >= 5 &&
+    defaultDurationMinutes <= 240
+      ? defaultDurationMinutes
+      : 25;
+  const [duration, setDuration] = useState(initialMins);
 
   useEffect(() => {
     if (open) {
-      setDuration(25);
+      setDuration(initialMins);
     }
-  }, [open]);
+  }, [open, initialMins]);
 
   const handleStart = () => {
     if (duration >= 5 && duration <= 999) {

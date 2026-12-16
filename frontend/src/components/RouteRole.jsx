@@ -20,8 +20,7 @@ const RoleRoute = ({ allowedRoles = [] }) => {
       // If user exists but role not in allowedRoles, attempt one fresh check against backend
       if (user && refreshUser) {
         try {
-          const freshUser = await refreshUser();
-          const freshRole = freshUser?.accountType || freshUser?.type;
+          await refreshUser();
           if (isMounted) setIsChecking(false);
           return;
         } catch {

@@ -1,122 +1,56 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AuthContext } from './AuthContext';
 import { getUserScopedKey } from '../services/userStateService';
 import userService from '../services/userService';
+import { AVAILABLE_THEMES } from '../src/styles/themes/catalog.js';
 
-export const AVAILABLE_THEMES = [
-  {
-    id: "system",
-    name: "System Default",
-    description: "Sync automatically with OS light/dark mode",
-    color: "#71717a",
-    accent: "#6366f1",
-    isPremium: false,
-  },
-  {
-    id: "light",
-    name: "Light Mode",
-    description: "Classic clean white and slate aesthetic",
-    color: "#ffffff",
-    accent: "#6366f1",
-    isPremium: false,
-  },
-  {
-    id: "vercel",
-    name: "Vercel Monochrome",
-    description: "Pure stark high-contrast developer monochrome",
-    color: "#000000",
-    accent: "#ffffff",
-    isPremium: false,
-  },
-  {
-    id: "dark",
-    name: "Obsidian Dark",
-    description: "Sleek high-contrast monochrome with violet",
-    color: "#09090b",
-    accent: "#8b5cf6",
-    isPremium: false,
-  },
-  {
-    id: "midnight",
-    name: "Midnight Cyber",
-    description: "Deep ocean blue with electric cyan neon accents",
-    color: "#060913",
-    accent: "#06b6d4",
-    isPremium: true,
-  },
-  {
-    id: "cyberpunk",
-    name: "Cyberpunk Neon",
-    description: "Futuristic dark synthwave with magenta glow",
-    color: "#080114",
-    accent: "#ff007f",
-    isPremium: true,
-  },
-  {
-    id: "nord",
-    name: "Nordic Frost",
-    description: "Scandinavian arctic slate with frost teal accents",
-    color: "#242933",
-    accent: "#88c0d0",
-    isPremium: true,
-  },
-  {
-    id: "forest",
-    name: "Emerald Forest",
-    description: "Deep pine canopy with vibrant emerald accents",
-    color: "#020d0a",
-    accent: "#10b981",
-    isPremium: true,
-  },
-  {
-    id: "sunset",
-    name: "Sunset Rose",
-    description: "Warm dark maroon with rose gold accents",
-    color: "#12070b",
-    accent: "#f43f5e",
-    isPremium: true,
-  },
-  {
-    id: "solarized",
-    name: "Solarized Amber",
-    description: "Deep warm charcoal slate with vibrant golden accents",
-    color: "#1f2833",
-    accent: "#f59e0b",
-    isPremium: true,
-  },
-  {
-    id: "dracula",
-    name: "Dracula Velvet",
-    description: "Deep dark vampire violet with electric lavender glow",
-    color: "#232135",
-    accent: "#bd93f9",
-    isPremium: true,
-  },
-  {
-    id: "monokai",
-    name: "Monokai Matrix",
-    description: "Pitch dark forest charcoal with electric neon lime accents",
-    color: "#1b221b",
-    accent: "#a6e22e",
-    isPremium: true,
-  },
-  {
-    id: "amethyst",
-    name: "Galactic Amethyst",
-    description: "Deep cosmos ultramarine with intense violet glow",
-    color: "#160f2e",
-    accent: "#a855f7",
-    isPremium: true,
-  },
-  {
-    id: "coffee",
-    name: "Mocha Espresso",
-    description: "Warm roasted dark brown with creamy caramel highlights",
-    color: "#231b15",
-    accent: "#f97316",
-    isPremium: true,
-  },
-];
+export { AVAILABLE_THEMES };
+
+export const DEFAULT_THEME = 'light';
+const VALID_THEME_IDS = new Set(AVAILABLE_THEMES.map((t) => t.id));
+const ALL_CSS_THEME_CLASSES = AVAILABLE_THEMES
+  .filter((t) => t.id !== 'system')
+  .map((t) => `theme-${t.id}`);
+
+export function isValidThemeId(themeId) {
+  return typeof themeId === 'string' && VALID_THEME_IDS.has(themeId);
+}
+
+export function resolveInitialTheme({ userId, backendTheme, storage = typeof localStorage !== 'undefined' ? localStorage : null } = {}) {
+  try {
+    if (userId && storage) {
+      const userScoped = storage.getItem(getUserScopedKey('app-theme', userId));
+      if (isValidThemeId(userScoped)) return userScoped;
+    }
+    if (isValidThemeId(backendTheme)) return backendTheme;
+    if (storage) {
+      const localTheme = storage.getItem('app-theme');
+      if (isValidThemeId(localTheme)) return localTheme;
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+  return DEFAULT_THEME;
+}
+
+export function applyThemeClasses(root, resolvedThemeId, prefersDark = false) {
+  if (!root || !root.classList) return;
+  const activeId = isValidThemeId(resolvedThemeId) ? resolvedThemeId : DEFAULT_THEME;
+  root.classList.remove('dark', ...ALL_CSS_THEME_CLASSES);
+
+  const effectiveId =
+    activeId === 'system' ? (prefersDark ? 'dark' : 'light') : activeId;
+  const isDark = effectiveId !== 'light';
+
+  if (isDark) {
+    root.classList.add('dark', `theme-${effectiveId}`);
+  } else {
+    root.classList.add('theme-light');
+  }
+  if (root.style) {
+    root.style.colorScheme = isDark ? 'dark' : 'light';
+  }
+}
 
 const ThemeContext = createContext();
 
@@ -128,6 +62,12 @@ export const useTheme = () => {
   return context;
 };
 
+export function resolveToggledTheme(currentTheme, prefersDark = false) {
+  if (currentTheme === 'light') return 'dark';
+  if (currentTheme === 'system') return prefersDark ? 'light' : 'dark';
+  return 'light';
+}
+
 export const ThemeProvider = ({ children }) => {
   const auth = useContext(AuthContext);
   const user = auth?.user;
@@ -136,106 +76,125 @@ export const ThemeProvider = ({ children }) => {
   const currentUserIdRef = useRef(userId);
   currentUserIdRef.current = userId;
 
-  const [theme, setThemeState] = useState(() => {
-    const saved = userId
-      ? localStorage.getItem(getUserScopedKey('athena-theme', userId))
-      : localStorage.getItem('athena-theme');
-    return saved || user?.settings?.theme || 'dark';
-  });
+  const [theme, setThemeState] = useState(() =>
+    resolveInitialTheme({
+      userId,
+      backendTheme: user?.settings?.theme,
+    })
+  );
 
   const [showThemeModal, setShowThemeModal] = useState(false);
+
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   // Sync theme when user identity or backend theme changes
   useEffect(() => {
     if (!userId) {
-      const fallback = localStorage.getItem('athena-theme') || 'dark';
-      setThemeState(fallback);
+      const localSaved =
+        typeof localStorage !== 'undefined' ? localStorage.getItem('app-theme') : null;
+      const fallback = isValidThemeId(localSaved) ? localSaved : DEFAULT_THEME;
+      setThemeState((prev) => (prev === fallback ? prev : fallback));
       return;
     }
 
     const backendTheme = user?.settings?.theme;
-    const cachedTheme = localStorage.getItem(getUserScopedKey('athena-theme', userId));
-    const targetTheme = backendTheme || cachedTheme || 'dark';
+    const cachedTheme =
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem(getUserScopedKey('app-theme', userId))
+        : null;
+    const localTheme =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('app-theme') : null;
+    const targetTheme =
+      (isValidThemeId(backendTheme) && backendTheme) ||
+      (isValidThemeId(cachedTheme) && cachedTheme) ||
+      (isValidThemeId(localTheme) && localTheme) ||
+      DEFAULT_THEME;
 
-    setThemeState(targetTheme);
-    localStorage.setItem(getUserScopedKey('athena-theme', userId), targetTheme);
+    setThemeState((prev) => (prev === targetTheme ? prev : targetTheme));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(getUserScopedKey('app-theme', userId), targetTheme);
+      localStorage.setItem('app-theme', targetTheme);
+    }
   }, [userId, user?.settings?.theme]);
 
-  // Apply DOM classes on theme change
+  // Apply DOM classes and color-scheme on theme change
   useEffect(() => {
     const activeUserId = currentUserIdRef.current;
-    if (activeUserId) {
-      localStorage.setItem(getUserScopedKey('athena-theme', activeUserId), theme);
-    } else {
-      localStorage.setItem('athena-theme', theme);
+    if (typeof localStorage !== 'undefined') {
+      if (activeUserId) {
+        localStorage.setItem(getUserScopedKey('app-theme', activeUserId), theme);
+      }
+      localStorage.setItem('app-theme', theme);
     }
 
+    if (typeof document === 'undefined') return undefined;
     const root = document.documentElement;
 
-    const allThemeClasses = AVAILABLE_THEMES
-      .filter(t => t.id !== 'system')
-      .map(t => `theme-${t.id}`);
-
-    root.classList.remove('dark', ...allThemeClasses);
-
-    if (theme === 'system') {
+    if (theme === 'system' && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
       const applySystemTheme = (e) => {
-        if (e.matches) {
-          root.classList.add('dark', 'theme-dark');
-          root.classList.remove('theme-light');
-        } else {
-          root.classList.remove('dark', 'theme-dark');
-          root.classList.add('theme-light');
-        }
+        applyThemeClasses(root, 'system', Boolean(e.matches));
       };
-      if (mediaQuery.matches) {
-        root.classList.add('dark', 'theme-dark');
-      } else {
-        root.classList.add('theme-light');
-      }
+      applySystemTheme(mediaQuery);
       mediaQuery.addEventListener('change', applySystemTheme);
       return () => mediaQuery.removeEventListener('change', applySystemTheme);
-    } else if (theme === 'dark') {
-      root.classList.add('dark', 'theme-dark');
-    } else if (theme === 'light') {
-      root.classList.add('theme-light');
-      root.classList.remove('dark');
-    } else {
-      root.classList.add('dark', `theme-${theme}`);
     }
+
+    applyThemeClasses(root, theme, false);
+    return undefined;
   }, [theme]);
 
-  const setTheme = useCallback((newTheme) => {
-    setThemeState(newTheme);
+  const setTheme = useCallback((newThemeOrUpdater) => {
+    const resolvedTheme =
+      typeof newThemeOrUpdater === 'function'
+        ? newThemeOrUpdater(themeRef.current)
+        : newThemeOrUpdater;
+
+    if (!isValidThemeId(resolvedTheme)) return;
+
+    themeRef.current = resolvedTheme;
+    setThemeState(resolvedTheme);
 
     const activeUserId = currentUserIdRef.current;
+    if (typeof localStorage !== 'undefined') {
+      if (activeUserId) {
+        localStorage.setItem(getUserScopedKey('app-theme', activeUserId), resolvedTheme);
+      }
+      localStorage.setItem('app-theme', resolvedTheme);
+    }
+
     if (activeUserId) {
-      localStorage.setItem(getUserScopedKey('athena-theme', activeUserId), newTheme);
-      userService.updateSettings({ theme: newTheme }, 'theme').catch((err) => {
+      userService.updateSettings({ theme: resolvedTheme }, 'theme').catch((err) => {
         console.error('[ThemeContext] Failed to persist theme to backend:', err);
       });
-    } else {
-      localStorage.setItem('athena-theme', newTheme);
     }
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
+    const prefersDark =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const nextTheme = resolveToggledTheme(themeRef.current, prefersDark);
+    setTheme(nextTheme);
   }, [setTheme]);
 
+  const value = useMemo(
+    () => ({
+      theme,
+      setTheme,
+      toggleTheme,
+      showThemeModal,
+      setShowThemeModal,
+      availableThemes: AVAILABLE_THEMES,
+    }),
+    [theme, setTheme, toggleTheme, showThemeModal]
+  );
+
   return (
-    <ThemeContext.Provider
-      value={{
-        theme,
-        setTheme,
-        toggleTheme,
-        showThemeModal,
-        setShowThemeModal,
-        availableThemes: AVAILABLE_THEMES
-      }}
-    >
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );
-};
+};

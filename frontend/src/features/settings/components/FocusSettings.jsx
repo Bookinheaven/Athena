@@ -1,10 +1,36 @@
-import React, { useState, useEffect } from "react";
-import { Target, RotateCcw, Check, Volume2, Timer, AlertTriangle, ShieldCheck, Sparkles } from "lucide-react";
+import React, { useState, useEffect, useRef } from "react";
+import { Target, RotateCcw, Check, Volume2, Timer, ShieldCheck, Loader2, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { useAuth } from "@contexts/AuthContext";
 import { useFocusSettings } from "@/features/focus/hooks/useFocusSettings";
 import streakService from "@services/streakService";
+import { APP_CONFIG } from "@/config/branding";
+
+export function validateFocusDurationMinutesInput(rawInput, fallbackSeconds = 1500) {
+  const fallbackMinutes = Math.round((fallbackSeconds ?? 1500) / 60);
+  const trimmed = String(rawInput ?? "").trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      valid: false,
+      error: "Enter a whole number between 5 and 240 minutes.",
+      fallbackMinutes,
+    };
+  }
+  const minutes = Number.parseInt(trimmed, 10);
+  if (minutes < 5 || minutes > 240) {
+    return {
+      valid: false,
+      error: "Duration must be between 5 and 240 minutes.",
+      fallbackMinutes,
+    };
+  }
+  return {
+    valid: true,
+    minutes,
+    seconds: minutes * 60,
+  };
+}
 
 export const FocusSettings = () => {
   const { user } = useAuth();
@@ -12,15 +38,39 @@ export const FocusSettings = () => {
   const { settings, setSetting, saveSettingsToBackend, resetSettings, isLoading } =
     useFocusSettings(userId);
 
-  const [saveNotice, setSaveNotice] = useState(false);
+  const [saveStatus, setSaveStatus] = useState("idle"); // 'idle' | 'saving' | 'saved' | 'error'
+  const [saveError, setSaveError] = useState("");
   const [showResetModal, setShowResetModal] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+
+  const [customDurationInput, setCustomDurationInput] = useState(() =>
+    String(Math.round((settings.focusDuration ?? 1500) / 60))
+  );
+  const [durationInputError, setDurationInputError] = useState("");
+
+  const saveTimerRef = useRef(null);
+  const saveOpSeqRef = useRef(0);
+  const lastFailedActionRef = useRef(null);
+  const skipNextBlurCommitRef = useRef(false);
 
   // Streak & Adaptive Target Settings
   const [targetMinutes, setTargetMinutes] = useState(25);
   const [minTargetMinutes, setMinTargetMinutes] = useState(20);
   const [maxTargetMinutes, setMaxTargetMinutes] = useState(90);
   const [adaptiveEnabled, setAdaptiveEnabled] = useState(true);
+
+  useEffect(() => {
+    setCustomDurationInput(String(Math.round((settings.focusDuration ?? 1500) / 60)));
+    setDurationInputError("");
+  }, [settings.focusDuration]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     streakService
@@ -30,130 +80,217 @@ export const FocusSettings = () => {
           if (data.dailyTargetMinutes) setTargetMinutes(data.dailyTargetMinutes);
           if (data.minTargetMinutes) setMinTargetMinutes(data.minTargetMinutes);
           if (data.maxTargetMinutes) setMaxTargetMinutes(data.maxTargetMinutes);
+          if (typeof data.adaptiveTargetEnabled === "boolean") {
+            setAdaptiveEnabled(data.adaptiveTargetEnabled);
+          }
         }
       })
       .catch(() => {});
-
-    try {
-      const stored =
-        localStorage.getItem("athena_adaptive_target_enabled") ||
-        (userId ? localStorage.getItem(`athena_adaptive_target_enabled_${userId}`) : null);
-      if (stored !== null) {
-        setAdaptiveEnabled(stored === "true");
-      }
-    } catch {
-      /* ignore */
-    }
   }, [userId]);
+
+  const markSaved = (opSeq) => {
+    if (opSeq !== saveOpSeqRef.current) return;
+    lastFailedActionRef.current = null;
+    setSaveError("");
+    setSaveStatus("saved");
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      setSaveStatus((curr) => (curr === "saved" ? "idle" : curr));
+    }, 1800);
+  };
+
+  const markError = (opSeq, message, retryFn = null) => {
+    if (opSeq !== saveOpSeqRef.current) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    lastFailedActionRef.current = retryFn;
+    setSaveError(message || "Failed to save settings.");
+    setSaveStatus("error");
+  };
+
+  const beginSave = () => {
+    saveOpSeqRef.current += 1;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    setSaveError("");
+    setSaveStatus("saving");
+    return saveOpSeqRef.current;
+  };
 
   const handleTargetChange = async (minutes) => {
     const clamped = Math.max(minTargetMinutes, Math.min(minutes, maxTargetMinutes));
+    if (clamped === targetMinutes) return;
+    const prevTarget = targetMinutes;
     setTargetMinutes(clamped);
+    const opSeq = beginSave();
     try {
       await streakService.updateTargetSettings({
         dailyTargetMinutes: clamped,
         minTargetMinutes,
         maxTargetMinutes,
       });
-      triggerSaveFeedback();
+      markSaved(opSeq);
     } catch (err) {
       console.error("Failed to update daily target:", err);
+      setTargetMinutes(prevTarget);
+      markError(opSeq, err?.message || "Failed to update daily target.", () =>
+        handleTargetChange(minutes)
+      );
     }
   };
 
   const handleMinTargetChange = async (val) => {
     const newMin = Math.max(5, Math.min(Number(val) || 20, maxTargetMinutes));
-    setMinTargetMinutes(newMin);
     const newTarget = Math.max(newMin, targetMinutes);
+    if (newMin === minTargetMinutes && newTarget === targetMinutes) return;
+    const prevMin = minTargetMinutes;
+    const prevTarget = targetMinutes;
+    setMinTargetMinutes(newMin);
     setTargetMinutes(newTarget);
+    const opSeq = beginSave();
     try {
       await streakService.updateTargetSettings({
         dailyTargetMinutes: newTarget,
         minTargetMinutes: newMin,
         maxTargetMinutes,
       });
-      triggerSaveFeedback();
+      markSaved(opSeq);
     } catch (err) {
       console.error("Failed to update min target:", err);
+      setMinTargetMinutes(prevMin);
+      setTargetMinutes(prevTarget);
+      markError(opSeq, err?.message || "Failed to update minimum target.", () =>
+        handleMinTargetChange(val)
+      );
     }
   };
 
   const handleMaxTargetChange = async (val) => {
     const newMax = Math.max(minTargetMinutes, Math.min(Number(val) || 90, 360));
-    setMaxTargetMinutes(newMax);
     const newTarget = Math.min(newMax, targetMinutes);
+    if (newMax === maxTargetMinutes && newTarget === targetMinutes) return;
+    const prevMax = maxTargetMinutes;
+    const prevTarget = targetMinutes;
+    setMaxTargetMinutes(newMax);
     setTargetMinutes(newTarget);
+    const opSeq = beginSave();
     try {
       await streakService.updateTargetSettings({
         dailyTargetMinutes: newTarget,
         minTargetMinutes,
         maxTargetMinutes: newMax,
       });
-      triggerSaveFeedback();
+      markSaved(opSeq);
     } catch (err) {
       console.error("Failed to update max target:", err);
+      setMaxTargetMinutes(prevMax);
+      setTargetMinutes(prevTarget);
+      markError(opSeq, err?.message || "Failed to update maximum target.", () =>
+        handleMaxTargetChange(val)
+      );
     }
   };
 
-  const handleAdaptiveToggle = () => {
-    const next = !adaptiveEnabled;
+  const handleAdaptiveToggle = async () => {
+    const prev = adaptiveEnabled;
+    const next = !prev;
     setAdaptiveEnabled(next);
+    const opSeq = beginSave();
     try {
-      localStorage.setItem("athena_adaptive_target_enabled", String(next));
-      if (userId) {
-        localStorage.setItem(`athena_adaptive_target_enabled_${userId}`, String(next));
+      await streakService.updateTargetSettings({
+        adaptiveTargetEnabled: next,
+      });
+      try {
+        localStorage.setItem("app_adaptive_target_enabled", String(next));
+        if (userId) {
+          localStorage.setItem(`app_adaptive_target_enabled_${userId}`, String(next));
+        }
+      } catch {
+        /* ignore */
       }
-    } catch {
-      /* ignore */
+      markSaved(opSeq);
+    } catch (err) {
+      console.error("Failed to update adaptive target preference:", err);
+      setAdaptiveEnabled(prev);
+      markError(opSeq, err?.message || "Failed to update adaptive setting.", handleAdaptiveToggle);
     }
-    triggerSaveFeedback();
   };
 
-  const handleToggle = (key) => {
+  const persistSessionSetting = async (patch) => {
+    const opSeq = beginSave();
+    for (const [k, v] of Object.entries(patch)) {
+      setSetting(k, v);
+    }
+    const res = await saveSettingsToBackend(patch);
+    if (res?.ok === false) {
+      markError(
+        opSeq,
+        res?.error?.message || "Could not save settings. Changes were reverted.",
+        () => persistSessionSetting(patch)
+      );
+      return false;
+    }
+    markSaved(opSeq);
+    return true;
+  };
+
+  const handleToggle = async (key) => {
     const updated = !settings[key];
-    setSetting(key, updated);
-    saveSettingsToBackend({ [key]: updated });
-    triggerSaveFeedback();
+    await persistSessionSetting({ [key]: updated });
   };
 
-  const handleBreakDurationChange = (seconds) => {
-    setSetting("breakDuration", seconds);
-    saveSettingsToBackend({ breakDuration: seconds });
-    triggerSaveFeedback();
+  const handleBreakDurationChange = async (seconds) => {
+    if (settings.breakDuration === seconds) return;
+    await persistSessionSetting({ breakDuration: seconds });
   };
 
-  const handleBreaksNumberChange = (count) => {
-    setSetting("breaksNumber", count);
-    saveSettingsToBackend({ breaksNumber: count });
-    triggerSaveFeedback();
+  const handleFocusDurationChange = async (seconds) => {
+    const num = Number(seconds);
+    if (!Number.isInteger(num) || num < 300 || num > 14400) return false;
+    if ((settings.focusDuration ?? 1500) === num) return true;
+    return await persistSessionSetting({ focusDuration: num });
   };
 
-  const triggerSaveFeedback = () => {
-    setSaveNotice(true);
-    setTimeout(() => {
-      setSaveNotice(false);
-    }, 1800);
+  const commitCustomDuration = async (rawValue = customDurationInput) => {
+    const validation = validateFocusDurationMinutesInput(
+      rawValue,
+      settings.focusDuration ?? 1500
+    );
+    if (!validation.valid) {
+      setDurationInputError(validation.error);
+      setCustomDurationInput(String(validation.fallbackMinutes));
+      return false;
+    }
+    setDurationInputError("");
+    setCustomDurationInput(String(validation.minutes));
+    if (validation.seconds === (settings.focusDuration ?? 1500)) {
+      return true;
+    }
+    return await handleFocusDurationChange(validation.seconds);
+  };
+
+  const handleBreaksNumberChange = async (count) => {
+    if (settings.breaksNumber === count) return;
+    await persistSessionSetting({ breaksNumber: count });
   };
 
   const handleResetConfirm = async () => {
     setIsResetting(true);
+    const opSeq = beginSave();
     try {
       await resetSettings();
-      triggerSaveFeedback();
+      markSaved(opSeq);
     } catch (err) {
       console.error("Failed to reset settings:", err);
+      markError(opSeq, err?.message || "Failed to reset settings.", handleResetConfirm);
     } finally {
       setIsResetting(false);
       setShowResetModal(false);
     }
   };
 
-  const breakDurationMinutes = Math.round((settings.breakDuration || 300) / 60);
-
   return (
     <>
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-foreground tracking-tight">
               Focus & Session Settings
@@ -164,11 +301,35 @@ export const FocusSettings = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            {saveNotice && (
+            {saveStatus === "saving" && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary text-muted-foreground text-xs font-medium border border-border/60">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Saving...</span>
+              </span>
+            )}
+            {saveStatus === "saved" && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium border border-emerald-500/20 animate-in fade-in">
                 <Check className="h-3.5 w-3.5" />
                 <span>Saved</span>
               </span>
+            )}
+            {saveStatus === "error" && (
+              <div
+                role="alert"
+                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-destructive/10 text-destructive text-xs font-medium border border-destructive/20"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{saveError || "Save failed"}</span>
+                {lastFailedActionRef.current && (
+                  <button
+                    type="button"
+                    onClick={() => lastFailedActionRef.current?.()}
+                    className="underline font-semibold hover:opacity-80 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
             )}
             <Button
               variant="outline"
@@ -290,7 +451,7 @@ export const FocusSettings = () => {
                   <span className="text-xs font-mono text-muted-foreground">{minTargetMinutes}m</span>
                 </div>
                 <p className="text-[11px] text-muted-foreground leading-normal">
-                  Guarantees Athena never steps your daily target below this momentum baseline.
+                  Guarantees {APP_CONFIG.shortName} never steps your daily target below this momentum baseline.
                 </p>
                 <div className="flex gap-1.5 pt-1">
                   {[10, 15, 20, 25, 30].map((val) => (
@@ -341,7 +502,7 @@ export const FocusSettings = () => {
             <div className="pt-2 border-t border-border/40">
               <ToggleRow
                 label="Adaptive Focus Target Recommendations"
-                description="Allow Athena to suggest personalized adjustments on your Today dashboard based on your 7-day focus pace."
+                description={`Allow ${APP_CONFIG.shortName} to suggest personalized adjustments on your Today dashboard based on your 7-day focus pace.`}
                 checked={adaptiveEnabled}
                 onChange={handleAdaptiveToggle}
               />
@@ -364,8 +525,77 @@ export const FocusSettings = () => {
           </div>
 
           <div className="space-y-4 pt-1">
-            {/* Break Duration Presets */}
+            {/* Default Focus Duration Presets */}
             <div className="space-y-2">
+              <div className="flex items-center justify-between max-w-md">
+                <label className="text-xs font-medium text-foreground">
+                  Default Focus Duration
+                </label>
+                <span className="text-[11px] text-muted-foreground">
+                  Applies to unscheduled sessions
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 max-w-md">
+                <div className="grid grid-cols-4 gap-2.5 flex-1 min-w-[260px]">
+                  {[15, 25, 45, 60].map((mins) => {
+                    const secs = mins * 60;
+                    const isSelected = (settings.focusDuration ?? 1500) === secs;
+                    return (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => handleFocusDurationChange(secs)}
+                        className={`h-9 rounded-lg text-xs font-mono font-medium border transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-primary text-primary-foreground border-primary"
+                            : "bg-secondary/40 text-foreground border-border/60 hover:bg-secondary"
+                        }`}
+                      >
+                        {mins} min
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={5}
+                    max={240}
+                    step={5}
+                    aria-label="Custom default focus minutes"
+                    value={customDurationInput}
+                    onChange={(e) => {
+                      setDurationInputError("");
+                      setCustomDurationInput(e.target.value);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        skipNextBlurCommitRef.current = true;
+                        return commitCustomDuration((e.currentTarget ?? e.target)?.value);
+                      }
+                    }}
+                    onBlur={(e) => {
+                      if (skipNextBlurCommitRef.current) {
+                        skipNextBlurCommitRef.current = false;
+                        return;
+                      }
+                      return commitCustomDuration((e.currentTarget ?? e.target)?.value);
+                    }}
+                    className="h-9 w-16 px-2 rounded-lg border border-border/60 bg-secondary/40 text-xs font-mono text-foreground text-center tabular-nums"
+                  />
+                  <span className="text-[11px] text-muted-foreground">min</span>
+                </div>
+              </div>
+              {durationInputError && (
+                <p role="alert" className="text-[11px] font-medium text-destructive">
+                  {durationInputError}
+                </p>
+              )}
+            </div>
+
+            {/* Break Duration Presets */}
+            <div className="space-y-2 pt-2">
               <label className="text-xs font-medium text-foreground">Break Duration</label>
               <div className="grid grid-cols-4 gap-2.5 max-w-md">
                 {[3, 5, 10, 15].map((mins) => {
@@ -437,8 +667,8 @@ export const FocusSettings = () => {
               onChange={() => handleToggle("autoStartBreaks")}
             />
             <ToggleRow
-              label="Allow Skipping Breaks"
-              description="Allow immediately starting the next focus segment without completing the break."
+              label="Skip All Breaks"
+              description="Run continuous focus sessions without scheduling break intervals."
               checked={settings.skipBreaks ?? false}
               onChange={() => handleToggle("skipBreaks")}
             />

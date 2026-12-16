@@ -66,4 +66,44 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto !important;
+    }
+
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      transition-delay: 0ms !important;
+    }
+
+    .animate-ping,
+    .animate-pulse,
+    .animate-bounce,
+    .animate-flame,
+    .fire-badge-container,
+    .fade-in,
+    .slide-up,
+    .slide-down,
+    .scale-in {
+      animation: none !important;
+    }
+
+    .card-hover:hover {
+      transform: none !important;
+    }
+
+    /* Keep essential loading spinners identifiable without rapid motion */
+    .spinner,
+    [role="status"] .animate-spin,
+    [aria-busy="true"] .animate-spin {
+      animation-duration: 1.8s !important;
+      animation-iteration-count: infinite !important;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
+    }
+  }
 }

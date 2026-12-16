@@ -176,12 +176,12 @@ class RoutineOccurrenceRepository {
     );
   }
 
-  async findByUserAndDate(userId, productDate) {
+  async findByUserAndDate(userId, productDate, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !productDate) return [];
 
     const pDate = String(productDate).slice(0, 10);
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
 
     const rows = await db
       .select({
@@ -620,11 +620,43 @@ class RoutineOccurrenceRepository {
     }
   }
 
-  async evaluateMissedOccurrences(userId, beforeProductDate) {
+  async evaluateMissedOccurrencesReturningDates(userId, beforeProductDate, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    if (!cleanUserId || !beforeProductDate) return [];
+    const cleanDate = typeof beforeProductDate === "string" ? beforeProductDate.slice(0, 10) : beforeProductDate.toISOString().slice(0, 10);
+    const db = dbClient || getDrizzleDb();
+
+    const result = await db
+      .update(routineOccurrences)
+      .set({
+        status: "missed",
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(routineOccurrences.userId, cleanUserId),
+          sql`${routineOccurrences.productDate} < ${cleanDate}::date`,
+          inArray(routineOccurrences.status, ["pending", "in_progress"])
+        )
+      )
+      .returning({ productDate: routineOccurrences.productDate });
+
+    return Array.from(
+      new Set(
+        result.map((r) =>
+          r.productDate instanceof Date
+            ? r.productDate.toISOString().slice(0, 10)
+            : String(r.productDate).slice(0, 10)
+        )
+      )
+    ).sort();
+  }
+
+  async evaluateMissedOccurrences(userId, beforeProductDate, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !beforeProductDate) return 0;
     const cleanDate = typeof beforeProductDate === "string" ? beforeProductDate.slice(0, 10) : beforeProductDate.toISOString().slice(0, 10);
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
 
     // Idempotently transition unfinalized past occurrences (pending or in_progress) to missed
     const result = await db
@@ -645,11 +677,26 @@ class RoutineOccurrenceRepository {
     return result.length;
   }
 
-  async findPastOccurrences(userId, beforeProductDate) {
+  async findEarliestOccurrenceDate(userId, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    if (!cleanUserId) return null;
+    const db = dbClient || getDrizzleDb();
+    const rows = await db
+      .select({ productDate: routineOccurrences.productDate })
+      .from(routineOccurrences)
+      .where(eq(routineOccurrences.userId, cleanUserId))
+      .orderBy(asc(routineOccurrences.productDate))
+      .limit(1);
+    if (!rows.length || !rows[0].productDate) return null;
+    const d = rows[0].productDate;
+    return d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10);
+  }
+
+  async findPastOccurrences(userId, beforeProductDate, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !beforeProductDate) return [];
     const cleanDate = typeof beforeProductDate === "string" ? beforeProductDate.slice(0, 10) : beforeProductDate.toISOString().slice(0, 10);
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
 
     const rows = await db
       .select({
@@ -682,10 +729,10 @@ class RoutineOccurrenceRepository {
     return rows.map((r) => toDomainOccurrence(r, []));
   }
 
-  async findByUserAndDateRange(userId, startDate, endDate) {
+  async findByUserAndDateRange(userId, startDate, endDate, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return [];
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const conditions = [eq(routineOccurrences.userId, cleanUserId)];
 
     if (startDate) {

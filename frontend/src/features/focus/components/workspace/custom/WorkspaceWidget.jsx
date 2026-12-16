@@ -1,18 +1,21 @@
 import React, { useState } from "react";
 import { GripVertical, X } from "lucide-react";
 
-export const WorkspaceWidget = ({
+export const WorkspaceWidget = React.memo(function WorkspaceWidget({
   widget,
   isEditMode,
   isSelected,
   isDragging,
+  isResizing = false,
+  dragOffset = null,
+  resizePreview = null,
   isMobile,
   onSelect,
   onDragStart,
   onResizeStart,
   onHide,
   children,
-}) => {
+}) {
   const [isHovered, setIsHovered] = useState(false);
 
   if (isMobile) {
@@ -25,25 +28,39 @@ export const WorkspaceWidget = ({
     );
   }
 
+  const isInteracting = isDragging || isResizing;
+  const displayWidth = resizePreview ? resizePreview.width : widget.width;
+  const displayHeight = resizePreview ? resizePreview.height : widget.height;
+  const dragTransform =
+    isDragging && dragOffset
+      ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(1.01)`
+      : isDragging
+        ? "scale(1.01)"
+        : undefined;
+
   return (
     <div
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onPointerDown={() => {
-        if (isEditMode) onSelect();
+        if (isEditMode) onSelect?.(widget.id);
       }}
       style={{
         position: "absolute",
         left: `${widget.x}px`,
         top: `${widget.y}px`,
-        width: `${widget.width}px`,
-        height: `${widget.height}px`,
-        zIndex: isDragging ? 50 : isSelected ? 30 : widget.zIndex || 1,
+        width: `${displayWidth}px`,
+        height: `${displayHeight}px`,
+        transform: dragTransform,
+        willChange: isDragging ? "transform" : isResizing ? "width, height" : undefined,
+        zIndex: isInteracting ? 50 : isSelected ? 30 : widget.zIndex || 1,
         opacity: isDragging ? 0.65 : 1,
       }}
-      className={`group rounded-3xl bg-card/85 border backdrop-blur-md overflow-hidden flex flex-col transition-all duration-150 select-none ${
-        isDragging ? "shadow-2xl scale-[1.01] pointer-events-none" : ""
-      } ${
+      className={`group rounded-3xl bg-card/85 border backdrop-blur-md overflow-hidden flex flex-col select-none ${
+        isInteracting
+          ? "transition-none shadow-2xl"
+          : "transition-[border-color,box-shadow,background-color,opacity] duration-150"
+      } ${isDragging ? "pointer-events-none" : ""} ${
         isEditMode
           ? isSelected
             ? "border-primary ring-2 ring-primary/40 shadow-xl"
@@ -62,7 +79,7 @@ export const WorkspaceWidget = ({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div
-            onPointerDown={onDragStart}
+            onPointerDown={(e) => onDragStart?.(widget.id, e)}
             className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-primary hover:bg-secondary cursor-grab active:cursor-grabbing transition-colors"
             title="Drag to reposition widget"
           >
@@ -78,7 +95,7 @@ export const WorkspaceWidget = ({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onHide();
+              onHide?.(widget.id);
             }}
             className="p-1 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
             title="Hide widget from canvas"
@@ -93,7 +110,7 @@ export const WorkspaceWidget = ({
         className="flex-1 overflow-y-auto min-h-0 custom-scrollbar select-text flex flex-col"
         onPointerDown={(e) => {
           e.stopPropagation();
-          if (isEditMode) onSelect();
+          if (isEditMode) onSelect?.(widget.id);
         }}
       >
         {children}
@@ -102,7 +119,7 @@ export const WorkspaceWidget = ({
       {/* Resize corner in edit mode */}
       {isEditMode && (isSelected || isHovered) && (
         <div
-          onPointerDown={onResizeStart}
+          onPointerDown={(e) => onResizeStart?.(widget.id, e)}
           className="absolute bottom-1.5 right-1.5 w-5 h-5 cursor-se-resize flex items-center justify-center text-primary/70 hover:text-primary z-40 select-none p-1 transition-transform hover:scale-110"
           title="Drag to resize widget"
         >
@@ -115,6 +132,6 @@ export const WorkspaceWidget = ({
       )}
     </div>
   );
-};
+});
 
 export default WorkspaceWidget;

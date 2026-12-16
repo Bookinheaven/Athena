@@ -1,4 +1,16 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+
+function isTypingTarget(target) {
+  if (!target) return false;
+  const tagName = target.tagName;
+  return (
+    tagName === "INPUT" ||
+    tagName === "TEXTAREA" ||
+    tagName === "SELECT" ||
+    Boolean(target.isContentEditable) ||
+    Boolean(target.closest?.(".ProseMirror"))
+  );
+}
 
 export const useShortcuts = ({
   onToggleCommandPalette,
@@ -7,41 +19,59 @@ export const useShortcuts = ({
   customShortcuts = [],
   disabled = false,
 }) => {
+  const optionsRef = useRef({
+    onToggleCommandPalette,
+    onToggleCheatSheet,
+    onEscape,
+    customShortcuts,
+  });
+  optionsRef.current = {
+    onToggleCommandPalette,
+    onToggleCheatSheet,
+    onEscape,
+    customShortcuts,
+  };
+
   useEffect(() => {
+    if (disabled) return undefined;
+
     const handleKeyDown = (event) => {
-      if (disabled) return;
-      const target = event.target;
-      const isInput =
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable;
+      const {
+        onToggleCommandPalette: togglePalette,
+        onToggleCheatSheet: toggleCheatSheet,
+        onEscape: escapeHandler,
+        customShortcuts: activeCustomShortcuts = [],
+      } = optionsRef.current;
 
       // Escape key closes modals
       if (event.key === "Escape") {
-        if (onEscape) onEscape(event);
+        if (escapeHandler) escapeHandler(event);
         return;
       }
 
       // Cmd+K or Ctrl+K for Command Palette (works globally even in inputs)
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if ((event.metaKey || event.ctrlKey) && event.key?.toLowerCase() === "k") {
         event.preventDefault();
-        if (onToggleCommandPalette) onToggleCommandPalette(event);
+        if (togglePalette) togglePalette(event);
         return;
       }
 
-      // Ignore single character shortcuts when typing in inputs/textareas
-      if (isInput) return;
+      // Ignore single character shortcuts when typing in inputs/textareas/rich editors
+      if (isTypingTarget(event.target)) return;
 
       // ? key triggers Shortcuts Cheat Sheet
       if (event.key === "?" || (event.shiftKey && event.key === "/")) {
         event.preventDefault();
-        if (onToggleCheatSheet) onToggleCheatSheet(event);
+        if (toggleCheatSheet) toggleCheatSheet(event);
         return;
       }
 
       // Execute custom shortcuts
-      for (const shortcut of customShortcuts) {
-        const keyMatch = shortcut.key.toLowerCase() === event.key.toLowerCase();
+      const pressedKey = event.key?.toLowerCase();
+      if (!pressedKey) return;
+
+      for (const shortcut of activeCustomShortcuts) {
+        const keyMatch = shortcut.key.toLowerCase() === pressedKey;
         const ctrlMatch = !!shortcut.ctrl === (event.metaKey || event.ctrlKey);
         const shiftMatch = !!shortcut.shift === event.shiftKey;
         const altMatch = !!shortcut.alt === event.altKey;
@@ -56,7 +86,7 @@ export const useShortcuts = ({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onToggleCommandPalette, onToggleCheatSheet, onEscape, customShortcuts, disabled]);
+  }, [disabled]);
 };
 
 export default useShortcuts;

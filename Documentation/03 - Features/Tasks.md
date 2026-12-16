@@ -1,6 +1,6 @@
 # Tasks
 
-Tasks represent the foundational unit of planned and actionable work within Athena.
+Tasks represent the foundational unit of planned and actionable work within the platform.
 
 ---
 

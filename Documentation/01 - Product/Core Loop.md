@@ -1,6 +1,6 @@
 # Core Loop
 
-Athena's behavioral engine is organized around a 7-stage lifecycle. Each stage transitions cleanly into the next, maintaining clear data ownership and state boundaries.
+the platform's behavioral engine is organized around a 7-stage lifecycle. Each stage transitions cleanly into the next, maintaining clear data ownership and state boundaries.
 
 ---
 

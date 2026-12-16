@@ -10,10 +10,51 @@ import { SessionReview } from "../review/SessionReview.jsx";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { createSegments } from "../../runtime/segmentUtils.js";
 
+export function resolveFocusWorkspaceShortcutAction(
+  e,
+  { isCompleted = false, isCompleting = false, isIdle = false } = {}
+) {
+  if (!e || e.metaKey || e.ctrlKey || e.altKey) return null;
+
+  const target = e.target;
+  const tagName = target?.tagName || "";
+  const isTyping =
+    /^(input|textarea|select)$/i.test(tagName) ||
+    Boolean(target?.isContentEditable) ||
+    Boolean(target?.closest?.(".ProseMirror"));
+
+  if (isTyping) return null;
+
+  const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
+
+  if (e.code === "Space") {
+    if (isCompleted || isCompleting) return null;
+    if (target?.closest?.("button, a, [role='button'], [role='menuitem'], [role='option']")) {
+      return null;
+    }
+    return "toggle_play_pause";
+  }
+
+  if (key === "r" && !e.shiftKey) {
+    if (isIdle || isCompleted || isCompleting) return null;
+    return "reset";
+  }
+
+  if (key === "z" && !e.shiftKey) {
+    if (isCompleted || isCompleting) return null;
+    return "toggle_zen";
+  }
+
+  if (e.key === "F11") {
+    return "toggle_fullscreen";
+  }
+
+  return null;
+}
+
 export const FocusWorkspace = ({
   userId,
   runtime,
-  timerData,
   settings,
   modifySettings,
   resetSettings,
@@ -35,21 +76,84 @@ export const FocusWorkspace = ({
   const containerRef = useRef(null);
 
   // Duration selection in IDLE state before start
-  const [selectedDuration, setSelectedDuration] = useState(
-    runtime.state.plannedDuration || 1500
+  const hasExplicitDuration = Boolean(
+    runtime?.state?.isScheduled ||
+    runtime?.state?.routineStepOccurrenceId ||
+    navContext?.plannedDuration
+  );
+  const [hasCustomDurationSelected, setHasCustomDurationSelected] = useState(false);
+  const [selectedDuration, setSelectedDurationState] = useState(
+    navContext?.plannedDuration || runtime.state.plannedDuration || settings?.focusDuration || 1500
   );
 
+  const setSelectedDuration = useCallback((durationSec) => {
+    setHasCustomDurationSelected(true);
+    setSelectedDurationState(durationSec);
+  }, []);
+
   useEffect(() => {
-    if (runtime.state.plannedDuration) {
-      setSelectedDuration(runtime.state.plannedDuration);
+    if (runtime.state.plannedDuration && hasExplicitDuration) {
+      setSelectedDurationState(runtime.state.plannedDuration);
     }
-  }, [runtime.state.plannedDuration]);
+  }, [runtime.state.plannedDuration, hasExplicitDuration]);
+
+  useEffect(() => {
+    if (
+      runtime.isIdle &&
+      !hasExplicitDuration &&
+      !hasCustomDurationSelected &&
+      settings?.focusDuration
+    ) {
+      setSelectedDurationState(settings.focusDuration);
+    }
+  }, [runtime.isIdle, hasExplicitDuration, hasCustomDurationSelected, settings?.focusDuration]);
 
   const effectiveNavContext = useMemo(() => {
-    if (navContext?.source) return navContext;
-    if (runtime?.state?.source) return { ...navContext, source: runtime.state.source };
-    return navContext;
-  }, [navContext, runtime?.state?.source]);
+    const rs = runtime?.state;
+    const hasRuntimeIdentity = Boolean(
+      rs &&
+        (rs.backendCreated ||
+          rs.sessionId ||
+          rs.routineStepOccurrenceId ||
+          rs.routineOccurrenceId ||
+          rs.scheduleBlockId ||
+          rs.isScheduled ||
+          rs.source)
+    );
+    const navMatchesRuntime =
+      !hasRuntimeIdentity ||
+      Boolean(
+        navContext &&
+          ((rs?.routineStepOccurrenceId &&
+            navContext.routineStepOccurrenceId === rs.routineStepOccurrenceId) ||
+            (rs?.scheduleBlockId &&
+              navContext.scheduleBlockId === rs.scheduleBlockId) ||
+            (rs?.sessionTitle && navContext.title === rs.sessionTitle))
+      );
+    const baseNav = navMatchesRuntime ? navContext : null;
+
+    if (!rs) return baseNav;
+    return {
+      ...(baseNav || {}),
+      source:
+        rs.source ||
+        baseNav?.source ||
+        (rs.scheduleBlockId
+          ? "timeline"
+          : rs.routineStepOccurrenceId
+            ? "today"
+            : null),
+      routineOccurrenceId:
+        rs.routineOccurrenceId || baseNav?.routineOccurrenceId || null,
+      routineStepOccurrenceId:
+        rs.routineStepOccurrenceId || baseNav?.routineStepOccurrenceId || null,
+      routineTitle: rs.routineTitle || baseNav?.routineTitle || null,
+      routineStepTitle: rs.routineStepTitle || baseNav?.routineStepTitle || null,
+      scheduleBlockId: rs.scheduleBlockId || baseNav?.scheduleBlockId || null,
+      startTime: rs.scheduleSnapshot?.startTime || baseNav?.startTime || null,
+      endTime: rs.scheduleSnapshot?.endTime || baseNav?.endTime || null,
+    };
+  }, [navContext, runtime?.state]);
 
   // Workspace mode: standard | zen | custom
   const modeKey = useMemo(
@@ -107,6 +211,7 @@ export const FocusWorkspace = ({
 
   // Quotes banner toggle
   const [showQuotes, setShowQuotes] = useState(false);
+  const toggleQuotes = useCallback(() => setShowQuotes((q) => !q), []);
 
   // Drawers state
   const [activeDrawers, setActiveDrawers] = useState({
@@ -174,9 +279,10 @@ export const FocusWorkspace = ({
       const segs = createSegments(
         selectedDuration,
         s.breakDuration ?? 5 * 60,
-        s.breaksNumber ?? 4
+        s.breaksNumber ?? 4,
+        { skipBreaks: Boolean(s.skipBreaks) }
       );
-      commands.start(segs);
+      commands.start(segs, selectedDuration);
     } else {
       commands.start();
     }
@@ -213,31 +319,36 @@ export const FocusWorkspace = ({
   // Global Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
-      const isTyping =
-        /^(input|textarea)$/i.test(e.target.tagName) ||
-        e.target.isContentEditable ||
-        e.target.closest(".ProseMirror");
+      const action = resolveFocusWorkspaceShortcutAction(e, {
+        isCompleted,
+        isCompleting,
+        isIdle,
+      });
+      if (!action) return;
 
-      if (isTyping) return;
-
-      if (e.code === "Space") {
-        e.preventDefault();
+      e.preventDefault();
+      if (action === "toggle_play_pause") {
         handleStartPause();
-      } else if (e.key.toLowerCase() === "r") {
-        e.preventDefault();
+      } else if (action === "reset") {
         handleReset();
-      } else if (e.key.toLowerCase() === "z") {
-        e.preventDefault();
+      } else if (action === "toggle_zen") {
         toggleZenMode();
-      } else if (e.key === "F11") {
-        e.preventDefault();
+      } else if (action === "toggle_fullscreen") {
         toggleDeepFocus();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleStartPause, handleReset, toggleZenMode, toggleDeepFocus]);
+  }, [
+    isCompleted,
+    isCompleting,
+    isIdle,
+    handleStartPause,
+    handleReset,
+    toggleZenMode,
+    toggleDeepFocus,
+  ]);
 
   // Loading state
   if (phase === PHASES.LOADING) {
@@ -265,7 +376,7 @@ export const FocusWorkspace = ({
           toggleDeepFocus={toggleDeepFocus}
           workspaceMode={workspaceMode}
           setWorkspaceMode={setWorkspaceMode}
-          toggleQuotes={() => setShowQuotes((q) => !q)}
+          toggleQuotes={toggleQuotes}
           showQuotes={showQuotes}
           activeDrawers={activeDrawers}
           toggleDrawer={toggleDrawer}
@@ -321,7 +432,6 @@ export const FocusWorkspace = ({
         ) : workspaceMode === "zen" ? (
           <ZenWorkspace
             runtime={runtime}
-            timerData={timerData}
             todos={todos}
             navContext={effectiveNavContext}
             handleStart={handleStart}
@@ -337,7 +447,6 @@ export const FocusWorkspace = ({
           <CustomWorkspace
             userId={userId}
             runtime={runtime}
-            timerData={timerData}
             settings={settings}
             notesProps={notesProps}
             todos={todos}
@@ -359,7 +468,6 @@ export const FocusWorkspace = ({
         ) : (
           <StandardWorkspace
             runtime={runtime}
-            timerData={timerData}
             todos={todos}
             navContext={effectiveNavContext}
             handleStart={handleStart}

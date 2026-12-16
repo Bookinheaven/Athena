@@ -1,4 +1,4 @@
-Athena is a behavior-aware task management and deep work execution platform. It treats productivity not merely as a transactional todo list or a passive countdown timer, but as a closed-loop behavioral feedback system.
+The platform is a behavior-aware task management and deep work execution platform. It treats productivity not merely as a transactional todo list or a passive countdown timer, but as a closed-loop behavioral feedback system.
 
 ---
 ## The Problem Space
@@ -15,9 +15,9 @@ When users struggle with productivity, the breakdown is rarely a lack of list-ma
 
 ---
 
-## What Athena Is
+## What the platform Is
 
-Athena unifies intention with execution across three coupled domains:
+The platform unifies intention with execution across three coupled domains:
 - **Intention (Planning):** Structured backlog prioritization and day allocation in [[Planner]] and [[Today]].
 - **Time Allocation (Scheduling):** Dedicating explicit calendar blocks to tasks via [[Timeline]].
 - **Execution (Focus):** Executing work within an isolated, drift-free workspace powered by the [[Focus Runtime]].
@@ -42,7 +42,7 @@ graph LR
 ---
 ## Domain Entity Boundaries
 
-To maintain architectural clarity, Athena maintains strict conceptual boundaries:
+To maintain architectural clarity, the platform maintains strict conceptual boundaries:
 
 | Concept | Entity | Semantic Meaning |
 | :--- | :--- | :--- |
@@ -55,7 +55,7 @@ To maintain architectural clarity, Athena maintains strict conceptual boundaries
 ---
 ## Implementation vs. Future Horizon
 
-Athena's architectural evolution is phased to ensure stability:
+the platform's architectural evolution is phased to ensure stability:
 
 - **Current Implementation:** Full client-side route-persistent focus runtime, session lifecycle, day planning, task checklists, timeline scheduling, mood/focus rating capture, and focus-minutes streak calculation.
 - **Locked Product Decisions:** Full separation of task completion from session completion, neutral rescheduling semantics, and day-outcome streak models (see [[Product Decisions]]).

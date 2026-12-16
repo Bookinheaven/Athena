@@ -27,7 +27,8 @@ const navItems = [
 ];
 
 export const MobileNav = () => {
-  const { mobileNavOpen, setMobileNavOpen } = useUIStore();
+  const mobileNavOpen = useUIStore((state) => state.mobileNavOpen);
+  const setMobileNavOpen = useUIStore((state) => state.setMobileNavOpen);
   const location = useLocation();
 
   const handleNavClick = () => {

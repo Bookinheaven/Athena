@@ -140,10 +140,10 @@ class GoalRepository {
     return toDomainGoal(rows[0]);
   }
 
-  async updateProgress(goalId, progress) {
+  async updateProgress(goalId, progress, dbClient = null) {
     const cleanGoalId = normalizeGoalId(goalId);
     if (!cleanGoalId) return null;
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const p = Math.min(100, Math.max(0, Number(progress) || 0));
 
     const rows = await db

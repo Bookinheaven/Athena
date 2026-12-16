@@ -1,34 +1,66 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useContext } from "react";
 import taskOccurrenceService from "../../../../services/taskOccurrenceService.js";
 import sessionService from "../../../../services/sessionService.js";
+import { AuthContext } from "@contexts/AuthContext";
+import { registerTransientCacheCleaner } from "@services/userStateService";
+import { APP_EVENTS } from "@/config/events";
 
 const dayHistoryCache = new Map();
 const DAY_CACHE_TTL_MS = 60 * 1000; // 60 seconds TTL
 
+const DEFAULT_PAGINATION = {
+  page: 1,
+  limit: 5,
+  total: 0,
+  totalPages: 1,
+  hasNextPage: false,
+  hasPrevPage: false,
+};
+
+export function buildDayCacheKey(userId, selectedDate, sessionPage, filterType, filterTaskId) {
+  if (!userId) return null;
+  return `${userId}:${selectedDate}:${sessionPage}:${filterType}:${filterTaskId}`;
+}
+
+export function clearDayHistoryCache(userId = null) {
+  if (!userId) {
+    dayHistoryCache.clear();
+    return;
+  }
+  const prefix = `${userId}:`;
+  for (const key of dayHistoryCache.keys()) {
+    if (key.startsWith(prefix)) {
+      dayHistoryCache.delete(key);
+    }
+  }
+}
+
+export function getDayHistoryCacheSnapshot() {
+  return dayHistoryCache;
+}
+
+registerTransientCacheCleaner(() => clearDayHistoryCache());
+
 /**
  * Hook to fetch selected product day's TaskOccurrences and paginated Sessions.
- * Discards stale out-of-order responses if selectedDate or page changes rapidly.
- * Features in-memory caching to eliminate duplicate requests during date navigation.
+ * Discards stale out-of-order responses if selectedDate, page, or userId changes rapidly.
+ * Caches entries strictly per authenticated userId to prevent cross-account leakage.
  */
 export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}) {
+  const auth = useContext(AuthContext);
+  const userId = auth?.user?.id ? String(auth.user.id) : null;
+
   const filterType = sessionFilters?.completionType || "all";
   const filterTaskId = sessionFilters?.taskId || "";
-  const cacheKey = `${selectedDate}:${sessionPage}:${filterType}:${filterTaskId}`;
-  const initialCache = dayHistoryCache.get(cacheKey);
+  const cacheKey = buildDayCacheKey(userId, selectedDate, sessionPage, filterType, filterTaskId);
+  const initialCache = cacheKey ? dayHistoryCache.get(cacheKey) : null;
 
   const [occurrences, setOccurrences] = useState(() => initialCache?.occurrences || []);
   const [sessions, setSessions] = useState(() => initialCache?.sessions || []);
-  const [pagination, setPagination] = useState(() => initialCache?.pagination || {
-    page: 1,
-    limit: 5,
-    total: 0,
-    totalPages: 1,
-    hasNextPage: false,
-    hasPrevPage: false,
-  });
+  const [pagination, setPagination] = useState(() => initialCache?.pagination || DEFAULT_PAGINATION);
 
-  const [isLoadingOccurrences, setIsLoadingOccurrences] = useState(() => !initialCache);
-  const [isLoadingSessions, setIsLoadingSessions] = useState(() => !initialCache);
+  const [isLoadingOccurrences, setIsLoadingOccurrences] = useState(() => Boolean(userId && !initialCache));
+  const [isLoadingSessions, setIsLoadingSessions] = useState(() => Boolean(userId && !initialCache));
   const [errorOccurrences, setErrorOccurrences] = useState(null);
   const [errorSessions, setErrorSessions] = useState(null);
 
@@ -38,10 +70,15 @@ export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}
 
   // 1. Fetch occurrences for selected day
   const fetchOccurrences = useCallback(async (force = false) => {
-    if (!selectedDate) return;
+    if (!userId || !selectedDate) {
+      setOccurrences([]);
+      setIsLoadingOccurrences(false);
+      setErrorOccurrences(null);
+      return;
+    }
 
-    const key = `${selectedDate}:${sessionPage}:${filterType}:${filterTaskId}`;
-    const cached = dayHistoryCache.get(key);
+    const key = buildDayCacheKey(userId, selectedDate, sessionPage, filterType, filterTaskId);
+    const cached = key ? dayHistoryCache.get(key) : null;
 
     if (!force && cached?.occurrences && Date.now() - cached.timestamp < DAY_CACHE_TTL_MS) {
       setOccurrences(cached.occurrences);
@@ -52,6 +89,7 @@ export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}
 
     const reqId = ++occReqRef.current;
     if (!cached?.occurrences) {
+      setOccurrences([]);
       setIsLoadingOccurrences(true);
     }
     setErrorOccurrences(null);
@@ -63,13 +101,14 @@ export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}
       const loadedOccs = res?.occurrences || [];
       setOccurrences(loadedOccs);
 
-      // Update cache
-      const prevCache = dayHistoryCache.get(key) || {};
-      dayHistoryCache.set(key, {
-        ...prevCache,
-        occurrences: loadedOccs,
-        timestamp: Date.now(),
-      });
+      if (key) {
+        const prevCache = dayHistoryCache.get(key) || {};
+        dayHistoryCache.set(key, {
+          ...prevCache,
+          occurrences: loadedOccs,
+          timestamp: Date.now(),
+        });
+      }
     } catch (err) {
       if (reqId !== occReqRef.current) return;
       console.error("Failed to load occurrences for date:", selectedDate, err);
@@ -79,14 +118,20 @@ export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}
         setIsLoadingOccurrences(false);
       }
     }
-  }, [selectedDate, sessionPage, filterType, filterTaskId]);
+  }, [userId, selectedDate, sessionPage, filterType, filterTaskId]);
 
   // 2. Fetch sessions for selected day
   const fetchSessions = useCallback(async (force = false) => {
-    if (!selectedDate) return;
+    if (!userId || !selectedDate) {
+      setSessions([]);
+      setPagination(DEFAULT_PAGINATION);
+      setIsLoadingSessions(false);
+      setErrorSessions(null);
+      return;
+    }
 
-    const key = `${selectedDate}:${sessionPage}:${filterType}:${filterTaskId}`;
-    const cached = dayHistoryCache.get(key);
+    const key = buildDayCacheKey(userId, selectedDate, sessionPage, filterType, filterTaskId);
+    const cached = key ? dayHistoryCache.get(key) : null;
 
     if (!force && cached?.sessions && Date.now() - cached.timestamp < DAY_CACHE_TTL_MS) {
       setSessions(cached.sessions);
@@ -98,6 +143,8 @@ export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}
 
     const reqId = ++sessReqRef.current;
     if (!cached?.sessions) {
+      setSessions([]);
+      setPagination(DEFAULT_PAGINATION);
       setIsLoadingSessions(true);
     }
     setErrorSessions(null);
@@ -133,14 +180,15 @@ export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}
       setSessions(loadedSessions);
       setPagination(loadedPagination);
 
-      // Update cache
-      const prevCache = dayHistoryCache.get(key) || {};
-      dayHistoryCache.set(key, {
-        ...prevCache,
-        sessions: loadedSessions,
-        pagination: loadedPagination,
-        timestamp: Date.now(),
-      });
+      if (key) {
+        const prevCache = dayHistoryCache.get(key) || {};
+        dayHistoryCache.set(key, {
+          ...prevCache,
+          sessions: loadedSessions,
+          pagination: loadedPagination,
+          timestamp: Date.now(),
+        });
+      }
     } catch (err) {
       if (reqId !== sessReqRef.current) return;
       console.error("Failed to load sessions for date:", selectedDate, err);
@@ -150,7 +198,7 @@ export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}
         setIsLoadingSessions(false);
       }
     }
-  }, [selectedDate, sessionPage, filterType, filterTaskId]);
+  }, [userId, selectedDate, sessionPage, filterType, filterTaskId]);
 
   useEffect(() => {
     fetchOccurrences(false);
@@ -162,8 +210,8 @@ export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}
 
   useEffect(() => {
     const handleTasksChanged = () => {
-      // Invalidate day cache and debounce refetch
-      dayHistoryCache.clear();
+      if (!userId) return;
+      clearDayHistoryCache(userId);
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
@@ -173,16 +221,16 @@ export function useDayHistory(selectedDate, sessionPage = 1, sessionFilters = {}
       }, 300);
     };
 
-    window.addEventListener("athena:tasks-changed", handleTasksChanged);
-    window.addEventListener("athena:routines-changed", handleTasksChanged);
+    window.addEventListener(APP_EVENTS.TASKS_CHANGED, handleTasksChanged);
+    window.addEventListener(APP_EVENTS.ROUTINES_CHANGED, handleTasksChanged);
     return () => {
-      window.removeEventListener("athena:tasks-changed", handleTasksChanged);
-      window.removeEventListener("athena:routines-changed", handleTasksChanged);
+      window.removeEventListener(APP_EVENTS.TASKS_CHANGED, handleTasksChanged);
+      window.removeEventListener(APP_EVENTS.ROUTINES_CHANGED, handleTasksChanged);
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [fetchOccurrences, fetchSessions]);
+  }, [userId, fetchOccurrences, fetchSessions]);
 
   return {
     occurrences,

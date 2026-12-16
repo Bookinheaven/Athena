@@ -21,6 +21,18 @@ import {
   Command as CommandIcon,
 } from "lucide-react";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
+import { APP_CONFIG } from "@/config/branding";
+
+export function filterCommands(commands, search) {
+  if (!search || !search.trim()) return commands;
+  const q = search.toLowerCase();
+  return commands.filter(
+    (cmd) =>
+      cmd.title.toLowerCase().includes(q) ||
+      cmd.subtitle.toLowerCase().includes(q) ||
+      cmd.category.toLowerCase().includes(q)
+  );
+}
 
 const CommandPalette = ({
   isOpen,
@@ -37,13 +49,13 @@ const CommandPalette = ({
   const itemRefs = useRef({});
 
   useEffect(() => {
-    if (isOpen) {
-      setSearch("");
-      setSelectedIndex(0);
-      setTimeout(() => {
-        inputRef.current?.focus();
-      }, 50);
-    }
+    if (!isOpen) return undefined;
+    setSearch("");
+    setSelectedIndex(0);
+    const timer = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 50);
+    return () => clearTimeout(timer);
   }, [isOpen]);
 
   const allCommands = useMemo(() => {
@@ -119,7 +131,7 @@ const CommandPalette = ({
         id: "act-switch-acc",
         category: "System & Accounts",
         title: "Switch Account",
-        subtitle: "Jump between saved Athena sessions",
+        subtitle: `Jump between saved ${APP_CONFIG.shortName} sessions`,
         icon: Users,
         shortcut: "⌥S",
         action: () => {
@@ -165,18 +177,20 @@ const CommandPalette = ({
         },
       },
     ];
-  }, [navigate, logout, onOpenAccountSwitcher, onOpenCheatSheet, onToggleTheme]);
+  }, [
+    navigate,
+    logout,
+    onOpenAccountSwitcher,
+    onOpenCheatSheet,
+    onToggleTheme,
+    user?.type,
+    user?.accountType,
+  ]);
 
-  const filteredCommands = useMemo(() => {
-    if (!search.trim()) return allCommands;
-    const q = search.toLowerCase();
-    return allCommands.filter(
-      (cmd) =>
-        cmd.title.toLowerCase().includes(q) ||
-        cmd.subtitle.toLowerCase().includes(q) ||
-        cmd.category.toLowerCase().includes(q)
-    );
-  }, [allCommands, search]);
+  const filteredCommands = useMemo(
+    () => filterCommands(allCommands, search),
+    [allCommands, search]
+  );
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -282,7 +296,8 @@ const CommandPalette = ({
                   </div>
                   {items.map((cmd) => {
                     itemCounter++;
-                    const isSelected = itemCounter === selectedIndex;
+                    const currentItemIndex = itemCounter;
+                    const isSelected = currentItemIndex === selectedIndex;
                     const IconComponent = cmd.icon;
                     return (
                       <button
@@ -293,7 +308,7 @@ const CommandPalette = ({
                           onClose();
                           cmd.action();
                         }}
-                        onMouseEnter={() => setSelectedIndex(allCommands.indexOf(cmd))}
+                        onMouseEnter={() => setSelectedIndex(currentItemIndex)}
                         className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left transition-all duration-150 cursor-pointer group ${
                           isSelected
                             ? "bg-neutral-100 dark:bg-[#202026] text-neutral-900 dark:text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10"
@@ -372,7 +387,7 @@ const CommandPalette = ({
             </div>
             <div className="flex items-center gap-1.5 font-medium text-neutral-500 dark:text-neutral-400">
               <CommandIcon className="w-3 h-3" />
-              <span>Athena Desktop</span>
+              <span>{APP_CONFIG.shortName} Desktop</span>
             </div>
           </div>
         </motion.div>

@@ -4,7 +4,47 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Athena</title>
+    <title>Focus Studio</title>
+    <script>
+      (function () {
+        var validThemes = {
+          system: true,
+          light: true,
+          vercel: true,
+          dark: true,
+          midnight: true,
+          cyberpunk: true,
+          nord: true,
+          forest: true,
+          sunset: true,
+          solarized: true,
+          dracula: true,
+          monokai: true,
+          amethyst: true,
+          coffee: true
+        };
+        var saved = "light";
+        try {
+          var stored = window.localStorage.getItem("app-theme");
+          if (stored && validThemes[stored]) {
+            saved = stored;
+          }
+        } catch (e) {}
+        var prefersDark = false;
+        try {
+          prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        } catch (e) {}
+        var resolved = saved === "system" ? (prefersDark ? "dark" : "light") : saved;
+        var root = document.documentElement;
+        if (resolved !== "light") {
+          root.classList.add("dark", "theme-" + resolved);
+          root.style.colorScheme = "dark";
+        } else {
+          root.classList.add("theme-light");
+          root.style.colorScheme = "light";
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Clock,
@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu.jsx";
 import { formatTargetTime } from "../../planner/utils/routineUtils.js";
 
-export default function TodayRoutineItem({
+export default React.memo(function TodayRoutineItem({
   occurrence,
   onCompleteStep,
   onSkipOccurrence,
@@ -29,12 +29,7 @@ export default function TodayRoutineItem({
   onStartFocusStep,
   initiallyExpanded = false,
 }) {
-  let navigate = null;
-  try {
-    navigate = useNavigate();
-  } catch {
-    navigate = null;
-  }
+  const navigate = useNavigate();
 
   const [isExpanded, setIsExpanded] = useState(initiallyExpanded);
   const [mutatingStepId, setMutatingStepId] = useState(null);
@@ -445,4 +440,4 @@ export default function TodayRoutineItem({
       )}
     </div>
   );
-}
+});

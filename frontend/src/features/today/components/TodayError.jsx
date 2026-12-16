@@ -1,7 +1,8 @@
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
+import { APP_CONFIG } from "@/config/branding";
 
-export default function TodayError({ onRetry }) {
+export default function TodayError({ onRetry, message }) {
   return (
     <div className="flex-1 flex items-center justify-center min-h-[70vh] bg-background">
       <div className="text-center space-y-4 max-w-sm p-6">
@@ -13,7 +14,7 @@ export default function TodayError({ onRetry }) {
             Couldn't load today's work
           </h2>
           <p className="text-sm text-muted-foreground">
-            An error occurred while connecting to Athena services.
+            {message || `An error occurred while connecting to ${APP_CONFIG.shortName} services.`}
           </p>
         </div>
         <Button

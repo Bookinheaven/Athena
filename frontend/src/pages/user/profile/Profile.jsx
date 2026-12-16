@@ -1,6 +1,7 @@
 import React, { useCallback } from "react";
 import { useAuth } from "@contexts/AuthContext";
 import { PageContainer, PageHeader } from "@/components/layout";
+import { APP_CONFIG } from "@/config/branding";
 import {
   ProfileHeader,
   AccountDetailsSection,
@@ -29,7 +30,7 @@ export default function Profile() {
     <PageContainer maxWidth="4xl" className="space-y-6">
       <PageHeader
         title="Profile"
-        description="Manage your Athena personal identity and account credentials."
+        description={`Manage your ${APP_CONFIG.shortName} personal identity and account credentials.`}
       />
 
       <ProfileHeader user={user} onUserUpdated={handleUserUpdated} />

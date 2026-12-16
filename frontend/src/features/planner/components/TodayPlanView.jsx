@@ -16,6 +16,13 @@ import { Badge } from "@/components/ui/badge.jsx";
 import { Input } from "@/components/ui/input.jsx";
 import { isTaskPlannedForToday, getTaskScheduleInfo } from "@/utils/dateUtils.js";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
+import {
+  buildExcludedDecomposedParentIds,
+  buildTaskMap,
+  getParentTitle,
+  isActionableTodayTask,
+  isExcludedDecomposedParent,
+} from "../utils/taskHierarchy.js";
 
 export default function TodayPlanView({
   tasks = [],
@@ -27,29 +34,49 @@ export default function TodayPlanView({
   onEditTask,
   onDeleteTask,
   onOpenCreateTask,
+  unplannedSearch: controlledSearch,
+  onUnplannedSearchChange,
 }) {
-  const [unplannedSearch, setUnplannedSearch] = useState("");
+  const [localUnplannedSearch, setLocalUnplannedSearch] = useState("");
+  const unplannedSearch =
+    controlledSearch !== undefined ? controlledSearch : localUnplannedSearch;
+  const setUnplannedSearch =
+    onUnplannedSearchChange || setLocalUnplannedSearch;
+
+  const taskMap = useMemo(() => buildTaskMap(tasks), [tasks]);
+  const excludedParentIds = useMemo(
+    () => buildExcludedDecomposedParentIds(tasks),
+    [tasks]
+  );
+  const goalsById = useMemo(() => {
+    const map = new Map();
+    for (const g of goals) {
+      const id = g?._id || g?.id;
+      if (id) map.set(String(id), g);
+    }
+    return map;
+  }, [goals]);
 
   const todayTasks = useMemo(() => {
-    return tasks.filter((t) => isTaskPlannedForToday(t))
+    return tasks
+      .filter((t) => isActionableTodayTask(t, excludedParentIds))
       .sort((a, b) => (a.order || 0) - (b.order || 0));
-  }, [tasks]);
+  }, [tasks, excludedParentIds]);
 
   const completedTodayTasks = useMemo(() => {
     return todayTasks.filter((t) => t.status === "completed");
   }, [todayTasks]);
 
   const unplannedTasks = useMemo(() => {
-    return tasks
-      .filter((t) => {
-        if (t.status === "completed" || t.status === "cancelled") return false;
-        return !isTaskPlannedForToday(t);
-      })
-      .filter((t) => {
-        if (!unplannedSearch.trim()) return true;
-        return t.title.toLowerCase().includes(unplannedSearch.toLowerCase());
-      });
-  }, [tasks, unplannedSearch]);
+    const query = unplannedSearch.trim().toLowerCase();
+    return tasks.filter((t) => {
+      if (t.status === "completed" || t.status === "cancelled") return false;
+      if (isTaskPlannedForToday(t)) return false;
+      if (isExcludedDecomposedParent(t, excludedParentIds)) return false;
+      if (query && !t.title.toLowerCase().includes(query)) return false;
+      return true;
+    });
+  }, [tasks, excludedParentIds, unplannedSearch]);
 
   return (
     <div className="space-y-6">
@@ -83,7 +110,8 @@ export default function TodayPlanView({
           {todayTasks.length > 0 ? (
             todayTasks.map((task) => {
               const isCompleted = task.status === "completed";
-              const goalObj = goals.find((g) => g._id === task.goal);
+              const goalObj = task.goal ? goalsById.get(String(task.goal)) || null : null;
+              const parentTitle = getParentTitle(task, taskMap);
 
               return (
                 <div
@@ -111,6 +139,11 @@ export default function TodayPlanView({
                     </button>
 
                     <div className="min-w-0 flex-1 space-y-1">
+                      {parentTitle && (
+                        <p className="text-[11px] text-muted-foreground truncate">
+                          {parentTitle} › <span className="sr-only">{task.title}</span>
+                        </p>
+                      )}
                       <p
                         className={`text-sm font-medium truncate ${isCompleted
                             ? "line-through text-muted-foreground"
@@ -134,6 +167,14 @@ export default function TodayPlanView({
                             High Priority
                           </span>
                         )}
+                        {task.estimatedMinutes != null && (
+                          <>
+                            {(goalObj || task.priority === "high") && <span>·</span>}
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              ~{task.estimatedMinutes}m
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -152,16 +193,18 @@ export default function TodayPlanView({
                       </Button>
                     )}
 
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground rounded-lg"
-                      title="Remove from Today's Plan"
-                      onClick={() => onRemoveFromToday(task._id)}
-                    >
-                      <MinusCircle className="w-4 h-4" />
-                      <span className="sr-only">Remove from Today</span>
-                    </Button>
+                    {!isCompleted && task.status !== "cancelled" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground rounded-lg"
+                        title="Remove from Today's Plan"
+                        onClick={() => onRemoveFromToday(task._id)}
+                      >
+                        <MinusCircle className="w-4 h-4" />
+                        <span className="sr-only">Remove from Today</span>
+                      </Button>
+                    )}
 
                     <Button
                       size="sm"
@@ -238,8 +281,9 @@ export default function TodayPlanView({
               <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
                 {unplannedTasks.length > 0 ? (
                   unplannedTasks.map((task) => {
-                    const goalObj = goals.find((g) => g._id === task.goal);
+                    const goalObj = task.goal ? goalsById.get(String(task.goal)) || null : null;
                     const scheduleInfo = getTaskScheduleInfo(task);
+                    const parentTitle = getParentTitle(task, taskMap);
 
                     return (
                       <div
@@ -247,6 +291,11 @@ export default function TodayPlanView({
                         className="p-3 bg-secondary/30 hover:bg-secondary/60 rounded-xl border border-border/40 transition-colors flex items-center justify-between gap-3 group"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
+                          {parentTitle && (
+                            <p className="text-[10px] text-muted-foreground truncate">
+                              {parentTitle} › <span className="sr-only">{task.title}</span>
+                            </p>
+                          )}
                           <p className="text-xs font-medium text-foreground truncate">
                             {task.title}
                           </p>

@@ -1,18 +1,92 @@
-import { useMemo, useState } from "react";
+import React, { useMemo, useState, useRef, useEffect } from "react";
 import {
   Play,
   Trash2,
   CheckCircle2,
   SkipForward,
-  MoreVertical,
   Target,
   GripVertical,
   Repeat,
 } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
-import { START_HOUR, TOTAL_MINUTES } from "../hooks/useTimelineData.js";
+import { START_HOUR, END_HOUR, TOTAL_MINUTES } from "../hooks/useTimelineData.js";
+import { attachCompactDragPreview } from "../utils/dragPreview.js";
 
-export default function ScheduleBlockItem({
+export const MIN_BLOCK_DURATION_MINUTES = 15;
+export const MAX_BLOCK_DURATION_MINUTES = TOTAL_MINUTES;
+export const SNAP_INTERVAL_MINUTES = 15;
+
+export function computeResizedBlockRange({
+  startTime,
+  endTime,
+  direction,
+  clientY,
+  gridTop,
+  gridHeight,
+  minDurationMinutes = MIN_BLOCK_DURATION_MINUTES,
+  maxDurationMinutes = MAX_BLOCK_DURATION_MINUTES,
+}) {
+  const origStart = new Date(startTime);
+  const origEnd = new Date(endTime);
+  if (
+    Number.isNaN(origStart.getTime()) ||
+    Number.isNaN(origEnd.getTime()) ||
+    !Number.isFinite(gridHeight) ||
+    gridHeight <= 0
+  ) {
+    const fallbackDuration = Math.max(
+      minDurationMinutes,
+      Math.round((origEnd.getTime() - origStart.getTime()) / 60000) || 60
+    );
+    return {
+      startTime: origStart,
+      endTime: origEnd,
+      durationMinutes: fallbackDuration,
+    };
+  }
+
+  const dayBase = new Date(origStart);
+  dayBase.setHours(0, 0, 0, 0);
+
+  const dayStartMinutes = START_HOUR * 60;
+  const dayEndMinutes = END_HOUR * 60;
+  const origStartMins = Math.round((origStart.getTime() - dayBase.getTime()) / 60000);
+  const origEndMins = Math.round((origEnd.getTime() - dayBase.getTime()) / 60000);
+
+  const offsetY = clientY - gridTop;
+  const ratio = Math.max(0, Math.min(1, offsetY / gridHeight));
+  const rawGridMinutes = Math.round(ratio * TOTAL_MINUTES);
+  const snappedGridMinutes =
+    Math.round(rawGridMinutes / SNAP_INTERVAL_MINUTES) * SNAP_INTERVAL_MINUTES;
+  const targetMinutes = Math.max(
+    dayStartMinutes,
+    Math.min(dayEndMinutes, dayStartMinutes + snappedGridMinutes)
+  );
+
+  let nextStartMins = origStartMins;
+  let nextEndMins = origEndMins;
+
+  if (direction === "bottom") {
+    const minEnd = origStartMins + minDurationMinutes;
+    const maxEnd = Math.min(dayEndMinutes, origStartMins + maxDurationMinutes);
+    nextEndMins = Math.max(minEnd, Math.min(maxEnd, targetMinutes));
+  } else if (direction === "top") {
+    const minStart = Math.max(dayStartMinutes, origEndMins - maxDurationMinutes);
+    const maxStart = origEndMins - minDurationMinutes;
+    nextStartMins = Math.max(minStart, Math.min(maxStart, targetMinutes));
+  }
+
+  const nextStart = new Date(dayBase.getTime() + nextStartMins * 60000);
+  const nextEnd = new Date(dayBase.getTime() + nextEndMins * 60000);
+
+  return {
+    startTime: nextStart,
+    endTime: nextEnd,
+    durationMinutes: Math.max(minDurationMinutes, nextEndMins - nextStartMins),
+  };
+}
+
+export default React.memo(function ScheduleBlockItem({
   block,
   column = 0,
   totalColumns = 1,
@@ -21,6 +95,21 @@ export default function ScheduleBlockItem({
   onDeleteBlock,
 }) {
   const [isResizing, setIsResizing] = useState(null); // 'top' | 'bottom' | null
+  const [previewRange, setPreviewRange] = useState(null); // { startTime, endTime, durationMinutes } | null
+  const activeResizeCleanupRef = useRef(null);
+  const commitInFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      activeResizeCleanupRef.current?.();
+      activeResizeCleanupRef.current = null;
+    };
+  }, []);
+
+  const blockId = block._id || block.id;
 
   // Task or Routine details
   const isRoutine = Boolean(block.routineOccurrenceId || block.routineOccurrence);
@@ -40,13 +129,19 @@ export default function ScheduleBlockItem({
   const completedSteps = routineOcc.completedSteps ?? (Array.isArray(routineOcc.steps) ? routineOcc.steps.filter((s) => s.status === "completed").length : 0);
   const hasStepProgress = isRoutine && totalSteps != null && totalSteps > 0;
 
-  // Position calculation
-  const { topPercent, heightPercent, timeLabel } = useMemo(() => {
-    const start = new Date(block.startTime);
-    const end = new Date(block.endTime);
+  const effectiveStartTime = previewRange?.startTime ?? block.startTime;
+  const effectiveEndTime = previewRange?.endTime ?? block.endTime;
+  const effectiveDurationMinutes = previewRange?.durationMinutes ?? block.durationMinutes;
+
+  // Position calculation (driven by local preview during resize)
+  const { topPercent, heightPercent, timeLabel, resolvedDuration } = useMemo(() => {
+    const start = new Date(effectiveStartTime);
+    const end = new Date(effectiveEndTime);
 
     const startMinutes = start.getHours() * 60 + start.getMinutes() - START_HOUR * 60;
-    const duration = block.durationMinutes || Math.max(15, Math.round((end - start) / (1000 * 60)));
+    const duration =
+      effectiveDurationMinutes ||
+      Math.max(MIN_BLOCK_DURATION_MINUTES, Math.round((end - start) / (1000 * 60)));
 
     const top = Math.max(0, Math.min(100, (startMinutes / TOTAL_MINUTES) * 100));
     // Visual height scales accurately with duration to prevent overlapping adjacent blocks
@@ -60,105 +155,186 @@ export default function ScheduleBlockItem({
       topPercent: top,
       heightPercent: height,
       timeLabel: `${formatTime(start)} – ${formatTime(end)}`,
+      resolvedDuration: duration,
     };
-  }, [block.startTime, block.endTime, block.durationMinutes]);
+  }, [effectiveStartTime, effectiveEndTime, effectiveDurationMinutes]);
 
   // Overlap positioning
   const leftPercent = (column / totalColumns) * 100;
   const widthPercent = (1 / totalColumns) * 100;
 
-  // Determine if this is a compact block (under 45 minutes)
-  const isCompact = (block.durationMinutes || 60) < 45;
+  // Density tiers: <45m compact 1-line, 45–74m medium 2-line, >=75m spacious 3-line
+  const isCompact = (resolvedDuration || 60) < 45;
+  const isSpacious = (resolvedDuration || 60) >= 75;
 
   // Drag start handler for moving existing block
   const handleDragStart = (e) => {
-    if (!isScheduled) return;
+    if (!isScheduled || isResizing) return;
     e.dataTransfer.setData(
       "application/json",
       JSON.stringify({
         type: "move_block",
-        blockId: block._id,
+        blockId,
         durationMinutes: block.durationMinutes,
       })
     );
     e.dataTransfer.effectAllowed = "move";
+    attachCompactDragPreview(e, {
+      title,
+      subtitle: `${resolvedDuration || block.durationMinutes || 60}m${timeLabel ? ` · ${timeLabel}` : ""}`,
+      accent: isRoutine ? "routine" : "primary",
+    });
   };
 
-  // Resize handler using mouse interaction
+  // Resize handler using Pointer Events with local preview and single commit on completion
   const handleResizeStart = (e, direction) => {
     e.stopPropagation();
     e.preventDefault();
-    setIsResizing(direction);
+    if (!isScheduled || commitInFlightRef.current) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
 
     const gridContainer = e.currentTarget.closest(".timeline-grid-container");
     if (!gridContainer) return;
 
     const gridRect = gridContainer.getBoundingClientRect();
-    const gridHeight = gridRect.height;
+    if (!gridRect || gridRect.height <= 0) return;
 
-    const handleMouseMove = (moveEvent) => {
-      const offsetY = moveEvent.clientY - gridRect.top;
-      const ratio = Math.max(0, Math.min(1, offsetY / gridHeight));
-      const rawMinutes = Math.round(ratio * TOTAL_MINUTES) + START_HOUR * 60;
-      // Snap to 15-min intervals
-      const snappedMinutes = Math.round(rawMinutes / 15) * 15;
+    activeResizeCleanupRef.current?.();
 
-      const currentStart = new Date(block.startTime);
-      const currentEnd = new Date(block.endTime);
+    const origStartMs = new Date(block.startTime).getTime();
+    const origEndMs = new Date(block.endTime).getTime();
+    const pointerId = e.pointerId;
+    let settled = false;
+    let latestPreview = null;
 
-      if (direction === "bottom") {
-        const newEnd = new Date(currentStart);
-        newEnd.setHours(Math.floor(snappedMinutes / 60), snappedMinutes % 60, 0, 0);
-        if (newEnd.getTime() > currentStart.getTime() + 15 * 60 * 1000) {
-          onUpdateBlock(block._id, { endTime: newEnd });
-        }
-      } else if (direction === "top") {
-        const newStart = new Date(currentEnd);
-        newStart.setHours(Math.floor(snappedMinutes / 60), snappedMinutes % 60, 0, 0);
-        if (newStart.getTime() < currentEnd.getTime() - 15 * 60 * 1000) {
-          onUpdateBlock(block._id, { startTime: newStart });
+    setIsResizing(direction);
+
+    const isMatchingPointer = (ev) =>
+      pointerId == null || ev?.pointerId == null || ev.pointerId === pointerId;
+
+    const cleanupListeners = () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
+      window.removeEventListener("keydown", handleKeyDown);
+      activeResizeCleanupRef.current = null;
+    };
+
+    const cancelResize = () => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      if (isMountedRef.current) {
+        setIsResizing(null);
+        setPreviewRange(null);
+      }
+    };
+
+    const handlePointerMove = (moveEvent) => {
+      if (settled || !isMatchingPointer(moveEvent)) return;
+      const next = computeResizedBlockRange({
+        startTime: block.startTime,
+        endTime: block.endTime,
+        direction,
+        clientY: moveEvent.clientY,
+        gridTop: gridRect.top,
+        gridHeight: gridRect.height,
+      });
+      latestPreview = next;
+      if (isMountedRef.current) {
+        setPreviewRange(next);
+      }
+    };
+
+    const handlePointerUp = async (upEvent) => {
+      if (settled || !isMatchingPointer(upEvent)) return;
+      settled = true;
+      cleanupListeners();
+      if (isMountedRef.current) {
+        setIsResizing(null);
+      }
+
+      const changed =
+        latestPreview &&
+        (latestPreview.startTime.getTime() !== origStartMs ||
+          latestPreview.endTime.getTime() !== origEndMs);
+
+      if (!changed || commitInFlightRef.current || typeof onUpdateBlock !== "function") {
+        if (isMountedRef.current) setPreviewRange(null);
+        return;
+      }
+
+      commitInFlightRef.current = true;
+      const payload = {
+        ...(direction === "top"
+          ? { startTime: latestPreview.startTime }
+          : { endTime: latestPreview.endTime }),
+        durationMinutes: latestPreview.durationMinutes,
+      };
+
+      try {
+        await onUpdateBlock(blockId, payload);
+      } catch {
+        // Parent handler or local rollback restores persisted block props below
+      } finally {
+        commitInFlightRef.current = false;
+        if (isMountedRef.current) {
+          setPreviewRange(null);
         }
       }
     };
 
-    const handleMouseUp = () => {
-      setIsResizing(null);
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
+    const handlePointerCancel = (cancelEvent) => {
+      if (!isMatchingPointer(cancelEvent)) return;
+      cancelResize();
     };
 
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
+    const handleKeyDown = (keyEvent) => {
+      if (keyEvent.key === "Escape") {
+        cancelResize();
+      }
+    };
+
+    activeResizeCleanupRef.current = cancelResize;
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("keydown", handleKeyDown);
   };
+
+  const showResizeHandles = isScheduled && (!isCompact || Boolean(isResizing));
 
   return (
     <div
-      draggable={isScheduled}
+      draggable={isScheduled && !isResizing}
       onDragStart={handleDragStart}
+      onClick={(e) => e.stopPropagation()}
       style={{
         top: `${topPercent}%`,
         height: `${heightPercent}%`,
-        left: `${leftPercent}%`,
-        width: `calc(${widthPercent}% - 6px)`,
+        left: `calc(${leftPercent}% + 6px)`,
+        width: `calc(${widthPercent}% - 12px)`,
       }}
-      className={`absolute z-10 hover:z-20 mx-1 rounded-xl transition-all group flex flex-col justify-center overflow-hidden select-none border ${
-        isCompact ? "py-0.5 px-2" : "py-1.5 px-2.5 justify-start gap-1"
+      className={`absolute z-10 hover:z-25 rounded-xl ${
+        isResizing ? "transition-none z-30 ring-2 ring-ring/50" : "transition-colors"
+      } group flex flex-col overflow-hidden select-none border ${
+        isCompact ? "justify-center py-0.5 px-2.5" : "justify-start py-1.5 px-3 gap-0.5"
       } ${
         isScheduled
           ? isRoutine
-            ? "bg-card/95 hover:bg-card border-violet-500/40 hover:border-violet-500 text-card-foreground shadow-2xs cursor-grab active:cursor-grabbing hover:shadow-md"
-            : "bg-card/95 hover:bg-card border-primary/40 hover:border-primary text-card-foreground shadow-2xs cursor-grab active:cursor-grabbing hover:shadow-md"
+            ? "bg-card hover:bg-secondary border-border hover:border-info/60 border-l-[3px] border-l-info text-card-foreground shadow-2xs cursor-grab active:cursor-grabbing"
+            : "bg-card hover:bg-secondary border-border hover:border-primary/60 border-l-[3px] border-l-primary text-card-foreground shadow-2xs cursor-grab active:cursor-grabbing"
           : isCompleted
-          ? "bg-secondary/50 border-border/40 text-muted-foreground opacity-80"
-          : "bg-muted/30 border-dashed border-border/60 text-muted-foreground opacity-60"
+          ? "bg-card border-border/80 border-l-[3px] border-l-success/70 text-muted-foreground"
+          : "bg-card border-dashed border-border/80 text-muted-foreground"
       }`}
-      data-testid={isRoutine ? `routine-block-${block._id || block.id}` : `task-block-${block._id || block.id}`}
+      data-testid={isRoutine ? `routine-block-${blockId}` : `task-block-${blockId}`}
     >
       {/* Top resize handle */}
-      {isScheduled && !isCompact && (
+      {showResizeHandles && (
         <div
-          onMouseDown={(e) => handleResizeStart(e, "top")}
-          className="absolute top-0 left-0 right-0 h-2 cursor-ns-resize hover:bg-primary/30 z-20"
+          onPointerDown={(e) => handleResizeStart(e, "top")}
+          className="absolute top-0 left-0 right-0 h-2 cursor-ns-resize touch-none hover:bg-primary/30 z-20"
           title="Resize start time"
         />
       )}
@@ -204,7 +380,7 @@ export default function ScheduleBlockItem({
               </span>
             )}
             <span className="text-[10px] font-mono text-muted-foreground shrink-0">
-              {block.durationMinutes}m
+              {resolvedDuration}m
             </span>
           </div>
 
@@ -281,7 +457,7 @@ export default function ScheduleBlockItem({
                 {timeLabel}
               </span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-secondary text-foreground font-semibold shrink-0">
-                {block.durationMinutes}m
+                {resolvedDuration}m
               </span>
               {isRoutine && (
                 <span
@@ -362,7 +538,7 @@ export default function ScheduleBlockItem({
               {title}
             </p>
 
-            {isRoutine && hasStepProgress && (
+            {isSpacious && isRoutine && hasStepProgress && (
               <div
                 data-testid="routine-step-progress"
                 className="flex items-center gap-1.5 mt-0.5 text-[10px] text-muted-foreground truncate"
@@ -371,7 +547,7 @@ export default function ScheduleBlockItem({
               </div>
             )}
 
-            {goalTitle && (
+            {isSpacious && goalTitle && (
               <div className="flex items-center gap-1 mt-0.5 text-[10px] text-muted-foreground truncate">
                 <Target className="w-2.5 h-2.5 shrink-0" />
                 <span className="truncate">{goalTitle}</span>
@@ -382,13 +558,13 @@ export default function ScheduleBlockItem({
       )}
 
       {/* Bottom resize handle */}
-      {isScheduled && !isCompact && (
+      {showResizeHandles && (
         <div
-          onMouseDown={(e) => handleResizeStart(e, "bottom")}
-          className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize hover:bg-primary/30 z-20"
+          onPointerDown={(e) => handleResizeStart(e, "bottom")}
+          className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize touch-none hover:bg-primary/30 z-20"
           title="Resize end time"
         />
       )}
     </div>
   );
-}
+});

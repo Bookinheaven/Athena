@@ -1,8 +1,12 @@
 import RequestService from "./requestService";
 
 class AdminService extends RequestService {
-  async getUsers() {
-    return this.request("/admin/users", {
+  async getUsers({ page = 1, limit = 50 } = {}) {
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+    });
+    return this.request(`/admin/users?${params.toString()}`, {
       method: "GET"
     });
   }

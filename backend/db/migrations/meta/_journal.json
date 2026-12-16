@@ -22,6 +22,55 @@
       "when": 1792040205373,
       "tag": "0002_tough_kate_bishop",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796292691306,
+      "tag": "0003_session_single_active_invariant",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796358772330,
+      "tag": "0004_auth_sessions_and_user_auth_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796388100761,
+      "tag": "0005_adaptive_recommendation_telemetry",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797395165470,
+      "tag": "0006_focus_accounting_and_telemetry",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797396326513,
+      "tag": "0007_task_estimation_and_completion",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797399954675,
+      "tag": "0008_behavioral_advisories",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797400782361,
+      "tag": "0009_task_hierarchy",
+      "breakpoints": true
     }
   ]
 }

@@ -11,7 +11,7 @@ const Login = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { login, resendOTPCode } = useAuth();
-  const { saveAccountToken, savedAccounts } = useMultiAccount();
+  const { savedAccounts, refreshAccounts } = useMultiAccount();
   const [showSwitcherModal, setShowSwitcherModal] = useState(false);
   const [formData, setFormData] = useState({
     usernameOrEmail: '',
@@ -19,25 +19,21 @@ const Login = () => {
     rememberMe: false
   });
   const [errors, setErrors] = useState({});
+  const [statusMessage, setStatusMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const inputRef = useRef(null);
   const passwordRef = useRef(null);
 
   useEffect(() => {
+    if (location.state?.message) {
+      setStatusMessage(location.state.message);
+    }
     const prefilled = location.state?.prefillEmail || location.state?.email;
-    const savedEmail = localStorage.getItem('athena_remembered_email');
     if (prefilled) {
       setFormData((prev) => ({
         ...prev,
         usernameOrEmail: prefilled,
-      }));
-      passwordRef.current?.focus();
-    } else if (savedEmail) {
-      setFormData((prev) => ({
-        ...prev,
-        usernameOrEmail: savedEmail,
-        rememberMe: true
       }));
       passwordRef.current?.focus();
     } else {
@@ -89,22 +85,15 @@ const Login = () => {
     if (!validateForm()) return;
 
     setLoading(true);
+    setStatusMessage("");
     try {
       const res = await login(formData);
-      const userId = res?.user?.id;
-      if (res?.token && userId) {
-        saveAccountToken(userId, res.token);
-      }
-      if (formData.rememberMe) {
-        localStorage.setItem('athena_remembered_email', formData.usernameOrEmail);
-      } else {
-        localStorage.removeItem('athena_remembered_email');
-      }
       if (res?.message === "Please verify your email before logging in") {
         resendOTPCode({ email: res.userData.email, fullName: res.userData.fullName });
         navigate('/verify-email', { state: { email: res.userData.email, fullName: res.userData.fullName } });
         return;
       }
+      await refreshAccounts?.();
       navigate('/dashboard', { replace: true });
     } catch (error) {
       setErrors({ submit: error.message || "Failed to sign in. Please check your credentials." });
@@ -128,6 +117,19 @@ const Login = () => {
           Enter your credentials to access your focus sessions and analytics.
         </p>
       </div>
+
+      {statusMessage && !errors.submit && (
+        <motion.div
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: 'auto' }}
+          className="rounded-lg p-3.5 mb-6 flex items-start gap-3 border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-400"
+        >
+          <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <p className="text-xs font-medium leading-relaxed">{statusMessage}</p>
+        </motion.div>
+      )}
 
       {errors.submit && (
         <motion.div 

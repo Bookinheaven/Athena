@@ -341,7 +341,7 @@ export default class DeveloperDataService {
     const allDevUsers = await db
       .select()
       .from(users)
-      .where(like(users.email, "%@athena.test"));
+      .where(like(users.email, "%@seed.example.test"));
 
     const datasetsMap = new Map();
     for (const user of allDevUsers) {
@@ -705,6 +705,8 @@ export default class DeveloperDataService {
         const clientSessionId = `dev-data-${targetUser.id.substring(0, 8)}-${pDate.replace(/-/g, "")}-${s}-${Math.floor(rand() * 9999)}`;
         let createdSession = null;
 
+        const focusSegSec = Math.floor(actualDurationSec * 0.85);
+        const breakSegSec = isAbandoned ? 0 : (actualDurationSec - focusSegSec);
         try {
           const [sess] = await db
             .insert(sessions)
@@ -720,9 +722,11 @@ export default class DeveloperDataService {
               startedAt: sessionStartTime,
               endedAt: actualEndTime,
               plannedDurationSeconds: durationSeconds,
-              durationSeconds: actualDurationSec,
-              totalFocusMinutes: focusMins,
-              totalBreakMinutes: Math.floor(durationMinutes * 0.18),
+              durationSeconds: focusSegSec + breakSegSec,
+              totalFocusSeconds: focusSegSec,
+              totalBreakSeconds: breakSegSec,
+              totalFocusMinutes: Math.floor(focusSegSec / 60),
+              totalBreakMinutes: Math.floor(breakSegSec / 60),
               pauseCount: behavior === "deep_worker" ? 0 : rand() > 0.7 ? 1 : 0,
               totalPauseDurationSeconds: behavior === "deep_worker" ? 0 : rand() > 0.7 ? 60 : 0,
               focusSegmentsCompleted: Math.max(1, Math.floor(focusMins / 25)),
@@ -860,7 +864,7 @@ export default class DeveloperDataService {
       }
     }
 
-    // 5. Recompute canonical Athena streak state and daily stats
+    // 5. Recompute canonical streak state and daily stats
     try {
       await streakService.processDailyStreak(targetUser.id, new Date(), tz);
     } catch (err) {
@@ -1201,7 +1205,7 @@ export default class DeveloperDataService {
     const allDevUsers = await db
       .select()
       .from(users)
-      .where(like(users.email, `${datasetId}-dev-%@athena.test`));
+      .where(like(users.email, `${datasetId}-dev-%@seed.example.test`));
     const userIds = allDevUsers.map((u) => u.id);
 
     if (userIds.length === 0) {
@@ -1233,7 +1237,7 @@ export default class DeveloperDataService {
 
     for (let i = 1; i <= (parseInt(numUsers, 10) || 1); i++) {
       const paddedId = i.toString().padStart(3, "0");
-      const email = `${datasetId}-dev-${paddedId}@athena.test`;
+      const email = `${datasetId}-dev-${paddedId}@seed.example.test`;
       const username = `dev_${datasetId.replace(/-/g, "_")}_${paddedId}`;
       const fullName = `Dev User ${paddedId} (${profile.replace(/_/g, " ")})`;
       const password = "developerPassword123!";
@@ -1330,6 +1334,8 @@ export default class DeveloperDataService {
           endedAt: sessionEnd,
           plannedDurationSeconds: durationSeconds,
           durationSeconds: durationSeconds,
+          totalFocusSeconds: durationSeconds,
+          totalBreakSeconds: 0,
           totalFocusMinutes: durationMinutes,
           totalBreakMinutes: 0,
           snapshotScheduleDate: pDate,

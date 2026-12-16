@@ -1,4 +1,4 @@
-# Athena
+# Focus Productivity Platform
 
 ![React](https://img.shields.io/badge/React-19-blue?logo=react)
 ![Vite](https://img.shields.io/badge/Vite-7-yellow?logo=vite)
@@ -6,13 +6,14 @@
 ![Tailwind](https://img.shields.io/badge/TailwindCSS-v4-38bdf8?logo=tailwindcss)
 ![shadcn/ui](https://img.shields.io/badge/shadcn%2Fui-Components-black?logo=shadcnui)
 ![Node.js](https://img.shields.io/badge/Node.js-Express%205-green?logo=node.js)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Drizzle%20ORM-336791?logo=postgresql)
-![Auth](https://img.shields.io/badge/Auth-JWT%20Cookies-orange)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%7C%20Drizzle%20ORM-336791?logo=postgresql)
+![Redis](https://img.shields.io/badge/Redis-Sessions%20%26%20Rate%20Limit-dc382d?logo=redis)
+![Auth](https://img.shields.io/badge/Auth-Opaque%20Sessions%20%2B%20CSRF-orange)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
-**Athena** is an advanced **focus, planning, and behavioral productivity platform** designed to understand how people actually work — moving beyond basic timers to track real execution, schedule alignment, and sustainable cognitive habits.
+The platform is an advanced **focus, planning, and behavioral productivity platform** designed to understand how people actually work — moving beyond basic timers to track real execution, schedule alignment, and sustainable cognitive habits.
 
-Available both as a **Native Desktop Application** (built with Electron) and a **Modern Web Application**, Athena bridges daily planning with real-time execution, recurring routines, historical telemetry, and adaptive intelligence.
+Available both as a **Native Desktop Application** (built with Electron) and a **Modern Web Application**, it bridges daily planning with real-time execution, recurring routines, historical telemetry, and adaptive intelligence.
 
 ---
 
@@ -86,9 +87,10 @@ Available both as a **Native Desktop Application** (built with Electron) and a *
 * **Compact Pagination:** Clean 5-item pagination without awkward inner scrollbars.
 
 ### 5. Adaptive Intelligence & Capacity Engines
-* **Adaptive Daily Focus Target Engine:** Analyzes rolling 14-day consistency to dynamically suggest calibrated adjustments (+5m or -5m) to the user's daily target while protecting freeze balances.
-* **Capacity & Overload Engine:** Computes the user's rolling median focus capacity and warns when scheduled work exceeds 130% of typical capacity to prevent over-commitment and burnout.
-* **Audit & Simulation Suite:** Built-in validator ensuring data integrity and scheduling consistency across all historical events.
+* **Adaptive Daily Focus Target Engine:** Analyzes a rolling 7-day window (`TARGET_WINDOW_DAYS = 7`, requiring at least 5 active days) to suggest calibrated daily focus target adjustments (`+5m` or `-5m`, clamped to `[minTargetMinutes, maxTargetMinutes]`) while recording shadow candidate evaluations (`adaptive_shadow_recommendations`).
+* **Capacity & Overload Engine:** Computes a 14-day rolling median focus capacity ($C_{14}$) and warns when scheduled work exceeds 130% (`OVERLOAD_THRESHOLD = 1.30`) of typical capacity.
+* **Task Friction Detection:** Identifies unfinished tasks with repeated deferrals (`>= 3` reschedules and `< 10m` focus invested) via `GET /api/task/:id/friction`.
+* **Audit & Simulation Suite:** Built-in developer dataset generator and validation suite for historical telemetry consistency checks.
 
 ### 6. Streaks & Habit Resilience
 * **Meaningful Streak Tracking:** Evaluates streaks against daily focus targets and behavior metrics rather than mere binary logins.
@@ -128,24 +130,25 @@ Available both as a **Native Desktop Application** (built with Electron) and a *
 
 # Architecture & Tech Stack
 
-Athena follows a strictly layered, decoupled architecture ensuring security, testability, and deterministic data flow.
+The platform follows a strictly layered, decoupled architecture ensuring security, testability, and deterministic data flow.
 
-![Athena Architecture](Documentation/images/architecture.png)
+![Platform Architecture](Documentation/images/architecture.png)
 
 ### Frontend
 * **Core:** React 19, Vite 7
 * **Desktop Shell:** Electron 43 with Electron Builder
-* **UI Components:** shadcn/ui, Radix primitives, `@base-ui/react`
+* **UI Components:** shadcn/ui, `@base-ui/react`
 * **Styling & Animation:** Tailwind CSS v4, Framer Motion, Lucide Icons
 * **State Management:** Zustand, React Context API
-* **Rich Editing & Visualization:** Tiptap Editor, Recharts
+* **Rich Editing:** Tiptap Editor
 
 ### Backend
-* **Runtime:** Node.js (ES modules), Express 5.1
-* **Database & ORM:** PostgreSQL, Drizzle ORM (`drizzle-orm`, `drizzle-kit`)
-* **Authentication:** Stateless JWT via secure HTTP-only cookies, Bcrypt
-* **Communications & Verification:** Brevo Email API (`@getbrevo/brevo`), Socket.IO
-* **Validation & Security:** Zod, Express Validator, Express Rate Limit
+* **Runtime:** Node.js (ES modules), Express 5.1 (`Controller → Service → Repository` layers)
+* **Database & ORM:** PostgreSQL 17, Drizzle ORM (`drizzle-orm`, `drizzle-kit`)
+* **Cache, Sessions & Rate Limiting:** Redis 7 (`node-redis` in local dev, `@upstash/redis` + `@upstash/ratelimit` in serverless production)
+* **Authentication & Security:** Opaque Redis-backed sessions with HMAC-SHA256 verification (`HttpOnly` web cookies + desktop Bearer tokens), PostgreSQL `auth_sessions` registry, double-submit CSRF protection, Bcrypt password hashing
+* **Communications:** Brevo Email API (`@getbrevo/brevo`)
+* **Validation:** Zod, Express Validator
 
 ---
 
@@ -153,34 +156,38 @@ Athena follows a strictly layered, decoupled architecture ensuring security, tes
 
 ### Prerequisites
 * **Node.js:** v20+ recommended
-* **PostgreSQL:** v15+ (local instance or cloud database such as Neon / Supabase)
+* **Docker & Docker Compose** (recommended for local PostgreSQL 17 + Redis 7), or standalone PostgreSQL 15+ and Redis 7 instances
 
-### 1. Clone Repository
+### 1. Clone Repository & Start Infrastructure
 ```bash
 git clone https://github.com/Bookinheaven/Athena.git
 cd Athena
+docker compose up -d
 ```
 
 ### 2. Backend Setup
 ```bash
 cd backend
 npm install
+cp .env.example .env
 ```
 
-Create a `.env` file in `backend/`:
+Update `backend/.env` as needed (defaults align with `docker-compose.yml` on PostgreSQL port `5433` and Redis port `6379`):
 ```env
 PORT=5000
-DATABASE_URL=postgresql://postgres:password@localhost:5432/athena
-JWT_SECRET=your_super_secret_jwt_key
+DATABASE_URL=postgresql://postgres:postgres@localhost:5433/app_dev
+REDIS_URL=redis://127.0.0.1:6379
+OTP_HMAC_SECRET=<32-byte-base64url-secret>
+SESSION_HMAC_SECRET=<distinct-32-byte-base64url-secret>
 CLIENT_URL=http://localhost:5173
 BREVO_API_KEY=your_brevo_key_here
 BREVO_SENDER_EMAIL=noreply@yourdomain.com
 ```
+*(In `development`, omitted HMAC secrets fall back to ephemeral process secrets; distinct 43-char `base64url` secrets are strictly required in `production`.)*
 
 Apply database migrations:
 ```bash
-npm run db:push
-# or: npm run db:migrate
+npm run db:migrate
 ```
 
 Start the backend server:

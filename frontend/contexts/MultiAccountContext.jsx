@@ -1,4 +1,13 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
+import authService from "../services/authService";
 import { useAuth } from "./AuthContext";
 
 const MultiAccountContext = createContext();
@@ -12,146 +21,117 @@ export const useMultiAccount = () => {
 };
 
 export const MultiAccountProvider = ({ children }) => {
-  const { user, switchSession } = useAuth();
+  const { user, loading, switchSession, refreshUser } = useAuth();
   const [savedAccounts, setSavedAccounts] = useState([]);
   const [switching, setSwitching] = useState(false);
+  const [persistentStorageAvailable, setPersistentStorageAvailable] = useState(true);
 
-  // Load saved accounts from localStorage on mount
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem("athena_saved_accounts");
-      if (stored) {
-        setSavedAccounts(JSON.parse(stored));
-      }
-    } catch (error) {
-      console.error("Failed to load saved accounts", error);
+  const userIdRef = useRef(user?.id ?? null);
+  userIdRef.current = user?.id ?? null;
+
+  const lastSyncedKeyRef = useRef(null);
+  const inFlightRefreshRef = useRef(null);
+
+  const refreshAccounts = useCallback(async ({ force = false } = {}) => {
+    if (!force && inFlightRefreshRef.current) {
+      return inFlightRefreshRef.current;
     }
+
+    lastSyncedKeyRef.current = userIdRef.current ?? "__anon__";
+
+    const promise = (async () => {
+      try {
+        const res = await authService.listAccounts();
+        setSavedAccounts(Array.isArray(res?.accounts) ? res.accounts : []);
+        setPersistentStorageAvailable(res?.persistentStorageAvailable !== false);
+      } catch {
+        setSavedAccounts([]);
+      } finally {
+        if (inFlightRefreshRef.current === promise) {
+          inFlightRefreshRef.current = null;
+        }
+      }
+    })();
+
+    inFlightRefreshRef.current = promise;
+    return promise;
   }, []);
 
-  // When active user changes or logs in, update savedAccounts in localStorage
   useEffect(() => {
-    const userId = user?.id;
-    if (user && userId) {
-      setSavedAccounts((prev) => {
-        const existingIndex = prev.findIndex((acc) => (acc.id || acc._id) === userId);
-        const token = localStorage.getItem(`athena_token_${userId}`) || prev[existingIndex]?.token || null;
-        const newAccount = {
-          id: userId,
-          username: user.username,
-          email: user.email,
-          fullName: user.fullName,
-          type: user.type,
-          token,
-          lastActive: Date.now(),
-        };
+    if (loading) return;
+    const syncKey = user?.id ?? "__anon__";
+    if (lastSyncedKeyRef.current === syncKey) return;
+    refreshAccounts();
+  }, [loading, user?.id, refreshAccounts]);
 
-        let updated;
-        if (existingIndex >= 0) {
-          updated = [...prev];
-          updated[existingIndex] = { ...updated[existingIndex], ...newAccount };
-        } else {
-          updated = [...prev, newAccount];
-        }
-
-        try {
-          localStorage.setItem("athena_saved_accounts", JSON.stringify(updated));
-        } catch (err) {
-          console.error("Failed to save account to localStorage", err);
-        }
-        return updated;
-      });
-    }
-  }, [user]);
-
-  // Method to save token for an account
-  const saveAccountToken = (userId, token) => {
-    if (!userId || !token) return;
-    try {
-      localStorage.setItem(`athena_token_${userId}`, token);
-      setSavedAccounts((prev) => {
-        const updated = prev.map((acc) => ((acc.id || acc._id) === userId ? { ...acc, token } : acc));
-        localStorage.setItem("athena_saved_accounts", JSON.stringify(updated));
-        return updated;
-      });
-    } catch (err) {
-      console.error("Failed to save account token", err);
-    }
-  };
-
-  // Clear token for an account (e.g. on logout)
-  const clearAccountToken = (userId) => {
-    if (!userId) return;
-    try {
-      localStorage.removeItem(`athena_token_${userId}`);
-      setSavedAccounts((prev) => {
-        const updated = prev.map((acc) => ((acc.id || acc._id) === userId ? { ...acc, token: null } : acc));
-        localStorage.setItem("athena_saved_accounts", JSON.stringify(updated));
-        return updated;
-      });
-    } catch (err) {
-      console.error("Failed to clear account token", err);
-    }
-  };
-
-  // Remove an account from saved list
-  const removeAccount = (userId) => {
-    setSavedAccounts((prev) => {
-      const updated = prev.filter((acc) => (acc.id || acc._id) !== userId);
+  const removeAccount = useCallback(
+    async (userId) => {
+      if (!userId) return;
       try {
-        localStorage.setItem("athena_saved_accounts", JSON.stringify(updated));
-        localStorage.removeItem(`athena_token_${userId}`);
+        await authService.removeLinkedAccount(userId);
+        setSavedAccounts((prev) => prev.filter((acc) => (acc.id || acc._id) !== userId));
+        if (userIdRef.current && userIdRef.current === userId) {
+          await refreshUser();
+        }
       } catch (err) {
-        console.error("Failed to remove account from localStorage", err);
+        console.error("Failed to remove linked account", err);
       }
-      return updated;
-    });
-  };
+    },
+    [refreshUser]
+  );
 
-  // Switch to another saved account
-  const switchAccount = async (targetAccount) => {
-    const targetId = targetAccount?.id || targetAccount?._id;
-    const currentId = user?.id;
-    if (!targetAccount || targetId === currentId) return { success: true };
-    const token = targetAccount.token || localStorage.getItem(`athena_token_${targetId}`);
-    
-    if (!token) {
-      return { success: false, requireLogin: true, email: targetAccount.email || targetAccount.username };
-    }
+  const switchAccount = useCallback(
+    async (targetAccount) => {
+      const targetId = targetAccount?.id || targetAccount?._id;
+      const currentId = userIdRef.current;
+      if (!targetId || targetId === currentId) return { success: true };
 
-    setSwitching(true);
-    try {
-      const res = await switchSession(token);
-      if (!res?.success) {
-        clearAccountToken(targetId);
-        return { success: false, requireLogin: true, email: targetAccount.email || targetAccount.username };
+      setSwitching(true);
+      try {
+        const res = await switchSession(targetId);
+        if (!res?.success) {
+          await refreshAccounts({ force: true });
+          return {
+            success: false,
+            requireLogin: true,
+            email: targetAccount.email || targetAccount.username,
+          };
+        }
+        userIdRef.current = res.user?.id ?? targetId;
+        await refreshAccounts({ force: true });
+        return res;
+      } catch {
+        await refreshAccounts({ force: true });
+        return {
+          success: false,
+          requireLogin: true,
+          email: targetAccount.email || targetAccount.username,
+        };
+      } finally {
+        setSwitching(false);
       }
-      const returnedToken = res?.token || token;
-      saveAccountToken(targetId, returnedToken);
-      return res;
-    } catch (err) {
-      const isAuthError =
-        err?.message?.toLowerCase().includes("expired") ||
-        err?.message?.toLowerCase().includes("invalid") ||
-        err?.message?.toLowerCase().includes("session") ||
-        err?.message?.toLowerCase().includes("token");
+    },
+    [switchSession, refreshAccounts]
+  );
 
-      if (isAuthError) {
-        clearAccountToken(targetId);
-      }
-      return { success: false, requireLogin: true, email: targetAccount.email || targetAccount.username };
-    } finally {
-      setSwitching(false);
-    }
-  };
-
-  const value = {
-    savedAccounts,
-    saveAccountToken,
-    clearAccountToken,
-    removeAccount,
-    switchAccount,
-    switching,
-  };
+  const value = useMemo(
+    () => ({
+      savedAccounts,
+      persistentStorageAvailable,
+      refreshAccounts,
+      removeAccount,
+      switchAccount,
+      switching,
+    }),
+    [
+      savedAccounts,
+      persistentStorageAvailable,
+      refreshAccounts,
+      removeAccount,
+      switchAccount,
+      switching,
+    ]
+  );
 
   return <MultiAccountContext.Provider value={value}>{children}</MultiAccountContext.Provider>;
 };

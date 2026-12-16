@@ -1,5 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useCallback } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useAuth } from "@contexts/AuthContext";
+import { getPreferredFocusDurationSeconds } from "../../../features/focus/hooks/useFocusSettings.js";
 import { usePlannerStore } from "../../../stores/plannerStore.js";
 import {
   usePlannerData,
@@ -11,31 +13,77 @@ import {
   NotesView,
   RoutinesView,
   TaskModal,
+  TaskBreakdownModal,
+  TaskHierarchyConfirmDialog,
   GoalModal,
   NoteModal,
   DurationModal,
 } from "../../../features/planner";
-import { AlertCircle, ArrowRight } from "lucide-react";
+import { AlertCircle, ArrowRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 import { Skeleton } from "@/components/ui/skeleton.jsx";
+import { APP_CONFIG } from "@/config/branding";
 
 export default function Planner() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const dateParam = searchParams.get("date");
   const tabParam = searchParams.get("tab");
 
-  const {
-    activeTab,
-    setActiveTab,
-    selectedTaskId,
-    setSelectedTaskId,
-    selectedGoalId,
-    setSelectedGoalId,
-    selectedNoteId,
-    setSelectedNoteId,
-    setSelectedDate,
-  } = usePlannerStore();
+  const plannerRootRef = useRef(null);
+  const activeTab = usePlannerStore((state) => state.activeTab);
+  const setActiveTab = usePlannerStore((state) => state.setActiveTab);
+  const selectedTaskId = usePlannerStore((state) => state.selectedTaskId);
+  const setSelectedTaskId = usePlannerStore((state) => state.setSelectedTaskId);
+  const selectedGoalId = usePlannerStore((state) => state.selectedGoalId);
+  const setSelectedGoalId = usePlannerStore((state) => state.setSelectedGoalId);
+  const selectedNoteId = usePlannerStore((state) => state.selectedNoteId);
+  const setSelectedNoteId = usePlannerStore((state) => state.setSelectedNoteId);
+  const setSelectedDate = usePlannerStore((state) => state.setSelectedDate);
+
+  const todaySearch = usePlannerStore((state) => state.todaySearch);
+  const setTodaySearch = usePlannerStore((state) => state.setTodaySearch);
+  const taskFilter = usePlannerStore((state) => state.taskFilter);
+  const setTaskFilter = usePlannerStore((state) => state.setTaskFilter);
+  const tasksGoalFilter = usePlannerStore((state) => state.tasksGoalFilter);
+  const setTasksGoalFilter = usePlannerStore((state) => state.setTasksGoalFilter);
+  const tasksPriorityFilter = usePlannerStore((state) => state.tasksPriorityFilter);
+  const setTasksPriorityFilter = usePlannerStore((state) => state.setTasksPriorityFilter);
+  const tasksSortBy = usePlannerStore((state) => state.tasksSortBy);
+  const setTasksSortBy = usePlannerStore((state) => state.setTasksSortBy);
+  const tasksSearch = usePlannerStore((state) => state.tasksSearch);
+  const setTasksSearch = usePlannerStore((state) => state.setTasksSearch);
+  const routinesFilter = usePlannerStore((state) => state.routinesFilter);
+  const setRoutinesFilter = usePlannerStore((state) => state.setRoutinesFilter);
+  const routinesSearch = usePlannerStore((state) => state.routinesSearch);
+  const setRoutinesSearch = usePlannerStore((state) => state.setRoutinesSearch);
+  const notesSearch = usePlannerStore((state) => state.notesSearch);
+  const setNotesSearch = usePlannerStore((state) => state.setNotesSearch);
+  const notesFilterMode = usePlannerStore((state) => state.notesFilterMode);
+  const setNotesFilterMode = usePlannerStore((state) => state.setNotesFilterMode);
+  const tabScrollPositions = usePlannerStore((state) => state.tabScrollPositions);
+  const setTabScrollPosition = usePlannerStore((state) => state.setTabScrollPosition);
+  const tabScrollPositionsRef = useRef(tabScrollPositions);
+  tabScrollPositionsRef.current = tabScrollPositions;
+
+  const getScrollContainer = useCallback(() => {
+    const el = plannerRootRef.current;
+    if (!el || typeof el.closest !== "function") return null;
+    return el.closest("main");
+  }, []);
+
+  const handleTabChange = useCallback(
+    (nextTab) => {
+      if (nextTab === activeTab) return;
+      const scroller = getScrollContainer();
+      if (scroller) {
+        setTabScrollPosition(activeTab, scroller.scrollTop);
+      }
+      setActiveTab(nextTab);
+    },
+    [activeTab, getScrollContainer, setTabScrollPosition, setActiveTab]
+  );
 
   useEffect(() => {
     if (dateParam) {
@@ -48,7 +96,12 @@ export default function Planner() {
 
   const {
     isLoading,
+    isRefreshing,
     isError,
+    error,
+    refreshError,
+    partialErrors,
+    hasPartialErrors,
     refetch,
     activeSession,
     tasks,
@@ -60,6 +113,18 @@ export default function Planner() {
     modals,
     actions,
   } = usePlannerData();
+
+  useEffect(() => {
+    if (isError) return;
+    const scroller = getScrollContainer();
+    if (!scroller) return;
+    const savedTop = tabScrollPositionsRef.current[activeTab] ?? 0;
+    if (typeof scroller.scrollTo === "function") {
+      scroller.scrollTo({ top: savedTop, behavior: "instant" });
+    } else {
+      scroller.scrollTop = savedTop;
+    }
+  }, [activeTab, isError, getScrollContainer]);
 
   if (isError) {
     return (
@@ -73,7 +138,7 @@ export default function Planner() {
               Couldn't load planner
             </h2>
             <p className="text-sm text-muted-foreground">
-              An error occurred while connecting to Athena services.
+              {error || `An error occurred while connecting to ${APP_CONFIG.shortName} services.`}
             </p>
           </div>
           <Button
@@ -88,8 +153,14 @@ export default function Planner() {
     );
   }
 
+  const partialKeys = Object.keys(partialErrors).filter(
+    (k) => k !== "tasks" && k !== "activeSession"
+  );
+  const showPlannerNotice =
+    !isLoading && (Boolean(refreshError) || (hasPartialErrors && partialKeys.length > 0));
+
   return (
-    <div className="flex-1 bg-background text-foreground">
+    <div ref={plannerRootRef} className="flex-1 bg-background text-foreground">
       <div className="max-w-6xl mx-auto px-6 sm:px-8 md:px-10 py-8 lg:py-10 space-y-8 pb-24">
         {/* Active Session Alert Banner */}
         {activeSession && (
@@ -125,19 +196,47 @@ export default function Planner() {
             <Skeleton className="h-10 w-96 rounded-xl" />
           </div>
         ) : (
-          <PlannerHeader
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            todayCount={todayTasks.length}
-            tasksCount={activeTasks.length}
-            routinesCount={routinesCount}
-            goalsCount={goals.length}
-            notesCount={notes.length}
-            onOpenCreateTask={() =>
-              actions.openCreateTask(null, activeTab === "today")
-            }
-            onOpenCreateGoal={actions.openCreateGoal}
-          />
+          <>
+            <PlannerHeader
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              todayCount={todayTasks.length}
+              tasksCount={activeTasks.length}
+              routinesCount={routinesCount}
+              goalsCount={goals.length}
+              notesCount={notes.length}
+              onOpenCreateTask={() =>
+                actions.openCreateTask(null, activeTab === "today")
+              }
+              onOpenCreateGoal={actions.openCreateGoal}
+            />
+            {showPlannerNotice && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-foreground"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>
+                    {refreshError
+                      ? "Couldn't refresh planner data — showing previously loaded items."
+                      : `Some planner sections couldn't load (${partialKeys.join(", ")}).`}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={refetch}
+                  disabled={isRefreshing}
+                  className="h-7 px-2.5 text-xs rounded-lg gap-1 shrink-0"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRefreshing ? "animate-spin" : ""}`} />
+                  Retry
+                </Button>
+              </div>
+            )}
+          </>
         )}
 
         {/* 2. Active Tab Content */}
@@ -148,7 +247,7 @@ export default function Planner() {
             <Skeleton className="h-14 w-full rounded-xl" />
           </div>
         ) : (
-          <div key={activeTab} className="animate-in fade-in-50 duration-200 transition-all">
+          <div key={activeTab}>
             {activeTab === "today" && (
               <TodayPlanView
                 tasks={tasks}
@@ -160,6 +259,8 @@ export default function Planner() {
                 onEditTask={actions.openEditTask}
                 onDeleteTask={actions.deleteTask}
                 onOpenCreateTask={() => actions.openCreateTask(null, true)}
+                unplannedSearch={todaySearch}
+                onUnplannedSearchChange={setTodaySearch}
               />
             )}
 
@@ -168,6 +269,7 @@ export default function Planner() {
                 tasks={tasks}
                 goals={goals}
                 onOpenCreateTask={() => actions.openCreateTask(null, false)}
+                onCreateTask={actions.saveTask}
               />
             )}
 
@@ -183,8 +285,22 @@ export default function Planner() {
                 onRemoveFromToday={actions.removeFromToday}
                 onEditTask={actions.openEditTask}
                 onDeleteTask={actions.deleteTask}
+                onCancelTask={actions.cancelTask}
+                onCreateSubtask={actions.createSubtask}
+                onOpenBreakdown={actions.openBreakdownModal}
+                onReparentTask={actions.requestReparent}
                 onOpenCreateTask={() => actions.openCreateTask(null, false)}
                 onBatchUpdateTasks={actions.batchUpdateTasks}
+                filter={taskFilter}
+                onFilterChange={setTaskFilter}
+                goalFilter={tasksGoalFilter}
+                onGoalFilterChange={setTasksGoalFilter}
+                priorityFilter={tasksPriorityFilter}
+                onPriorityFilterChange={setTasksPriorityFilter}
+                sortBy={tasksSortBy}
+                onSortByChange={setTasksSortBy}
+                search={tasksSearch}
+                onSearchChange={setTasksSearch}
               />
             )}
 
@@ -206,7 +322,13 @@ export default function Planner() {
             )}
 
             {activeTab === "routines" && (
-              <RoutinesView goals={goals} />
+              <RoutinesView
+                goals={goals}
+                activeFilter={routinesFilter}
+                onActiveFilterChange={setRoutinesFilter}
+                searchQuery={routinesSearch}
+                onSearchQueryChange={setRoutinesSearch}
+              />
             )}
 
             {activeTab === "notes" && (
@@ -220,6 +342,10 @@ export default function Planner() {
                 onUpdateNote={actions.saveNote}
                 onDeleteNote={actions.deleteNote}
                 onOpenCreateNote={actions.openCreateNote}
+                searchQuery={notesSearch}
+                onSearchChange={setNotesSearch}
+                filterMode={notesFilterMode}
+                onFilterModeChange={setNotesFilterMode}
               />
             )}
           </div>
@@ -257,7 +383,25 @@ export default function Planner() {
         open={modals.durationModalOpen}
         onOpenChange={modals.setDurationModalOpen}
         tasksToStart={modals.tasksToStart}
+        defaultDurationMinutes={Math.round(
+          getPreferredFocusDurationSeconds(user?.id, user) / 60
+        )}
         onConfirmStart={actions.confirmStartFocus}
+      />
+
+      <TaskBreakdownModal
+        open={modals.breakdownModalOpen}
+        onOpenChange={modals.setBreakdownModalOpen}
+        task={modals.breakdownTask}
+        frictionContext={modals.breakdownFrictionContext}
+        onSuccess={actions.handleBreakdownSuccess}
+      />
+
+      <TaskHierarchyConfirmDialog
+        prompt={modals.hierarchyConfirmPrompt}
+        isSubmitting={modals.isHierarchyConfirmSubmitting}
+        onCancel={actions.dismissHierarchyPrompt}
+        onConfirm={actions.confirmHierarchyPrompt}
       />
     </div>
   );

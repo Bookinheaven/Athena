@@ -9,7 +9,7 @@ export const useUIStore = create((set, get) => ({
 
   initSidebarForUser: (userId) => {
     try {
-      const key = getUserScopedKey("athena_sidebar_collapsed", userId);
+      const key = getUserScopedKey("app_sidebar_collapsed", userId);
       const isCollapsed = localStorage.getItem(key) === "true";
       set({ activeUserId: userId, sidebarCollapsed: isCollapsed });
     } catch {
@@ -20,7 +20,7 @@ export const useUIStore = create((set, get) => ({
   setSidebarCollapsed: (collapsed, userId) => {
     const targetUserId = userId || get().activeUserId;
     try {
-      const key = getUserScopedKey("athena_sidebar_collapsed", targetUserId);
+      const key = getUserScopedKey("app_sidebar_collapsed", targetUserId);
       localStorage.setItem(key, String(collapsed));
     } catch {
       // ignore storage error
@@ -33,7 +33,7 @@ export const useUIStore = create((set, get) => ({
       const next = !state.sidebarCollapsed;
       const targetUserId = userId || state.activeUserId;
       try {
-        const key = getUserScopedKey("athena_sidebar_collapsed", targetUserId);
+        const key = getUserScopedKey("app_sidebar_collapsed", targetUserId);
         localStorage.setItem(key, String(next));
       } catch {
         // ignore storage error

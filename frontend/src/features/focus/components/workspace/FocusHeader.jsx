@@ -27,12 +27,13 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { APP_CONFIG } from "@/config/branding";
 
 const WORKSPACE_MODES = [
   {
     id: "standard",
     name: "Standard",
-    description: "Athena's recommended workspace",
+    description: `${APP_CONFIG.shortName}'s recommended workspace`,
     icon: Sparkles,
   },
   {
@@ -49,7 +50,11 @@ const WORKSPACE_MODES = [
   },
 ];
 
-export const FocusHeader = ({
+export function getMsUntilNextMinute(now = new Date()) {
+  return Math.max(1, (60 - now.getSeconds()) * 1000 - now.getMilliseconds());
+}
+
+export const FocusHeader = React.memo(function FocusHeader({
   isDeepFocus,
   toggleDeepFocus,
   workspaceMode = "standard",
@@ -64,14 +69,50 @@ export const FocusHeader = ({
   saveStatus,
   todoCount = { completed: 0, total: 0 },
   portalContainer,
-}) => {
+}) {
   const navigate = useNavigate();
-  const [time, setTime] = useState(new Date());
+  const [time, setTime] = useState(() => new Date());
   const [streakNo, setStreakNo] = useState(0);
 
   useEffect(() => {
-    const interval = setInterval(() => setTime(new Date()), 1000);
-    return () => clearInterval(interval);
+    let timeoutId = null;
+    let cancelled = false;
+
+    const scheduleNextMinute = () => {
+      if (cancelled) return;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+      const now = new Date();
+      timeoutId = setTimeout(() => {
+        if (cancelled) return;
+        setTime(new Date());
+        scheduleNextMinute();
+      }, getMsUntilNextMinute(now));
+    };
+
+    const syncClock = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      setTime(new Date());
+      scheduleNextMinute();
+    };
+
+    scheduleNextMinute();
+    document.addEventListener("visibilitychange", syncClock);
+    window.addEventListener("focus", syncClock);
+    window.addEventListener("pageshow", syncClock);
+
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+      document.removeEventListener("visibilitychange", syncClock);
+      window.removeEventListener("focus", syncClock);
+      window.removeEventListener("pageshow", syncClock);
+    };
   }, []);
 
   const updateStreak = useCallback(async () => {
@@ -293,6 +334,6 @@ export const FocusHeader = ({
       </div>
     </header>
   );
-};
+});
 
 export default FocusHeader;

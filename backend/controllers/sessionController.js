@@ -1,10 +1,6 @@
 import SessionService from "../services/sessionService.js";
 import StreakService from "../services/streakService.js";
-import sessionRepository from "../repositories/sessionRepository.js";
-
-import generateInsights from "../utils/generateInsights.js";
-import transformSessionForDashboard from "../utils/transformSessionForDashboard.js";
-import { getStartOfDay } from "../utils/streakHelpers.js";
+import { sendSafeError } from "../utils/httpError.js";
 
 class SessionController {
   async startSession(req, res) {
@@ -12,9 +8,10 @@ class SessionController {
       const session = await SessionService.start(req.user.id, req.body);
       res.status(201).json({ success: true, session });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController",
+        fallbackMessage: "Failed to process session request.",
       });
     }
   }
@@ -28,20 +25,28 @@ class SessionController {
         sessionId: req.params.id,
       });
       if (transitionedToCompleted) {
+        const focusSeconds = Number(session.totalFocusSeconds ?? 0);
+        // M1 session-day attribution policy: credit session focus minutes to the
+        // product date when the session started, matching session/today, analytics,
+        // and adaptive bounded execution summaries across midnight boundaries.
+        const sessionAttributionDate =
+          session.startedAt || session.createdAt || session.endedAt || new Date();
+        const streakProcessDate = session.endedAt || new Date();
         await StreakService.dailyStreakUpdate(
           userId,
-          session.duration / 60,
-          new Date(),
+          focusSeconds / 60,
+          sessionAttributionDate,
           req.timezone
         );
-        await StreakService.processDailyStreak(userId, new Date(), req.timezone);
+        await StreakService.processDailyStreak(userId, streakProcessDate, req.timezone);
       }
 
       res.json({ success: true, session });
     } catch (err) {
-      res.status(400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController.updateSession",
+        fallbackMessage: "Failed to update session.",
       });
     }
   }
@@ -55,9 +60,10 @@ class SessionController {
       });
       res.json({ success: true, session });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController",
+        fallbackMessage: "Failed to process session request.",
       });
     }
   }
@@ -76,9 +82,10 @@ class SessionController {
       });
       res.json({ success: true, session });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController",
+        fallbackMessage: "Failed to process session request.",
       });
     }
   }
@@ -97,9 +104,10 @@ class SessionController {
       });
       res.json({ success: true, session });
     } catch (err) {
-      res.status(err.statusCode || 400).json({
-        success: false,
-        message: err.message,
+      sendSafeError(res, err, {
+        defaultStatus: 400,
+        context: "SessionController",
+        fallbackMessage: "Failed to process session request.",
       });
     }
   }
@@ -110,10 +118,9 @@ class SessionController {
       const session = await SessionService.activeSessions(userId);
       res.status(200).json(session);
     } catch (error) {
-      console.error("Error in getCurrentSession:", error);
-      res.status(500).json({
-        message: "Server error while fetching active session.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getActiveSession",
+        fallbackMessage: "Server error while fetching active session.",
       });
     }
   }
@@ -121,13 +128,12 @@ class SessionController {
   async getSessions(req, res) {
     try {
       const userId = req.user.id;
-      const sessions = await SessionService.sessions(userId);
-      res.status(200).json(sessions);
+      const result = await SessionService.sessions(userId, req.query || {});
+      res.status(200).json({ success: true, ...result });
     } catch (error) {
-      console.error("Error in getSessions:", error);
-      res.status(500).json({
-        message: "Server error while fetching sessions.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getSessions",
+        fallbackMessage: "Server error while fetching sessions.",
       });
     }
   }
@@ -139,11 +145,9 @@ class SessionController {
       const history = await SessionService.history(userId, { ...req.query, timezone });
       res.status(200).json({ success: true, ...history });
     } catch (error) {
-      console.error("Error in getHistory:", error);
-      res.status(500).json({
-        success: false,
-        message: "Server error while fetching session history.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getHistory",
+        fallbackMessage: "Server error while fetching session history.",
       });
     }
   }
@@ -152,44 +156,19 @@ class SessionController {
       const userId = req.user?.id;
       if (!userId) return res.status(404).json({ message: "user not found" });
 
-      const startOfToday = getStartOfDay();
-      const endOfToday = new Date(startOfToday);
-      endOfToday.setUTCDate(endOfToday.getUTCDate() + 1);
+      const timezone =
+        req.timezone ||
+        req.user?.timezone ||
+        req.user?.settings?.timezone ||
+        req.headers?.["x-timezone"] ||
+        null;
 
-      const todaysSessions = await sessionRepository.findUserSessionsInDateRange(
-        userId,
-        startOfToday,
-        endOfToday
-      );
-
-      let output = {
-        sessions: todaysSessions.length,
-        focus_blocks: 0,
-        longest_focus: 0,
-        distractions: [],
-      };
-
-      let maxDuration = 0;
-
-      for (let session of todaysSessions) {
-        const focusSessions = session.sessionSegments || [];
-        output.focus_blocks += focusSessions.length;
-        if (session.duration > maxDuration) maxDuration = session.duration;
-        if (session.sessionFeedback?.distractions && typeof session.sessionFeedback.distractions === "string") {
-          const trimmed = session.sessionFeedback.distractions.trim();
-          if (trimmed) {
-            output.distractions.push(trimmed);
-          }
-        }
-      }
-
-      output.longest_focus = maxDuration;
+      const output = await SessionService.getTodaysInsights(userId, { timezone });
       res.status(200).json({ insights: output });
     } catch (error) {
-      console.error(error);
-      res.status(500).json({
-        message: "Server error while generating Todays Insights.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getTodaysInsights",
+        fallbackMessage: "Server error while generating today's insights.",
       });
     }
   }
@@ -198,15 +177,23 @@ class SessionController {
     try {
       const userId = req.user?.id;
       if (!userId) return res.status(404).json({ message: "user not found" });
-      const allSessions = await sessionRepository.findUserSessions(userId);
-      const insights = await generateInsights(userId, allSessions);
-      const recentSessions = allSessions.map(transformSessionForDashboard);
+
+      const timezone =
+        req.timezone ||
+        req.user?.timezone ||
+        req.user?.settings?.timezone ||
+        req.headers?.["x-timezone"] ||
+        null;
+
+      const { insights, recentSessions } = await SessionService.getInsights(userId, {
+        timezone,
+        limit: req.query?.limit,
+      });
       res.status(200).json({ insights, recentSessions });
     } catch (error) {
-      console.error("Error in getInsights:", error);
-      res.status(500).json({
-        message: "Server error while generating insights.",
-        error: error.message,
+      sendSafeError(res, error, {
+        context: "SessionController.getInsights",
+        fallbackMessage: "Server error while generating insights.",
       });
     }
   }

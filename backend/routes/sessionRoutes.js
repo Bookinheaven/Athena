@@ -1,20 +1,39 @@
 import express from "express";
-import auth from '../middlewares/authMiddleware.js';
+import { appSessionAuth } from "../middlewares/sessionAuthMiddleware.js";
+import { appCsrfProtection } from "../middlewares/csrfMiddleware.js";
 import sessionController from "../controllers/sessionController.js";
-const router = express.Router();
 
-router.post("/", auth, sessionController.startSession);
-router.patch("/:id", auth, sessionController.updateSession);
-router.patch("/:id/progress", auth, sessionController.checkpointProgress);
-router.post("/:id/feedback", auth, sessionController.feedbackSession);
-router.post("/:id/task-outcome", auth, sessionController.recordTaskOutcome);
+const passThrough = (_req, _res, next) => next();
 
-router.get("/active", auth, sessionController.getActiveSession);
+export function createSessionRouter(limiters = {}) {
+  const router = express.Router();
+  const {
+    heavyLimiter = passThrough,
+    sessionExpensiveLimiter = passThrough,
+    sessionHeavyReadLimiter = passThrough,
+  } = limiters;
 
-router.get("/all", auth, sessionController.getSessions);
-router.get("/history", auth, sessionController.getHistory);
+  router.use(appSessionAuth, appCsrfProtection);
 
-router.get("/insights", auth, sessionController.getInsights);
-router.get("/today", auth, sessionController.getTodaysInsights);
+  // Expensive transactional creation (advisory-locked multi-table write) -> fail-closed
+  router.post("/", sessionExpensiveLimiter, sessionController.startSession);
 
-export default router;
+  // Interactive timer execution & outcome updates -> high-ceiling fail-open
+  router.patch("/:id", heavyLimiter, sessionController.updateSession);
+  router.patch("/:id/progress", heavyLimiter, sessionController.checkpointProgress);
+  router.post("/:id/feedback", heavyLimiter, sessionController.feedbackSession);
+  router.post("/:id/task-outcome", heavyLimiter, sessionController.recordTaskOutcome);
+  router.get("/active", heavyLimiter, sessionController.getActiveSession);
+
+  // Bounded N+1 history / range read routes -> fail-closed
+  router.get("/history", sessionExpensiveLimiter, sessionController.getHistory);
+  router.get("/today", sessionExpensiveLimiter, sessionController.getTodaysInsights);
+
+  // Unbounded full-history N+1 hydration & analytics -> strict fail-closed
+  router.get("/all", sessionHeavyReadLimiter, sessionController.getSessions);
+  router.get("/insights", sessionHeavyReadLimiter, sessionController.getInsights);
+
+  return router;
+}
+
+export default createSessionRouter();

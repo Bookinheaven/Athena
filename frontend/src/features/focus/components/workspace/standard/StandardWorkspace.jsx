@@ -3,6 +3,10 @@ import { FocusTaskCard } from "../../task/FocusTaskCard.jsx";
 import { FocusTimerDisplay } from "../FocusTimerDisplay.jsx";
 import { FocusControls } from "../FocusControls.jsx";
 import { MotivationalBanner } from "../../shared/MotivationalBanner.jsx";
+import {
+  resolveFocusTaskTitle,
+  getActivePauseReason,
+} from "../../../utils/sessionContext.js";
 
 export const StandardWorkspace = ({
   runtime,
@@ -16,7 +20,6 @@ export const StandardWorkspace = ({
   setSelectedDuration,
   showQuotes,
   setShowQuotes,
-  onDistractionToggle,
   onUpdateTodoTitle,
 }) => {
   const {
@@ -33,26 +36,26 @@ export const StandardWorkspace = ({
     state,
   } = runtime;
 
-  const { timeLeft, elapsed } = timerData;
-
   const totalFocusSegments = segments.filter((s) => s.type === "focus").length || 1;
   const completedFocusSegments = segments.filter((s) => s.type === "focus" && s.completedAt).length;
   const totalBreakSegments = segments.filter((s) => s.type === "break").length || 0;
   const completedBreakSegments = segments.filter((s) => s.type === "break" && s.completedAt).length;
 
-  const activeTaskTitle = useMemo(() => {
-    if (sessionTitle && sessionTitle !== "Untitled Work") {
-      return sessionTitle;
-    }
-    if (state.routineTitle && state.routineStepTitle) {
-      return `${state.routineTitle}: ${state.routineStepTitle}`;
-    }
-    if (state.taskIds?.length > 0) {
-      const task = todos?.find((t) => String(t.id || t._id) === String(state.taskIds[0]));
-      if (task?.title) return task.title;
-    }
-    return navContext?.title || sessionTitle || "Focus Session";
-  }, [sessionTitle, state.routineTitle, state.routineStepTitle, state.taskIds, todos, navContext?.title]);
+  const activeTaskTitle = useMemo(
+    () =>
+      resolveFocusTaskTitle({
+        runtimeState: state,
+        sessionTitle,
+        todos,
+        navContext,
+      }),
+    [sessionTitle, state, todos, navContext]
+  );
+
+  const activePauseReason = useMemo(
+    () => getActivePauseReason(state.pauseEvents, isPaused),
+    [state.pauseEvents, isPaused]
+  );
 
   const handleUpdateTitle = (newTitle) => {
     const trimmed = newTitle?.trim();
@@ -70,6 +73,7 @@ export const StandardWorkspace = ({
         taskTitle={activeTaskTitle}
         setTaskTitle={handleUpdateTitle}
         navContext={navContext}
+        runtimeState={state}
         isScheduled={state.isScheduled}
         scheduleBlock={state.scheduleBlockId}
         currentSegment={currentSegment}
@@ -82,13 +86,20 @@ export const StandardWorkspace = ({
       />
 
       <FocusTimerDisplay
-        timeLeft={isIdle && elapsed === 0 ? selectedDuration : timeLeft}
-        elapsed={elapsed}
+        runtime={runtime}
+        timeLeft={
+          timerData
+            ? isIdle && timerData.elapsed === 0
+              ? selectedDuration
+              : timerData.timeLeft
+            : undefined
+        }
+        elapsed={timerData?.elapsed}
         currentSegment={currentSegment}
         isIdle={isIdle}
         isRunning={isRunning}
         plannedDuration={selectedDuration}
-        onSelectDuration={(d) => setSelectedDuration(d)}
+        onSelectDuration={setSelectedDuration}
         totalFocusSegments={totalFocusSegments}
         completedFocusSegments={completedFocusSegments}
         totalBreakSegments={totalBreakSegments}
@@ -107,7 +118,8 @@ export const StandardWorkspace = ({
         onStop={handleStop}
         onReset={handleReset}
         onSkipBreak={() => commands.skipBreak()}
-        onSelectPauseReason={(reason) => onDistractionToggle(reason)}
+        activePauseReason={activePauseReason}
+        onSelectPauseReason={(reason) => commands.setPauseReason(reason)}
       />
 
       <MotivationalBanner

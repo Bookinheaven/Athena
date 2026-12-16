@@ -8,6 +8,9 @@ import {
   timestamp,
   pgEnum,
   index,
+  unique,
+  check,
+  foreignKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { users } from "./users.js";
@@ -36,6 +39,7 @@ export const tasks = pgTable(
     goalId: uuid("goal_id").references(() => goals.id, {
       onDelete: "set null",
     }),
+    parentTaskId: uuid("parent_task_id"),
     title: varchar("title", { length: 200 }).notNull(),
     description: text("description").notNull().default(""),
     status: taskStatusEnum("status").notNull().default("todo"),
@@ -43,6 +47,8 @@ export const tasks = pgTable(
     orderIndex: integer("order_index").notNull().default(0),
     dueDate: date("due_date"),
     plannedProductDate: date("planned_product_date"),
+    estimatedMinutes: integer("estimated_minutes"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
     tags: text("tags")
       .array()
       .notNull()
@@ -59,5 +65,23 @@ export const tasks = pgTable(
     index("idx_tasks_user_status").on(table.userId, table.status),
     index("idx_tasks_planned_date").on(table.userId, table.plannedProductDate),
     index("idx_tasks_goal_id").on(table.goalId),
+    index("idx_tasks_user_completed_at").on(table.userId, table.completedAt),
+    index("idx_tasks_user_parent_order")
+      .on(table.userId, table.parentTaskId, table.orderIndex)
+      .where(sql`parent_task_id IS NOT NULL`),
+    unique("uq_tasks_id_user").on(table.id, table.userId),
+    foreignKey({
+      name: "fk_tasks_parent_owner",
+      columns: [table.parentTaskId, table.userId],
+      foreignColumns: [table.id, table.userId],
+    }).onDelete("restrict"),
+    check(
+      "chk_tasks_no_self_parent",
+      sql`parent_task_id IS NULL OR parent_task_id <> id`
+    ),
+    check(
+      "chk_tasks_estimated_minutes_range",
+      sql`estimated_minutes IS NULL OR (estimated_minutes >= 1 AND estimated_minutes <= 1440)`
+    ),
   ]
 );

@@ -24,25 +24,52 @@ export default function GoalsView({
   onOpenCreateGoal,
   onOpenCreateTaskForGoal,
 }) {
+  const goalsById = useMemo(() => {
+    const map = new Map();
+    for (const g of goals) {
+      const id = g?._id || g?.id;
+      if (id) map.set(String(id), g);
+    }
+    return map;
+  }, [goals]);
+
   const selectedGoal = useMemo(() => {
     if (!selectedGoalId) return null;
-    return goals.find((g) => g._id === selectedGoalId) || null;
-  }, [goals, selectedGoalId]);
+    return goalsById.get(String(selectedGoalId)) || null;
+  }, [goalsById, selectedGoalId]);
 
   const goalTasks = useMemo(() => {
     if (!selectedGoalId) return [];
-    return tasks.filter((t) => t.goal === selectedGoalId);
+    const target = String(selectedGoalId);
+    return tasks.filter((t) => t.goal && String(t.goal) === target);
   }, [tasks, selectedGoalId]);
 
   const goalStats = useMemo(() => {
+    const countsByGoal = new Map();
+    for (const task of tasks) {
+      const gid = task.goal ? String(task.goal) : null;
+      if (!gid) continue;
+      let entry = countsByGoal.get(gid);
+      if (!entry) {
+        entry = { total: 0, completed: 0 };
+        countsByGoal.set(gid, entry);
+      }
+      entry.total += 1;
+      if (task.status === "completed") {
+        entry.completed += 1;
+      }
+    }
+
     const statsMap = {};
-    goals.forEach((g) => {
-      const gTasks = tasks.filter((t) => t.goal === g._id);
-      const completed = gTasks.filter((t) => t.status === "completed").length;
-      const total = gTasks.length;
+    for (const g of goals) {
+      const id = g?._id || g?.id;
+      if (!id) continue;
+      const counts = countsByGoal.get(String(id));
+      const total = counts?.total || 0;
+      const completed = counts?.completed || 0;
       const progress = total > 0 ? Math.round((completed / total) * 100) : 0;
-      statsMap[g._id] = { total, completed, progress };
-    });
+      statsMap[id] = { total, completed, progress };
+    }
     return statsMap;
   }, [goals, tasks]);
 

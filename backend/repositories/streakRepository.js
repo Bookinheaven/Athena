@@ -21,6 +21,7 @@ export function toDomainStreak(row) {
     dailyTargetMinutes: row.dailyTargetMinutes ?? 25,
     minTargetMinutes: row.minTargetMinutes ?? 20,
     maxTargetMinutes: row.maxTargetMinutes ?? 90,
+    adaptiveTargetEnabled: row.adaptiveTargetEnabled ?? true,
     lastTargetReason: row.lastTargetReason || "no_change",
     lastProcessedDate: row.lastProcessedDate,
     lastCountedDate: row.lastCountedDate,
@@ -30,10 +31,10 @@ export function toDomainStreak(row) {
 }
 
 class StreakRepository {
-  async findByUserId(userId) {
+  async findByUserId(userId, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return null;
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(streaks)
@@ -42,10 +43,10 @@ class StreakRepository {
     return toDomainStreak(rows[0]);
   }
 
-  async createForUser(userId, data = {}) {
+  async createForUser(userId, data = {}, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return null;
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .insert(streaks)
       .values({
@@ -59,6 +60,10 @@ class StreakRepository {
         dailyTargetMinutes: data.dailyTargetMinutes ?? 25,
         minTargetMinutes: data.minTargetMinutes ?? 20,
         maxTargetMinutes: data.maxTargetMinutes ?? 90,
+        adaptiveTargetEnabled:
+          typeof data.adaptiveTargetEnabled === "boolean"
+            ? data.adaptiveTargetEnabled
+            : true,
         lastTargetReason: data.lastTargetReason || "no_change",
         lastProcessedDate: data.lastProcessedDate || null,
         lastCountedDate: data.lastCountedDate || null,
@@ -69,13 +74,13 @@ class StreakRepository {
     if (rows.length > 0) {
       return toDomainStreak(rows[0]);
     }
-    return this.findByUserId(userId);
+    return this.findByUserId(userId, dbClient);
   }
 
-  async update(userId, data) {
+  async update(userId, data, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !data) return null;
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const fieldsToSet = {
       updatedAt: new Date(),
     };
@@ -89,6 +94,9 @@ class StreakRepository {
     if (data.dailyTargetMinutes !== undefined) fieldsToSet.dailyTargetMinutes = data.dailyTargetMinutes;
     if (data.minTargetMinutes !== undefined) fieldsToSet.minTargetMinutes = data.minTargetMinutes;
     if (data.maxTargetMinutes !== undefined) fieldsToSet.maxTargetMinutes = data.maxTargetMinutes;
+    if (typeof data.adaptiveTargetEnabled === "boolean") {
+      fieldsToSet.adaptiveTargetEnabled = data.adaptiveTargetEnabled;
+    }
     if (data.lastTargetReason !== undefined) fieldsToSet.lastTargetReason = data.lastTargetReason;
     if (data.lastProcessedDate !== undefined) fieldsToSet.lastProcessedDate = data.lastProcessedDate;
     if (data.lastCountedDate !== undefined) fieldsToSet.lastCountedDate = data.lastCountedDate;

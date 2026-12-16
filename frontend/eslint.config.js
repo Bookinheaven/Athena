@@ -8,6 +8,7 @@ export default defineConfig([
   globalIgnores(['dist']),
   {
     files: ['**/*.{js,jsx}'],
+    ignores: ['vite.config.{js,mjs}', '**/vite.config.{js,mjs}'],
     extends: [
       js.configs.recommended,
       reactHooks.configs['recommended-latest'],
@@ -25,6 +26,35 @@ export default defineConfig([
     rules: {
       'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]|motion|Icon|useMemo|user|useLocation', argsIgnorePattern: '^[A-Z_]|motion|Icon|useMemo|index|username|level|xp', caughtErrorsIgnorePattern: '^.*' }],
       'react-refresh/only-export-components': 'off',
+    },
+  },
+  {
+    files: ['vite.config.{js,mjs}', '**/vite.config.{js,mjs}'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: globals.node,
+    },
+  },
+  {
+    files: ['electron/**/*.cjs', '**/electron/**/*.cjs'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'commonjs',
+      globals: globals.node,
+    },
+  },
+  {
+    files: ['electron/preload.cjs', '**/electron/preload.cjs'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'commonjs',
+      globals: {
+        ...globals.node,
+        ...globals.browser,
+      },
     },
   },
 ])

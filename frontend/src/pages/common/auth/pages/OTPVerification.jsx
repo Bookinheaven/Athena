@@ -90,7 +90,13 @@ const OTPVerification = () => {
     setLoading(true);
     try {
       await verifyEmail(email, otpString);
-      navigate('/dashboard');
+      navigate('/login', {
+        replace: true,
+        state: {
+          email,
+          message: 'Email verified successfully! Please sign in to continue.',
+        },
+      });
     } catch (err) {
       setError(err.message || 'Verification failed. Please try again.');
     } finally {

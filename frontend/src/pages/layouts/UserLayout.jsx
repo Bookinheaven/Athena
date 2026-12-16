@@ -1,7 +1,7 @@
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@contexts/AuthContext";
 import { AppShell } from "@/components/layout";
-import { FocusProvider } from "@/features/focus";
+import { FocusProvider } from "@/features/focus/contexts/FocusContext.jsx";
 
 const UserLayout = () => {
   const location = useLocation();

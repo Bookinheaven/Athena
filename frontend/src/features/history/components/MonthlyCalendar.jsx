@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { getMonthGrid, formatMonthYear } from "../utils/dateUtils.js";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"];
  * Today (unselected): primary ring.
  * Other days with data: subtle tinted background.
  */
-export function MonthlyCalendar({
+export const MonthlyCalendar = React.memo(function MonthlyCalendar({
   year,
   month,
   selectedDate,
@@ -28,7 +28,7 @@ export function MonthlyCalendar({
   onNavigateMonth,
   onGoToToday,
 }) {
-  const gridCells = getMonthGrid(year, month);
+  const gridCells = useMemo(() => getMonthGrid(year, month), [year, month]);
 
   return (
     <div className="rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-xs overflow-hidden">
@@ -194,4 +194,4 @@ export function MonthlyCalendar({
       </div>
     </div>
   );
-}
+});

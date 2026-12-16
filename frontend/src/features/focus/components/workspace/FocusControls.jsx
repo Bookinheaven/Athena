@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Play,
   Pause,
@@ -6,7 +6,6 @@ import {
   StopCircle,
   SkipForward,
   Loader2,
-  Sparkles,
   Coffee,
 } from "lucide-react";
 
@@ -19,12 +18,17 @@ const PAUSE_REASONS = [
   { id: "Custom", icon: "✏️" },
 ];
 
+const PRESET_REASON_IDS = new Set(
+  PAUSE_REASONS.filter((r) => r.id !== "Custom").map((r) => r.id)
+);
+
 export const FocusControls = ({
   phase,
   isRunning,
   isPaused,
   isCompleting,
   currentSegment,
+  activePauseReason = null,
   onStart,
   onPause,
   onResume,
@@ -33,12 +37,38 @@ export const FocusControls = ({
   onSkipBreak,
   onSelectPauseReason,
 }) => {
-  const [activeReason, setActiveReason] = useState("Break");
+  const [isCustomOpen, setIsCustomOpen] = useState(false);
+  const [customReason, setCustomReason] = useState("");
   const isBreak = currentSegment?.type === "break";
+  const isBreakReady = isBreak && !isRunning && !isPaused && !isCompleting;
+
+  useEffect(() => {
+    if (!isPaused) {
+      setIsCustomOpen(false);
+      setCustomReason("");
+    }
+  }, [isPaused]);
+
+  const hasCustomSelectedReason = Boolean(
+    activePauseReason && !PRESET_REASON_IDS.has(activePauseReason)
+  );
 
   const handleReasonClick = (reasonId) => {
-    setActiveReason(reasonId);
+    if (reasonId === "Custom") {
+      setIsCustomOpen((open) => !open);
+      return;
+    }
+    setIsCustomOpen(false);
     onSelectPauseReason?.(reasonId);
+  };
+
+  const handleCustomSubmit = (e) => {
+    e?.preventDefault?.();
+    const trimmed = customReason.trim();
+    if (!trimmed) return;
+    onSelectPauseReason?.(trimmed);
+    setIsCustomOpen(false);
+    setCustomReason("");
   };
 
   return (
@@ -123,19 +153,32 @@ export const FocusControls = ({
         </button>
       </div>
 
+      {/* Transition / break ready cue */}
+      {isBreakReady && (
+        <p className="text-xs font-medium text-emerald-500 text-center">
+          Break ready — start when you are ready or skip to the next focus block.
+        </p>
+      )}
+
       {/* Pause reasons selector */}
       {isPaused && (
         <div className="w-full flex flex-col items-center gap-2 pt-2 animate-in fade-in slide-in-from-top-2 duration-300">
           <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-            Pause Reason
+            {activePauseReason
+              ? `Paused · ${activePauseReason}`
+              : "Paused · Select Pause Reason (Optional)"}
           </span>
           <div className="flex flex-wrap items-center justify-center gap-1.5">
             {PAUSE_REASONS.map((r) => {
-              const isSelected = activeReason === r.id;
+              const isSelected =
+                r.id === "Custom"
+                  ? isCustomOpen || hasCustomSelectedReason
+                  : activePauseReason === r.id;
               return (
                 <button
                   key={r.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => handleReasonClick(r.id)}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
                     isSelected
@@ -149,6 +192,34 @@ export const FocusControls = ({
               );
             })}
           </div>
+          {isCustomOpen && (
+            <form
+              onSubmit={handleCustomSubmit}
+              className="flex items-center gap-1.5 w-full max-w-xs pt-1"
+            >
+              <input
+                type="text"
+                value={customReason}
+                onChange={(e) => setCustomReason(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setIsCustomOpen(false);
+                  }
+                }}
+                placeholder="Reason for pausing..."
+                aria-label="Custom pause reason"
+                maxLength={100}
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-secondary/50 border border-border/60 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none focus:ring-1 focus:ring-primary"
+              />
+              <button
+                type="submit"
+                disabled={!customReason.trim()}
+                className="px-2.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold disabled:opacity-40"
+              >
+                Save
+              </button>
+            </form>
+          )}
         </div>
       )}
 

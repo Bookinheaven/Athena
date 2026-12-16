@@ -3,23 +3,17 @@ import { LogOut, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { useAuth } from "@contexts/AuthContext";
-import { useMultiAccount } from "@contexts/MultiAccountContext";
 import { useNavigate } from "react-router-dom";
 import { APP_CONFIG } from "@/config/branding";
 
-export const AccountActionsSection = ({ user }) => {
+export const AccountActionsSection = () => {
   const { logout } = useAuth();
-  const { clearAccountToken } = useMultiAccount();
   const navigate = useNavigate();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
 
   const handleLogout = async () => {
     try {
-      const userId = user?.id;
       await logout();
-      if (userId) {
-        clearAccountToken(userId);
-      }
       navigate("/login");
     } catch (err) {
       console.error("Logout error:", err);

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useAuth } from '../../../../contexts/AuthContext';
+import { APP_CONFIG } from '@/config/branding';
 
 const NAV_ITEMS = [
   { id: 'dashboard',      icon: Home,     label: 'Overview',   shortcut: '01' },
@@ -91,7 +92,7 @@ export function AdminSidebar({ sidebarOpen, setSidebarOpen, activeTab, setActive
             </div>
             <div className="min-w-0">
               <p className="truncate font-mono text-[12px] font-bold tracking-tight text-foreground">ADMIN</p>
-              <p className="truncate font-mono text-[8px] font-medium text-muted-foreground/60 uppercase tracking-widest">athena sys</p>
+              <p className="truncate font-mono text-[8px] font-medium text-muted-foreground/60 uppercase tracking-widest">{APP_CONFIG.shortName.toLowerCase()} sys</p>
             </div>
           </div>
         )}

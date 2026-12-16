@@ -1,6 +1,6 @@
 # Focus Runtime
 
-The Focus Runtime is the architectural core of Athena’s execution engine. It coordinates timer accuracy, state machine transitions, background synchronization, and crash recovery.
+The Focus Runtime is the architectural core of the platform's execution engine. It coordinates timer accuracy, state machine transitions, background synchronization, and crash recovery.
 
 ---
 
@@ -11,7 +11,7 @@ graph TD
     A[WallClockTimer - Pure JS] -->|Elapsed Time| B[Runtime State Machine - focusReducer.js]
     B -->|Declarative Effects| C[useFocusRuntime Hook]
     C -->|Serialized Requests| D[PersistenceQueue]
-    D -->|HTTP PATCH /session/:id| E[(MongoDB Session)]
+    D -->|HTTP PATCH /api/session/:id| E[(PostgreSQL sessions)]
     B -.->|RAF Tick Rendering| F[useFocusTimer / Display UI]
 ```
 

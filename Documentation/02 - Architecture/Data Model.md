@@ -1,195 +1,75 @@
 # Data Model
 
-Athena utilizes a relational database architecture on **PostgreSQL (15+)** managed through **Drizzle ORM** (`backend/db/schema/`). Every entity is strictly scoped to an individual user via foreign key relationships (`userId`), enforcing multi-tenant isolation.
+The platform uses **PostgreSQL 17** managed via **Drizzle ORM** (`backend/db/schema/*.js`) and versioned SQL migrations (`backend/db/migrations/0000`–`0005`). All 20 relational tables use UUID primary keys, strict foreign key cascades, and explicit `user_id` ownership scoping.
 
 ---
 
-## Entity Relationship Diagram
+## Core Entity Relationships
 
 ```mermaid
 erDiagram
-    users ||--o{ tasks : owns
-    users ||--o{ task_occurrences : tracks
-    users ||--o{ goals : creates
-    users ||--o{ schedule_blocks : schedules
-    users ||--o{ sessions : executes
-    users ||--o| streaks : maintains
-    users ||--o{ daily_stats : records
-    users ||--o{ notes : writes
+    USERS ||--o{ AUTH_SESSIONS : "has devices"
+    USERS ||--o{ GOALS : "owns"
+    USERS ||--o{ TASKS : "owns"
+    USERS ||--o{ ROUTINES : "defines"
+    USERS ||--o{ SESSIONS : "executes"
+    USERS ||--o{ DAILY_STATS : "accumulates"
+    USERS ||--|| STREAKS : "maintains"
+    USERS ||--o{ ADAPTIVE_RECOMMENDATIONS : "receives"
+    USERS ||--o{ ADAPTIVE_SHADOW_RECOMMENDATIONS : "logs shadow"
 
-    goals ||--o{ tasks : groups
-    goals ||--o{ notes : references
-    tasks ||--o{ task_occurrences : creates
-    tasks ||--o{ schedule_blocks : allocates
-    tasks ||--o{ session_tasks : focuses
-    tasks ||--o{ notes : links
+    GOALS ||--o{ TASKS : "groups"
+    GOALS ||--o{ ROUTINES : "groups"
+    GOALS ||--o{ NOTES : "links"
 
-    schedule_blocks ||--o| sessions : produces
-    sessions ||--o{ session_segments : contains
-    sessions ||--o{ session_pause_events : logs
-    sessions ||--o{ session_tasks : includes
-    sessions ||--o| session_feedback : evaluates
+    TASKS ||--o{ TASK_OCCURRENCES : "daily plans"
+    TASKS ||--o{ SCHEDULE_BLOCKS : "scheduled in"
+    TASKS ||--o{ SESSION_TASKS : "executed in"
+    TASKS ||--o{ NOTES : "links"
+
+    ROUTINES ||--o{ ROUTINE_STEPS : "contains"
+    ROUTINES ||--o{ ROUTINE_OCCURRENCES : "daily instances"
+    ROUTINE_OCCURRENCES ||--o{ ROUTINE_STEP_OCCURRENCES : "tracks steps"
+    ROUTINE_OCCURRENCES ||--o| SCHEDULE_BLOCKS : "scheduled in"
+
+    SESSIONS ||--o{ SESSION_TASKS : "links snapshots"
+    SESSIONS ||--o{ SESSION_SEGMENTS : "focus & break blocks"
+    SESSIONS ||--o{ SESSION_PAUSE_EVENTS : "pause telemetry"
+    SESSIONS ||--o| SESSION_FEEDBACK : "review"
 ```
 
 ---
 
-## 1. User (`backend/db/schema/users.js`)
+## Schema Catalogue (20 Tables)
 
-Primary account identity, preferences, and session defaults.
+### 1. Identity & Device Sessions
+- **`users` (`users.js`)**: `id`, `username`, `username_lower`, `email`, `password_hash`, `account_type` (`user`/`admin`), `full_name`, `is_email_verified`, `is_active`, `auth_version`, `last_login_at`, `theme`, `timezone` (IANA string), and Pomodoro defaults (`break_duration_seconds`, `auto_start_breaks`, `breaks_number`, `sound_enabled`, `skip_breaks`, `confirm_reset`, `sound_on_transition`).
+- **`auth_sessions` (`authSessions.js`)**: Durable device/session registry (`user_id`, `device_group_id`, `client_type` [`web` | `electron`], `device_label`, `remember_me`, `idle_ttl_seconds`, `last_active_at`, `expires_at`, `revoked_at`, `revoke_reason`). Active tokens live in Redis; this table never stores raw tokens or token hashes.
 
-| Column | Type | Constraints / Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key, `defaultRandom()` | User identifier. |
-| `username` | VARCHAR(20) | Not Null, Unique | User handle. |
-| `username_lower` | VARCHAR(20) | Not Null, Unique | Case-insensitive lookup. |
-| `email` | VARCHAR(255) | Not Null, Unique | Login email. |
-| `password_hash` | VARCHAR(255) | Not Null | Bcrypt hash. |
-| `account_type` | VARCHAR(20) | Default: `"user"` | Role: `"user"`, `"admin"`. |
-| `full_name` | VARCHAR(50) | Not Null | Display name. |
-| `is_email_verified` | BOOLEAN | Default: `false` | Verification state. |
-| `is_active` | BOOLEAN | Default: `true` | Account active state. |
-| `theme` | VARCHAR(20) | Default: `"dark"` | Active workspace theme ID. |
-| `timezone` | VARCHAR(50) | Default: `"UTC"` | User local timezone (IANA). |
-| `break_duration_seconds` | INTEGER | Default: `300` | Default short break length. |
-| `auto_start_breaks` | BOOLEAN | Default: `true` | Auto transition to break. |
-| `breaks_number` | INTEGER | Default: `4` | Segments before long break. |
-| `sound_enabled` | BOOLEAN | Default: `false` | Audio notifications. |
-| `created_at` | TIMESTAMPTZ | Default: `now()` | Registration timestamp. |
-| `updated_at` | TIMESTAMPTZ | Default: `now()` | Last profile update. |
+### 2. Goals, Tasks, Occurrences & Notes
+- **`goals` (`goals.js`)**: `id`, `user_id`, `title`, `description`, `status` (`goal_status`), `progress` (`0–100` check), `color`, `start_date`, `due_date`.
+- **`tasks` (`tasks.js`)**: `id`, `user_id`, `goal_id`, `title`, `description`, `status` (`task_status`), `priority` (`task_priority`), `order_index`, `due_date`, `planned_product_date`, `tags`.
+- **`task_occurrences` (`taskOccurrences.js`)**: Per-day execution commitment (`user_id`, `task_id`, `product_date`, `outcome` [`occurrence_outcome`], `rescheduled_to_date`, `completed_at`, `notes`, `snapshot_title`, `snapshot_priority`), unique on `(user_id, task_id, product_date)`.
+- **`notes` (`notes.js`)**: `id`, `user_id`, `goal_id`, `task_id`, `title`, `content`, `is_pinned`, `tags`.
 
----
+### 3. Recurring Routines (`routines*`)
+- **`routines` (`routines.js`)**: `id`, `user_id`, `goal_id`, `title`, `description`, `status` (`routine_status`), `recurrence_type` (`routine_recurrence_type`), `recurrence_days`, `start_product_date`, `estimated_minutes`, `target_time`.
+- **`routine_steps` (`routineSteps.js`)**: Ordered template steps (`routine_id`, `title`, `sort_order`, `estimated_minutes`).
+- **`routine_occurrences` (`routineOccurrences.js`)**: Daily materialized routine instance (`user_id`, `routine_id`, `product_date`, `status` [`routine_occurrence_status`], `completed_at`, `total_steps`, `completed_steps`, `snapshot_title`, `snapshot_goal_id`), unique on `(user_id, routine_id, product_date)`.
+- **`routine_step_occurrences` (`routineStepOccurrences.js`)**: Step progress rows (`occurrence_id`, `step_id`, `title`, `sort_order`, `status`, `completed_at`), unique on `(occurrence_id, sort_order)`.
 
-## 2. Tasks & Occurrences (`backend/db/schema/tasks.js` & `taskOccurrences.js`)
+### 4. Schedule Blocks
+- **`schedule_blocks` (`scheduleBlocks.js`)**: Time-blocked calendar slots (`user_id`, `task_id`, `routine_occurrence_id`, `product_date`, `start_time`, `end_time`, `duration_minutes`, `status` [`schedule_block_status`], `session_id`). Enforces check constraints for valid time order, duration minimum, and single target (`task_id` XOR `routine_occurrence_id` or standalone).
 
-Canonical work definitions and date-specific planned occurrences.
+### 5. Focus Sessions & Telemetry (`sessions*`)
+- **`sessions` (`sessions.js`)**: Core Pomodoro/execution entity (`client_session_id`, `user_id`, `schedule_block_id`, `routine_occurrence_id`, `routine_step_occurrence_id`, `title`, `session_type` [`session_type`], `status` [`session_status`: `active`/`completed`/`abandoned`], `completion_type` [`session_completion_type`], `session_task_outcome`, `started_at`, `ended_at`, `checkpoint_revision`, `planned_duration_seconds`, `duration_seconds`, `total_focus_minutes`, `total_break_minutes`, `pause_count`, `total_pause_duration_seconds`, `focus_segments_completed`, `break_segments_completed`, `interruptions`, plus schedule snapshot columns). Enforces unique `(user_id, client_session_id)` and partial unique index `uq_sessions_one_active_per_user`.
+- **`session_tasks` (`sessionTasks.js`)**: Ordered task links (`session_id`, `task_id`, `sort_order`, `snapshot_title`, `snapshot_priority`).
+- **`session_segments` (`sessionSegments.js`)**: Individual focus/break segments (`session_id`, `segment_index`, `type` [`segment_type`: `focus` | `break`], `duration_seconds`, `total_duration_seconds`, `started_at`, `completed_at`).
+- **`session_pause_events` (`sessionPauseEvents.js`)**: Pause records (`session_id`, `client_pause_id`, `start_time`, `end_time`, `duration_seconds`, `reason`).
+- **`session_feedback` (`sessionFeedback.js`)**: Reflection data (`session_id`, `mood_rating` `1–5`, `focus_rating` `1–5`, `distractions_notes`, `submitted_at`).
 
-### `tasks`
-| Column | Type | Constraints / Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key, `defaultRandom()` | Task identifier. |
-| `user_id` | UUID | Not Null, FK → `users(id)` ON CASCADE | Owning user. |
-| `goal_id` | UUID | FK → `goals(id)` ON SET NULL | Strategic goal container. |
-| `title` | VARCHAR(200) | Not Null | Task description. |
-| `description` | TEXT | Default: `""` | Detailed specifications. |
-| `status` | ENUM | `"todo"`, `"in-progress"`, `"completed"`, `"cancelled"` | Lifecycle status. |
-| `priority` | ENUM | `"low"`, `"medium"`, `"high"` | Triage priority. |
-| `estimated_duration` | INTEGER | Optional (minutes) | Planned duration. |
-| `actual_duration` | INTEGER | Default: `0` (minutes) | Accumulated focus time. |
-| `order` | INTEGER | Default: `0` | Manual sort position. |
-
-### `task_occurrences`
-| Column | Type | Constraints / Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key, `defaultRandom()` | Occurrence identifier. |
-| `user_id` | UUID | Not Null, FK → `users(id)` | Owning user. |
-| `task_id` | UUID | Not Null, FK → `tasks(id)` | Canonical parent task. |
-| `product_date` | DATE | Not Null | Calendar execution date (`YYYY-MM-DD`). |
-| `status` | ENUM | `"todo"`, `"in-progress"`, `"completed"`, `"cancelled"` | Status on this date. |
-| `snapshot_task_title` | VARCHAR(200) | Not Null | Immutable snapshot of task title. |
-| `snapshot_priority` | ENUM | `"low"`, `"medium"`, `"high"` | Immutable snapshot of priority. |
-
----
-
-## 3. Focus Sessions & Telemetry (`backend/db/schema/sessions.js`)
-
-Authoritative deep work execution telemetry.
-
-### `sessions`
-| Column | Type | Constraints / Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key, `defaultRandom()` | Session identifier. |
-| `client_session_id` | VARCHAR(64) | Not Null, Indexed | Client UUID for drift-free sync. |
-| `user_id` | UUID | Not Null, FK → `users(id)` | Owning user. |
-| `schedule_block_id` | UUID | FK → `schedule_blocks(id)` | Linked calendar block. |
-| `title` | VARCHAR(200) | Not Null | Session headline. |
-| `session_type` | ENUM | `"task"`, `"quick"` | Trigger mode. |
-| `status` | ENUM | `"active"`, `"completed"` | Execution state. |
-| `completion_type` | ENUM | `"completed"`, `"skipped"`, `"abandoned"` | Termination outcome. |
-| `started_at` | TIMESTAMPTZ | Not Null | Start timestamp. |
-| `ended_at` | TIMESTAMPTZ | Optional | End timestamp. |
-| `total_duration_seconds`| INTEGER | Default: `0` | Total elapsed duration. |
-| `focus_duration_seconds`| INTEGER | Default: `0` | Pure focus duration (excl. breaks/pauses). |
-| `break_duration_seconds`| INTEGER | Default: `0` | Break duration. |
-| `pause_count` | INTEGER | Default: `0` | Total pause interruptions. |
-| `snapshot_schedule_date`| DATE | Optional | Scheduled date binding. |
-
-### Child Telemetry Tables:
-* **`session_segments`:** Records sequential work/break intervals (`segment_index`, `type`, `duration_seconds`, `started_at`, `completed_at`).
-* **`session_pause_events`:** Audit log of interruptions (`started_at`, `resumed_at`, `duration_seconds`, `reason`).
-* **`session_tasks`:** Tasks attached to the active session with contextual notes.
-* **`session_feedback`:** Post-session reflections (`mood_rating` 1-5, `focus_rating` 1-5, `distractions_notes`).
-
----
-
-## 4. Schedule Blocks (`backend/db/schema/scheduleBlocks.js`)
-
-Time-blocked intervals on the Planner timeline.
-
-| Column | Type | Constraints / Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key, `defaultRandom()` | Block identifier. |
-| `user_id` | UUID | Not Null, FK → `users(id)` | Owning user. |
-| `task_id` | UUID | FK → `tasks(id)` | Linked task. |
-| `date` | DATE | Not Null | Calendar execution date. |
-| `start_time` | VARCHAR(10) | Not Null | Interval start (`"14:00"`). |
-| `end_time` | VARCHAR(10) | Not Null | Interval end (`"14:45"`). |
-| `duration_minutes` | INTEGER | Not Null, Min: `1` | Length in minutes. |
-| `completed` | BOOLEAN | Default: `false` | Execution flag. |
-| `session_id` | UUID | FK → `sessions(id)` | Linked focus session. |
-
----
-
-## 5. Streaks & Daily Stats (`backend/db/schema/streaks.js` & `dailyStats.js`)
-
-Consistency tracking, freeze balances, and rolling performance.
-
-### `streaks`
-| Column | Type | Constraints / Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key, `defaultRandom()` | Streak record. |
-| `user_id` | UUID | Not Null, Unique, FK → `users(id)` | Owning user. |
-| `current_streak` | INTEGER | Default: `0` | Current active streak count. |
-| `longest_streak` | INTEGER | Default: `0` | All-time highest streak count. |
-| `last_active_date` | DATE | Optional | Last qualifying work day. |
-| `freezes_remaining` | INTEGER | Default: `2` | Available freeze credits. |
-| `freezes_used` | INTEGER | Default: `0` | Total consumed freezes. |
-
-### `daily_stats`
-| Column | Type | Constraints / Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key, `defaultRandom()` | Daily aggregation record. |
-| `user_id` | UUID | Not Null, FK → `users(id)` | Owning user. |
-| `date` | DATE | Not Null | Product calendar date. |
-| `total_focus_minutes`| INTEGER | Default: `0` | Total focus time in minutes. |
-| `total_break_minutes`| INTEGER | Default: `0` | Total break time in minutes. |
-| `sessions_completed`| INTEGER | Default: `0` | Number of completed sessions. |
-| `target_minutes` | INTEGER | Default: `25` | Target in effect for this day. |
-| `met_target` | BOOLEAN | Default: `false` | Target achievement status. |
-| `status` | VARCHAR(20) | Default: `"active"` | Day status. |
-
----
-
-## 6. Goals & Notes (`backend/db/schema/goals.js` & `notes.js`)
-
-Milestone containers and rich-text documentation.
-
-### `goals`
-| Column | Type | Constraints / Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key, `defaultRandom()` | Goal identifier. |
-| `user_id` | UUID | Not Null, FK → `users(id)` | Owning user. |
-| `title` | VARCHAR(100) | Not Null | Milestone headline. |
-| `description` | TEXT | Default: `""` | Milestone objectives. |
-| `color` | VARCHAR(20) | Default: `"#6366f1"` | Hex color badge. |
-| `target_date` | DATE | Optional | Target completion date. |
-| `status` | VARCHAR(20) | Default: `"active"` | `"active"`, `"completed"`, `"archived"`. |
-
-### `notes`
-| Column | Type | Constraints / Attributes | Description |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key, `defaultRandom()` | Note identifier. |
-| `user_id` | UUID | Not Null, FK → `users(id)` | Owning user. |
-| `title` | VARCHAR(200) | Not Null, Default: `""` | Note headline. |
-| `content` | JSONB / TEXT | Not Null | Tiptap rich-text document. |
-| `task_id` | UUID | FK → `tasks(id)` | Contextual task binding. |
-| `goal_id` | UUID | FK → `goals(id)` | Strategic goal binding. |
+### 6. Streaks, Daily Summaries & Adaptive Telemetry
+- **`daily_stats` (`dailyStats.js`)**: Materialized daily summary (`user_id`, `product_date`, `focus_minutes`, `session_count`, `total_planned`, `effective_planned`, `tasks_completed`, `tasks_partially_completed`, `tasks_rescheduled`, `tasks_missed`, `tasks_cancelled`, `daily_target_minutes`, `completion_rate`, `state` [`daily_state`], `result_type` [`daily_result_type`], `streak_count`, `used_freeze`), unique on `(user_id, product_date)`.
+- **`streaks` (`streaks.js`)**: Per-user habit state (`user_id`, `current_streak`, `longest_streak`, `last_active_date`, `freeze_balance`, `total_freezes_used`, `max_freeze_balance`, `daily_target_minutes`, `min_target_minutes`, `max_target_minutes`, `adaptive_target_enabled`, `last_target_reason`, `last_processed_date`, `last_counted_date`).
+- **`adaptive_recommendations` (`adaptiveRecommendations.js`)**: Lifecycle log for production target suggestions (`user_id`, `product_date`, `algorithm_key`, `algorithm_version`, `status` [`generated` | `presented` | `accepted` | `dismissed` | `reverted` | `expired` | `auto_applied`], `direction`, `reason_code`, `previous_target_minutes`, `proposed_target_minutes`, `applied_target_minutes`, `confidence`, `context_snapshot` JSONB, `presentation_count`, `presented_at`, `decision_at`, `decision_source`, `expires_at`).
+- **`adaptive_shadow_recommendations` (`adaptiveRecommendations.js`)**: Zero-UI shadow candidate log (`baseline_recommendation_id`, `user_id`, `product_date`, `algorithm_key`, `algorithm_version`, `action_code`, `direction`, `previous_target_minutes`, `proposed_target_minutes`, `reason_code`, `was_eligible`, `context_snapshot` JSONB), unique on `(user_id, product_date, algorithm_key, algorithm_version)` for database-backed idempotency across concurrent requests.

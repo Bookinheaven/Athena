@@ -1,12 +1,12 @@
 # Roadmap
 
-This document outlines development milestones across Athena, categorized into completed architecture, active stabilization, and future development phases.
+This document outlines development milestones across the platform, categorized into completed architecture, active stabilization, and future development phases.
 
 ---
 
 ## Phase 1: DONE (Implemented & Verified)
 
-- [x] **Authentication Foundation:** Stateless JWT in HTTP-only cookies, registration, OTP email verification, password reset.
+- [x] **Authentication Foundation:** Opaque Redis-backed session cookies & Electron Bearer auth, CSRF protection, registration, OTP email verification, password reset.
 - [x] **Backend Security Hardening:** Strict multi-tenant isolation (`userId` enforcement), mass-assignment protection on profile updates.
 - [x] **Today V2:** Command center layout, Next Action derivation, planned work filtering, daily target progress ring.
 - [x] **Planner V2:** Date allocation, backlog inbox triage, Kanban task grouping, duration modal trigger.
@@ -20,10 +20,11 @@ This document outlines development milestones across Athena, categorized into co
   - Corrected 45-minute continuous focus segment partitioning.
 - [x] **Relational Database Migration:** Migrated database to PostgreSQL with Drizzle ORM schemas and strictly scoped repositories.
 - [x] **History V2 System:** Monday-first calendar grid, deterministic product date resolution, day state outcome evaluation, inline session telemetry, and task occurrence audit.
-- [x] **Adaptive Intelligence Engines:**
-  - `targetEngine.js` & `targetService.js`: 7-day rolling performance analysis with dynamic +5m / -5m target adjustments and freeze preservation.
-  - `capacityEngine.js`: Rolling median workload capacity calculation and 130% overload threshold warning.
-  - Developer Data Generation & Audit suite with 100% test validation.
+- [x] **Adaptive Intelligence & Shadow Telemetry:**
+  - `targetEngine.js` & `shadowTargetEngine.js`: 7-day rolling performance analysis with bounded `±5m` target recommendations, cooldown backoff, and idempotent shadow candidate logging (`adaptive_recommendations`, `adaptive_shadow_recommendations`).
+  - `capacityEngine.js`: 14-day rolling median workload capacity calculation and 130% overload threshold warning.
+  - `taskFrictionEngine.js`: Repeated deferral detection (`>= 3` reschedules with `< 10m` focus).
+  - Developer Data Generation & Audit suite with deterministic validation.
 - [x] **Workspace Theme Engine (14 Themes):** Standard and Pro theme collections, zero-FOUC instant styling, adaptive previews, and user-scoped persistence.
 
 ---

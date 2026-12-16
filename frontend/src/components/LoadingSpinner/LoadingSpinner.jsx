@@ -6,16 +6,20 @@ const LoadingSpinner = ({ size = 'medium', text = 'Loading...' }) => {
   };
 
   return (
-    <div className="flex flex-col items-center justify-center p-1">
-      <div className={`${sizeClasses[size]} animate-spin rounded-full border-2 border-t-transparent mb-4`}
-        style={{
-          borderColor: 'var(--color-border-secondary)',
-          borderTopColor: 'var(--color-button-primary)'
-        }}>
-      </div>
-      <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-        {text}
-      </p>
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex flex-col items-center justify-center p-1"
+    >
+      <div
+        aria-hidden="true"
+        className={`${sizeClasses[size] || sizeClasses.medium} animate-spin rounded-full border-2 border-border border-t-primary mb-4`}
+      />
+      {text && (
+        <p className="text-sm text-muted-foreground">
+          {text}
+        </p>
+      )}
     </div>
   );
 };

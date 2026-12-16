@@ -12,18 +12,21 @@
  * @param {number} totalFocusDuration  – Total planned session seconds
  * @param {number} breakDuration       – Break length in seconds
  * @param {number} maxBreaks           – Maximum number of breaks
+ * @param {object} [options]
+ * @param {boolean} [options.skipBreaks=false] – When true, omit all break segments
  * @returns {Segment[]}
  */
-export function createSegments(totalFocusDuration, breakDuration, maxBreaks) {
+export function createSegments(totalFocusDuration, breakDuration, maxBreaks, options = {}) {
   const MIN_FOCUS_SEGMENT = 25 * 60; // 25 minutes minimum per focus block
+  const effectiveMaxBreaks = options?.skipBreaks ? 0 : Math.max(0, maxBreaks ?? 0);
 
   // To fit k breaks, we need at least (k + 1) focus segments of MIN_FOCUS_SEGMENT:
   // (k + 1) * MIN_FOCUS_SEGMENT + k * breakDuration <= totalFocusDuration
   const possibleBreaks =
-    totalFocusDuration < MIN_FOCUS_SEGMENT * 2 + breakDuration
+    effectiveMaxBreaks === 0 || totalFocusDuration < MIN_FOCUS_SEGMENT * 2 + breakDuration
       ? 0
       : Math.min(
-          maxBreaks,
+          effectiveMaxBreaks,
           Math.floor((totalFocusDuration - MIN_FOCUS_SEGMENT) / (MIN_FOCUS_SEGMENT + breakDuration)),
         );
 

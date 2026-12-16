@@ -1,8 +1,12 @@
+import { getDrizzleDb, closePgPool } from "../db/index.js";
 import { userRepository } from "../repositories/userRepository.js";
-import { closePgPool } from "../db/index.js";
+import { authSessionRepository } from "../repositories/authSessionRepository.js";
+import { sessionStore } from "../infrastructure/redis/sessionStore.js";
+import { closeRedisClient } from "../infrastructure/redis/redisClient.js";
 
 /**
  * Shared CLI utility function to promote or demote a user's role.
+ * Increments users.auth_version atomically and revokes active sessions.
  *
  * @param {"admin" | "user"} targetRole
  * @param {string} commandName
@@ -26,8 +30,23 @@ export async function setUserRole(targetRole, commandName) {
       return;
     }
 
-    const updatedUser = await userRepository.update(existingUser.id, {
-      accountType: targetRole,
+    const db = getDrizzleDb();
+    const updatedUser = await db.transaction(async (tx) => {
+      const updated = await userRepository.update(
+        existingUser.id,
+        {
+          accountType: targetRole,
+          incrementAuthVersion: true,
+        },
+        tx
+      );
+      await authSessionRepository.markAllRevokedForUser(
+        existingUser.id,
+        "role_change",
+        {},
+        tx
+      );
+      return updated;
     });
 
     if (!updatedUser) {
@@ -36,19 +55,28 @@ export async function setUserRole(targetRole, commandName) {
       return;
     }
 
+    await sessionStore.revokeAllForUser(existingUser.id).catch((err) => {
+      console.warn(
+        "[manageUserRole] Warning: Redis cleanup skipped/failed (authVersion already incremented):",
+        err?.message
+      );
+    });
+
     if (targetRole === "admin") {
       console.log("Admin access granted.\n");
     } else {
       console.log("Admin access removed.\n");
     }
 
-    console.log(`Email: ${updatedUser.email}`);
-    console.log(`ID:    ${updatedUser.id}`);
-    console.log(`Type:  ${updatedUser.type}`);
+    console.log(`Email:       ${updatedUser.email}`);
+    console.log(`ID:          ${updatedUser.id}`);
+    console.log(`Type:        ${updatedUser.type}`);
+    console.log(`AuthVersion: ${updatedUser.authVersion}`);
   } catch (error) {
     console.error(`Failed to execute ${commandName}:`, error.message);
     process.exitCode = 1;
   } finally {
+    await closeRedisClient().catch(() => null);
     await closePgPool();
   }
 }

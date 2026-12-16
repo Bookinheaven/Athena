@@ -27,17 +27,23 @@ import { PLACEHOLDERS } from "@/constants/placeholders.js";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
+import { buildNoteSearchIndex } from "@/utils/noteTextUtils.js";
 
 const MenuBar = ({ editor }) => {
   if (!editor) return null;
 
-  const Button = ({ onClick, disabled, isActive, children }) => (
+  const Button = ({ onClick, disabled, isActive, title, children }) => (
     <button
+      type="button"
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       disabled={disabled}
-      className={`p-1.5 rounded-full transition-all duration-200 ${isActive
-        ? "bg-primary/20 text-primary shadow-xs"
-        : "text-muted-foreground hover:bg-primary/10 hover:text-foreground"
+      title={title}
+      aria-label={title}
+      aria-pressed={Boolean(isActive)}
+      className={`p-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${isActive
+        ? "bg-primary/15 text-primary"
+        : "text-muted-foreground hover:bg-secondary hover:text-foreground"
         }`}
     >
       {children}
@@ -45,51 +51,76 @@ const MenuBar = ({ editor }) => {
   );
 
   return (
-    <div className="flex items-center gap-1 p-1 bg-secondary/50 border border-border rounded-full mb-4 w-fit shrink-0 shadow-xs">
+    <div
+      role="toolbar"
+      aria-label="Focus note formatting"
+      className="flex flex-wrap items-center gap-0.5 p-1 bg-secondary/40 border border-border rounded-xl mb-3 w-fit shrink-0"
+    >
       <Button
         onClick={() => editor.chain().focus().toggleBold().run()}
         disabled={!editor.can().chain().focus().toggleBold().run()}
         isActive={editor.isActive("bold")}
+        title="Bold"
       >
-        <Bold size={16} strokeWidth={2.5} />
+        <Bold size={15} strokeWidth={2.25} />
       </Button>
       <Button
         onClick={() => editor.chain().focus().toggleItalic().run()}
         disabled={!editor.can().chain().focus().toggleItalic().run()}
         isActive={editor.isActive("italic")}
+        title="Italic"
       >
-        <Italic size={16} strokeWidth={2.5} />
+        <Italic size={15} strokeWidth={2.25} />
       </Button>
       <Button
         onClick={() => editor.chain().focus().toggleStrike().run()}
         disabled={!editor.can().chain().focus().toggleStrike().run()}
         isActive={editor.isActive("strike")}
+        title="Strikethrough"
       >
-        <Strikethrough size={16} strokeWidth={2.5} />
+        <Strikethrough size={15} strokeWidth={2.25} />
       </Button>
-      <div className="w-px h-5 bg-border-secondary mx-1" />
+      <div className="w-px h-4 bg-border mx-1" />
       <Button
         onClick={() => editor.chain().focus().toggleBulletList().run()}
         isActive={editor.isActive("bulletList")}
+        title="Bullet list"
       >
-        <List size={16} strokeWidth={2.5} />
+        <List size={15} strokeWidth={2.25} />
       </Button>
       <Button
         onClick={() => editor.chain().focus().toggleOrderedList().run()}
         isActive={editor.isActive("orderedList")}
+        title="Numbered list"
       >
-        <ListOrdered size={16} strokeWidth={2.5} />
+        <ListOrdered size={15} strokeWidth={2.25} />
       </Button>
-      <div className="w-px h-5 bg-border-secondary mx-1" />
+      <div className="w-px h-4 bg-border mx-1" />
       <Button
         onClick={() => editor.chain().focus().toggleBlockquote().run()}
         isActive={editor.isActive("blockquote")}
+        title="Quote"
       >
-        <Quote size={16} strokeWidth={2.5} />
+        <Quote size={15} strokeWidth={2.25} />
       </Button>
     </div>
   );
 };
+
+export function shouldSyncNoteField({
+  noteId,
+  lastSyncedNoteId,
+  hasPendingLocalChange,
+  hasInFlightSave,
+  isFocused = false,
+  incomingValue,
+  currentLocalValue,
+}) {
+  if (!noteId) return false;
+  if (noteId !== lastSyncedNoteId) return true;
+  if (hasPendingLocalChange || hasInFlightSave || isFocused) return false;
+  return incomingValue !== currentLocalValue;
+}
 
 export const Notes = ({
   show = true,
@@ -111,8 +142,17 @@ export const Notes = ({
   const [localTitle, setLocalTitle] = useState("");
 
   const pendingChangesRef = useRef({ id: null, title: undefined, content: undefined });
+  const inFlightSavesRef = useRef(new Map());
   const previousEditingId = useRef(editingId);
   const notesRef = useRef(notes);
+  const editingIdRef = useRef(editingId);
+  const localTitleRef = useRef(localTitle);
+  const lastSyncedTitleNoteIdRef = useRef(null);
+  const lastSyncedContentNoteIdRef = useRef(null);
+  const suppressEditorSyncRef = useRef(false);
+
+  editingIdRef.current = editingId;
+  localTitleRef.current = localTitle;
 
   useEffect(() => {
     notesRef.current = notes;
@@ -138,9 +178,22 @@ export const Notes = ({
     if (Object.keys(payload).length > 0) {
       const targetId = pending.id;
       pendingChangesRef.current = { id: null, title: undefined, content: undefined };
-      updateNote(targetId, payload);
+      const currentCount = inFlightSavesRef.current.get(targetId) || 0;
+      inFlightSavesRef.current.set(targetId, currentCount + 1);
+
+      Promise.resolve(updateNote(targetId, payload)).finally(() => {
+        const nextCount = (inFlightSavesRef.current.get(targetId) || 1) - 1;
+        if (nextCount <= 0) {
+          inFlightSavesRef.current.delete(targetId);
+        } else {
+          inFlightSavesRef.current.set(targetId, nextCount);
+        }
+      });
     }
   }, [updateNote]);
+
+  const flushPendingSaveRef = useRef(flushPendingSave);
+  flushPendingSaveRef.current = flushPendingSave;
 
   // Flush pending changes before editingId changes
   useEffect(() => {
@@ -180,7 +233,7 @@ export const Notes = ({
         const isEmpty =
           (!prevNote.title || !prevNote.title.trim()) &&
           (!prevNote.content || prevNote.content === "<p></p>") &&
-          !localTitle.trim() &&
+          !localTitleRef.current.trim() &&
           !hasPendingTitle &&
           !hasPendingContent;
 
@@ -192,9 +245,11 @@ export const Notes = ({
     }
 
     previousEditingId.current = editingId;
-  }, [editingId, deleteNote, localTitle]);
+  }, [editingId, deleteNote]);
 
-  const allAvailableTasks = useMemo(() => {
+  const notesIndexCacheRef = useRef(new Map());
+
+  const { allAvailableTasks, availableTasksById } = useMemo(() => {
     const map = new Map();
     // 1. Tasks from tasks prop (hydrated by useFocusTasks)
     (tasks || []).forEach((t) => {
@@ -235,12 +290,20 @@ export const Notes = ({
         }
       }
     });
-    return Array.from(map.values());
+    return {
+      allAvailableTasks: Array.from(map.values()),
+      availableTasksById: map,
+    };
   }, [tasks, todos, notes]);
 
+  const noteSearchIndex = useMemo(
+    () => buildNoteSearchIndex(notes, notesIndexCacheRef),
+    [notes]
+  );
+
   const selectedTask = useMemo(
-    () => allAvailableTasks.find((t) => String(t.id) === String(selectedTaskId)),
-    [selectedTaskId, allAvailableTasks],
+    () => (selectedTaskId ? availableTasksById.get(String(selectedTaskId)) : undefined),
+    [selectedTaskId, availableTasksById]
   );
 
   const filteredNotes = useMemo(() => {
@@ -253,23 +316,31 @@ export const Notes = ({
         return !raw;
       });
     } else {
+      const targetId = String(selectedTaskId);
       baseNotes = notes.filter((n) => {
         const raw = n.taskId || (typeof n.task === "object" ? n.task?._id : n.task);
-        return String(raw) === String(selectedTaskId);
+        return String(raw) === targetId;
       });
     }
 
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      return baseNotes.filter(n =>
-        n.title?.toLowerCase().includes(query) ||
-        n.content?.toLowerCase().includes(query)
-      );
+    const trimmed = searchQuery.trim();
+    if (trimmed) {
+      const query = trimmed.toLowerCase();
+      return baseNotes.filter((n) => {
+        const indexed = noteSearchIndex.get(String(n._id || n.id));
+        if (indexed) {
+          return indexed.titleLower.includes(query) || indexed.searchLower.includes(query);
+        }
+        return Boolean(n.title?.toLowerCase().includes(query));
+      });
     }
     return baseNotes;
-  }, [notes, selectedTaskId, searchQuery]);
+  }, [notes, noteSearchIndex, selectedTaskId, searchQuery]);
 
-  const currentNote = notes.find((n) => n.id === editingId);
+  const currentNote = useMemo(
+    () => notes.find((n) => n.id === editingId),
+    [notes, editingId]
+  );
 
   const noteCounts = useMemo(() => {
     return notes.reduce((acc, note) => {
@@ -289,24 +360,29 @@ export const Notes = ({
       }),
     ],
     content: "",
-    onUpdate: ({ editor }) => {
-      if (!editingId) return;
-      const html = editor.getHTML();
-      pendingChangesRef.current.id = editingId;
+    onUpdate: ({ editor: activeEditor }) => {
+      if (suppressEditorSyncRef.current) return;
+      const activeId = editingIdRef.current;
+      if (!activeId) return;
+      const html = activeEditor.getHTML();
+      if (pendingChangesRef.current.id && pendingChangesRef.current.id !== activeId) {
+        flushPendingSaveRef.current();
+      }
+      pendingChangesRef.current.id = activeId;
       pendingChangesRef.current.content = html;
 
       if (debounceRef.current) clearTimeout(debounceRef.current);
       debounceRef.current = setTimeout(() => {
-        flushPendingSave();
+        flushPendingSaveRef.current();
       }, 800);
     },
     editorProps: {
       attributes: {
-        class: "ProseMirror prose prose-invert max-w-none focus:outline-none text-[15px] leading-relaxed cursor-text min-h-[150px]",
+        class: "ProseMirror prose dark:prose-invert max-w-none text-foreground focus:outline-none text-[15px] leading-relaxed cursor-text min-h-[150px]",
       },
       handleDOMEvents: {
         blur: () => {
-          flushPendingSave();
+          flushPendingSaveRef.current();
           return false;
         },
       },
@@ -314,15 +390,68 @@ export const Notes = ({
   });
 
   useEffect(() => {
-    setLocalTitle(currentNote?.title || "");
+    const noteId = currentNote?.id;
+    if (!noteId) {
+      lastSyncedTitleNoteIdRef.current = null;
+      setLocalTitle("");
+      return;
+    }
+
+    const incomingTitle = currentNote?.title || "";
+    const hasPendingTitle =
+      pendingChangesRef.current.id === noteId &&
+      pendingChangesRef.current.title !== undefined;
+    const hasInFlight = (inFlightSavesRef.current.get(noteId) || 0) > 0;
+
+    if (
+      shouldSyncNoteField({
+        noteId,
+        lastSyncedNoteId: lastSyncedTitleNoteIdRef.current,
+        hasPendingLocalChange: hasPendingTitle,
+        hasInFlightSave: hasInFlight,
+        incomingValue: incomingTitle,
+        currentLocalValue: localTitleRef.current,
+      })
+    ) {
+      lastSyncedTitleNoteIdRef.current = noteId;
+      setLocalTitle(incomingTitle);
+    } else if (noteId !== lastSyncedTitleNoteIdRef.current) {
+      lastSyncedTitleNoteIdRef.current = noteId;
+    }
   }, [currentNote?.id, currentNote?.title]);
 
   useEffect(() => {
     if (!editor) return;
+    const noteId = currentNote?.id;
+    if (!noteId) {
+      lastSyncedContentNoteIdRef.current = null;
+      return;
+    }
+
     const currentEditorContent = editor.getHTML();
     const newContent = currentNote?.content || "<p></p>";
-    if (currentEditorContent !== newContent) {
+    const hasPendingContent =
+      pendingChangesRef.current.id === noteId &&
+      pendingChangesRef.current.content !== undefined;
+    const hasInFlight = (inFlightSavesRef.current.get(noteId) || 0) > 0;
+
+    if (
+      shouldSyncNoteField({
+        noteId,
+        lastSyncedNoteId: lastSyncedContentNoteIdRef.current,
+        hasPendingLocalChange: hasPendingContent,
+        hasInFlightSave: hasInFlight,
+        isFocused: Boolean(editor.isFocused),
+        incomingValue: newContent,
+        currentLocalValue: currentEditorContent,
+      })
+    ) {
+      lastSyncedContentNoteIdRef.current = noteId;
+      suppressEditorSyncRef.current = true;
       editor.commands.setContent(newContent);
+      suppressEditorSyncRef.current = false;
+    } else if (noteId !== lastSyncedContentNoteIdRef.current) {
+      lastSyncedContentNoteIdRef.current = noteId;
     }
   }, [currentNote?.id, currentNote?.content, editor]);
 
@@ -330,13 +459,14 @@ export const Notes = ({
     const newTitle = e.target.value;
     setLocalTitle(newTitle);
 
-    if (!editingId) return;
-    pendingChangesRef.current.id = editingId;
+    const activeId = editingIdRef.current;
+    if (!activeId) return;
+    pendingChangesRef.current.id = activeId;
     pendingChangesRef.current.title = newTitle;
 
     if (titleDebounceRef.current) clearTimeout(titleDebounceRef.current);
     titleDebounceRef.current = setTimeout(() => {
-      flushPendingSave();
+      flushPendingSaveRef.current();
     }, 600);
   };
 
@@ -678,18 +808,28 @@ export const Notes = ({
                 </button>
               </div>
 
-              <input
-                type="text"
+              <textarea
+                rows={1}
+                aria-label="Note title"
                 placeholder={PLACEHOLDERS.notes.title}
                 value={localTitle}
                 onChange={handleTitleChange}
                 onBlur={flushPendingSave}
-                className="w-full bg-transparent border-none text-base sm:text-lg font-bold text-foreground placeholder:text-muted-foreground focus:outline-none mb-3"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    editor?.chain().focus().run();
+                  }
+                }}
+                className="w-full bg-transparent border-0 p-0 text-base sm:text-lg font-bold text-foreground placeholder:text-muted-foreground/50 resize-none overflow-hidden focus:outline-none focus-visible:outline-none mb-3"
               />
 
               <MenuBar editor={editor} />
 
-              <div className="flex-1 overflow-y-auto custom-scrollbar mt-3">
+              <div
+                onClick={() => editor?.chain().focus().run()}
+                className="flex-1 overflow-y-auto custom-scrollbar mt-2 cursor-text"
+              >
                 <EditorContent editor={editor} />
               </div>
             </div>
@@ -721,10 +861,10 @@ export const Notes = ({
                       note.taskId ||
                       (typeof note.task === "object" ? note.task?._id : note.task);
                     const linkedTask = rawTaskId
-                      ? allAvailableTasks.find(
-                        (item) => String(item.id) === String(rawTaskId)
-                      )
+                      ? availableTasksById.get(String(rawTaskId)) || null
                       : null;
+                    const notePreview =
+                      noteSearchIndex.get(String(note._id || note.id))?.preview || "";
 
                     return (
                       <div
@@ -753,7 +893,7 @@ export const Notes = ({
                         </div>
 
                         <div className="text-[11px] text-muted-foreground line-clamp-2 opacity-80 mb-2 leading-relaxed">
-                          {note.content?.replace(/<[^>]*>?/gm, "").trim() || "Empty note content..."}
+                          {notePreview || "Empty note content..."}
                         </div>
 
                         <div className="flex items-center justify-between text-[10px] text-muted-foreground opacity-70">

@@ -1,6 +1,6 @@
 # Notes
 
-Athena integrates rich-text documentation, scratchpads, and context-linked notes directly into the productivity workspace.
+The platform integrates rich-text documentation, scratchpads, and context-linked notes directly into the productivity workspace.
 
 ---
 

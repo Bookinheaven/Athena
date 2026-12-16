@@ -1,4 +1,4 @@
-import { eq, and, asc, sql, inArray } from "drizzle-orm";
+import { eq, and, asc, ne, sql, inArray } from "drizzle-orm";
 import { getDrizzleDb, getPgPool } from "../db/index.js";
 import { tasks } from "../db/schema/tasks.js";
 import { normalizeUserId } from "./userRepository.js";
@@ -10,6 +10,33 @@ export function normalizeTaskId(id) {
   const str = typeof id === "string" ? id.trim() : id.toString().trim();
   if (UUID_REGEX.test(str)) return str;
   return null;
+}
+
+export function normalizeEstimatedMinutes(val) {
+  if (val === undefined) return undefined;
+  if (val === null || val === "") return null;
+  let num;
+  if (typeof val === "number") {
+    num = val;
+  } else if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      const err = new Error("estimatedMinutes must be an integer between 1 and 1440");
+      err.statusCode = 400;
+      throw err;
+    }
+    num = Number.parseInt(trimmed, 10);
+  } else {
+    const err = new Error("estimatedMinutes must be an integer between 1 and 1440");
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!Number.isInteger(num) || num < 1 || num > 1440) {
+    const err = new Error("estimatedMinutes must be an integer between 1 and 1440");
+    err.statusCode = 400;
+    throw err;
+  }
+  return num;
 }
 
 export function toDomainTask(row) {
@@ -28,6 +55,7 @@ export function toDomainTask(row) {
     userId: row.userId,
     goal: row.goalId,
     goalId: row.goalId,
+    parentTaskId: row.parentTaskId ?? null,
     title: row.title,
     description: row.description || "",
     status: row.status || "todo",
@@ -38,6 +66,8 @@ export function toDomainTask(row) {
     plannedDate: pDate ? new Date(`${pDate}T00:00:00.000Z`) : null,
     customPlannedDate: pDate,
     plannedProductDate: pDate,
+    estimatedMinutes: row.estimatedMinutes ?? null,
+    completedAt: row.completedAt ?? null,
     tags: Array.isArray(row.tags) ? row.tags : [],
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -50,13 +80,56 @@ function formatPgDate(val) {
   return String(val).slice(0, 10);
 }
 
+function createHttpError(message, statusCode = 400) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  err.status = statusCode;
+  return err;
+}
+
+function translatePgHierarchyError(err, context = "update") {
+  const pgErr = err?.cause || err;
+  const code = pgErr?.code;
+  const constraint = pgErr?.constraint || "";
+  const msg = pgErr?.message || err?.message || "";
+
+  if (code === "23503") {
+    if (context === "delete" || constraint.includes("fk_tasks_parent_owner")) {
+      if (context === "delete") {
+        return createHttpError(
+          "Cannot delete a parent task while it has child tasks",
+          409
+        );
+      }
+      return createHttpError("Parent task not found or access denied", 404);
+    }
+    return createHttpError(
+      "Referenced resource constraint prevented this operation",
+      409
+    );
+  }
+
+  if (code === "23514") {
+    return createHttpError(
+      msg || "Task hierarchy constraint violation",
+      400
+    );
+  }
+
+  if (code === "22P02") {
+    return createHttpError("Invalid UUID or input format", 400);
+  }
+
+  return err;
+}
+
 class TaskRepository {
-  async findById(userId, taskId) {
+  async findById(userId, taskId, dbClient = null) {
     const cleanTaskId = normalizeTaskId(taskId || userId);
     const cleanUserId = taskId ? normalizeUserId(userId) : null;
     if (!cleanTaskId) return null;
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const condition = cleanUserId
       ? and(eq(tasks.id, cleanTaskId), eq(tasks.userId, cleanUserId))
       : eq(tasks.id, cleanTaskId);
@@ -65,10 +138,10 @@ class TaskRepository {
     return toDomainTask(rows[0]);
   }
 
-  async findByUserId(userId) {
+  async findByUserId(userId, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return [];
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(tasks)
@@ -77,10 +150,10 @@ class TaskRepository {
     return rows.map(toDomainTask);
   }
 
-  async findByGoalId(goalId) {
+  async findByGoalId(goalId, dbClient = null) {
     const cleanGoalId = normalizeGoalId(goalId);
     if (!cleanGoalId) return [];
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(tasks)
@@ -88,13 +161,26 @@ class TaskRepository {
     return rows.map(toDomainTask);
   }
 
-  async findByIds(userId, taskIds) {
+  async findParentIdsWithActiveChildren(taskIds = [], dbClient = null) {
+    const cleanIds = Array.from(new Set(taskIds.map(normalizeTaskId).filter(Boolean)));
+    if (cleanIds.length === 0) return new Set();
+
+    const db = dbClient || getDrizzleDb();
+    const rows = await db
+      .selectDistinct({ parentTaskId: tasks.parentTaskId })
+      .from(tasks)
+      .where(and(inArray(tasks.parentTaskId, cleanIds), ne(tasks.status, "cancelled")));
+
+    return new Set(rows.map((r) => r.parentTaskId).filter(Boolean));
+  }
+
+  async findByIds(userId, taskIds, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !Array.isArray(taskIds) || taskIds.length === 0) return [];
     const cleanTaskIds = taskIds.map(normalizeTaskId).filter(Boolean);
     if (cleanTaskIds.length === 0) return [];
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(tasks)
@@ -102,42 +188,281 @@ class TaskRepository {
     return rows.map(toDomainTask);
   }
 
-  async create(userId, data) {
+  async findChildrenByParentId(userId, parentTaskId, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    const cleanParentId = normalizeTaskId(parentTaskId);
+    if (!cleanUserId || !cleanParentId) return [];
+
+    const db = dbClient || getDrizzleDb();
+    const rows = await db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.userId, cleanUserId), eq(tasks.parentTaskId, cleanParentId)))
+      .orderBy(asc(tasks.orderIndex), asc(tasks.createdAt));
+    return rows.map(toDomainTask);
+  }
+
+  async countActiveChildren(userId, parentTaskId, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    const cleanParentId = normalizeTaskId(parentTaskId);
+    if (!cleanUserId || !cleanParentId) return 0;
+
+    const db = dbClient || getDrizzleDb();
+    const rows = await db
+      .select({ count: sql`count(*)` })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.userId, cleanUserId),
+          eq(tasks.parentTaskId, cleanParentId),
+          ne(tasks.status, "cancelled")
+        )
+      );
+    return Number(rows[0]?.count || 0);
+  }
+
+  async findTaskHierarchy(userId, taskId, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    const cleanTaskId = normalizeTaskId(taskId);
+    if (!cleanUserId || !cleanTaskId) return null;
+
+    const db = dbClient || getDrizzleDb();
+    const targetRows = await db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, cleanTaskId), eq(tasks.userId, cleanUserId)))
+      .limit(1);
+
+    const task = toDomainTask(targetRows[0]);
+    if (!task) return null;
+
+    if (!task.parentTaskId) {
+      const children = await this.findChildrenByParentId(cleanUserId, task.id, db);
+      return { parent: task, task, children };
+    }
+
+    const [parentRows, children] = await Promise.all([
+      db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.id, task.parentTaskId), eq(tasks.userId, cleanUserId)))
+        .limit(1),
+      this.findChildrenByParentId(cleanUserId, task.parentTaskId, db),
+    ]);
+
+    return {
+      parent: toDomainTask(parentRows[0]),
+      task,
+      children,
+    };
+  }
+
+  /**
+   * Acquires row-level FOR UPDATE locks on a set of user-owned task IDs in
+   * deterministic ascending UUID order to prevent lock-order deadlocks.
+   */
+  async lockTasksInOrder(tx, userId, taskIds) {
+    const cleanUserId = normalizeUserId(userId);
+    if (!cleanUserId || !Array.isArray(taskIds)) return [];
+
+    const sortedIds = Array.from(
+      new Set(taskIds.map(normalizeTaskId).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b));
+
+    if (sortedIds.length === 0) return [];
+
+    const rows = await tx
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.userId, cleanUserId), inArray(tasks.id, sortedIds)))
+      .orderBy(asc(tasks.id))
+      .for("update");
+
+    return rows.map(toDomainTask);
+  }
+
+  async create(userId, data, dbClient = null) {
+    if (data?.parentTaskId !== undefined && data?.parentTaskId !== null) {
+      return this.createChildTask(userId, data.parentTaskId, data, dbClient);
+    }
+    return this._insertTaskRow(userId, null, data, dbClient);
+  }
+
+  async _insertTaskRow(userId, parentTaskId = null, data = {}, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) throw new Error("Valid userId required to create task");
 
-    const cleanGoalId = data.goal || data.goalId ? normalizeGoalId(data.goal || data.goalId) : null;
+    const cleanGoalId =
+      data.goal || data.goalId ? normalizeGoalId(data.goal || data.goalId) : null;
     const pDate = formatPgDate(data.customPlannedDate || data.plannedDate);
     const dDate = formatPgDate(data.dueDate);
 
     const validStatuses = ["todo", "in-progress", "completed", "cancelled"];
     const validPriorities = ["low", "medium", "high"];
+    const resolvedStatus = validStatuses.includes(data.status) ? data.status : "todo";
+    const resolvedEstimatedMinutes = normalizeEstimatedMinutes(data.estimatedMinutes);
+    const resolvedCompletedAt =
+      resolvedStatus === "completed"
+        ? data.completedAt
+          ? new Date(data.completedAt)
+          : new Date()
+        : null;
 
-    const db = getDrizzleDb();
-    const rows = await db
-      .insert(tasks)
-      .values({
-        userId: cleanUserId,
-        goalId: cleanGoalId,
-        title: (data.title || "").trim().slice(0, 200),
-        description: data.description || "",
-        status: validStatuses.includes(data.status) ? data.status : "todo",
-        priority: validPriorities.includes(data.priority) ? data.priority : "medium",
-        orderIndex: typeof data.order === "number" ? data.order : (data.orderIndex ?? 0),
-        dueDate: dDate,
-        plannedProductDate: pDate,
-        tags: Array.isArray(data.tags) ? data.tags.filter(t => typeof t === "string") : [],
-      })
-      .returning();
-    return toDomainTask(rows[0]);
+    const db = dbClient || getDrizzleDb();
+    try {
+      const rows = await db
+        .insert(tasks)
+        .values({
+          userId: cleanUserId,
+          goalId: cleanGoalId,
+          parentTaskId,
+          title: (data.title || "").trim().slice(0, 200),
+          description: data.description || "",
+          status: resolvedStatus,
+          priority: validPriorities.includes(data.priority) ? data.priority : "medium",
+          orderIndex: typeof data.order === "number" ? data.order : (data.orderIndex ?? 0),
+          dueDate: dDate,
+          plannedProductDate: pDate,
+          estimatedMinutes: resolvedEstimatedMinutes ?? null,
+          completedAt: resolvedCompletedAt,
+          tags: Array.isArray(data.tags) ? data.tags.filter((t) => typeof t === "string") : [],
+        })
+        .returning();
+      return toDomainTask(rows[0]);
+    } catch (err) {
+      throw translatePgHierarchyError(err, "insert");
+    }
   }
 
-  async update(userId, taskId, data) {
+  async createChildTask(userId, parentTaskId, childData = {}, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    if (!cleanUserId) throw createHttpError("Valid userId required to create child task", 400);
+
+    const cleanParentId = normalizeTaskId(parentTaskId);
+    if (!cleanParentId) throw createHttpError("Invalid parentTaskId format", 400);
+
+    const execute = async (tx) => {
+      const locked = await this.lockTasksInOrder(tx, cleanUserId, [cleanParentId]);
+      const parent = locked[0];
+      if (!parent) {
+        throw createHttpError("Parent task not found or access denied", 404);
+      }
+      if (parent.parentTaskId !== null) {
+        throw createHttpError(
+          "Task hierarchy depth cannot exceed 1: parent task is already a child",
+          400
+        );
+      }
+      if (parent.status === "completed" || parent.status === "cancelled") {
+        throw createHttpError(
+          "Completed or cancelled tasks cannot receive new children",
+          400
+        );
+      }
+
+      const payload = { ...childData };
+      if (payload.goal === undefined && payload.goalId === undefined) {
+        payload.goalId = parent.goalId ?? null;
+      }
+
+      return this._insertTaskRow(cleanUserId, cleanParentId, payload, tx);
+    };
+
+    if (dbClient) {
+      return execute(dbClient);
+    }
+    return getDrizzleDb().transaction(execute);
+  }
+
+  async updateParentTaskId(userId, taskId, newParentTaskId, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    const cleanTaskId = normalizeTaskId(taskId);
+    if (!cleanUserId || !cleanTaskId) {
+      throw createHttpError("Invalid userId or taskId format", 400);
+    }
+
+    let cleanNewParentId = null;
+    if (newParentTaskId !== null && newParentTaskId !== undefined) {
+      cleanNewParentId = normalizeTaskId(newParentTaskId);
+      if (!cleanNewParentId) {
+        throw createHttpError("Invalid parentTaskId format", 400);
+      }
+      if (cleanNewParentId === cleanTaskId) {
+        throw createHttpError("A task cannot be its own parent", 400);
+      }
+    }
+
+    const execute = async (tx) => {
+      const idsToLock = cleanNewParentId ? [cleanTaskId, cleanNewParentId] : [cleanTaskId];
+      const locked = await this.lockTasksInOrder(tx, cleanUserId, idsToLock);
+      const lockedMap = new Map(locked.map((t) => [t.id, t]));
+
+      const targetTask = lockedMap.get(cleanTaskId);
+      if (!targetTask) {
+        throw createHttpError("Task not found or access denied", 404);
+      }
+
+      if (cleanNewParentId) {
+        const prospectiveParent = lockedMap.get(cleanNewParentId);
+        if (!prospectiveParent) {
+          throw createHttpError("Parent task not found or access denied", 404);
+        }
+        if (prospectiveParent.parentTaskId !== null) {
+          throw createHttpError(
+            "Task hierarchy depth cannot exceed 1: parent task is already a child",
+            400
+          );
+        }
+        if (
+          prospectiveParent.status === "completed" ||
+          prospectiveParent.status === "cancelled"
+        ) {
+          throw createHttpError(
+            "Completed or cancelled tasks cannot receive new children",
+            400
+          );
+        }
+
+        const existingChild = await tx
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(and(eq(tasks.userId, cleanUserId), eq(tasks.parentTaskId, cleanTaskId)))
+          .limit(1);
+        if (existingChild.length > 0) {
+          throw createHttpError(
+            "Cannot assign parent to a task that already has children",
+            400
+          );
+        }
+      }
+
+      try {
+        const rows = await tx
+          .update(tasks)
+          .set({
+            parentTaskId: cleanNewParentId,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(tasks.id, cleanTaskId), eq(tasks.userId, cleanUserId)))
+          .returning();
+        return toDomainTask(rows[0]);
+      } catch (err) {
+        throw translatePgHierarchyError(err, "update");
+      }
+    };
+
+    if (dbClient) {
+      return execute(dbClient);
+    }
+    return getDrizzleDb().transaction(execute);
+  }
+
+  async update(userId, taskId, data, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
     if (!cleanTaskId) return null;
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const fieldsToSet = {
       updatedAt: new Date(),
     };
@@ -146,9 +471,17 @@ class TaskRepository {
     if (data.description !== undefined) fieldsToSet.description = data.description;
     if (data.status !== undefined && ["todo", "in-progress", "completed", "cancelled"].includes(data.status)) {
       fieldsToSet.status = data.status;
+      if (data.status === "completed") {
+        fieldsToSet.completedAt = sql`CASE WHEN ${tasks.status} = 'completed' THEN COALESCE(${tasks.completedAt}, NOW()) ELSE NOW() END`;
+      } else {
+        fieldsToSet.completedAt = null;
+      }
     }
     if (data.priority !== undefined && ["low", "medium", "high"].includes(data.priority)) {
       fieldsToSet.priority = data.priority;
+    }
+    if (data.estimatedMinutes !== undefined) {
+      fieldsToSet.estimatedMinutes = normalizeEstimatedMinutes(data.estimatedMinutes);
     }
     if (data.order !== undefined || data.orderIndex !== undefined) {
       fieldsToSet.orderIndex = Number(data.order ?? data.orderIndex) || 0;
@@ -180,18 +513,22 @@ class TaskRepository {
     return toDomainTask(rows[0]);
   }
 
-  async delete(userId, taskId) {
+  async delete(userId, taskId, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
     if (!cleanTaskId) return null;
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const condition = cleanUserId
       ? and(eq(tasks.id, cleanTaskId), eq(tasks.userId, cleanUserId))
       : eq(tasks.id, cleanTaskId);
 
-    const rows = await db.delete(tasks).where(condition).returning();
-    return toDomainTask(rows[0]);
+    try {
+      const rows = await db.delete(tasks).where(condition).returning();
+      return toDomainTask(rows[0]);
+    } catch (err) {
+      throw translatePgHierarchyError(err, "delete");
+    }
   }
 
   async reorder(userId, updates) {

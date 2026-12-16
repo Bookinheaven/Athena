@@ -3,6 +3,7 @@ import { Play, Check, Target, Calendar, Plus } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import { Badge } from "@/components/ui/badge.jsx";
+import { APP_CONFIG } from "@/config/branding";
 
 export default function NextAction({
   nextTask,
@@ -126,7 +127,7 @@ export default function NextAction({
                 No work planned yet
               </h3>
               <p className="text-sm text-muted-foreground leading-relaxed">
-                Choose what you want to accomplish today and Athena will help
+                Choose what you want to accomplish today and {APP_CONFIG.shortName} will help
                 you move from planning into focused execution.
               </p>
             </div>

@@ -29,8 +29,9 @@ class SessionService extends RequestService {
     return this.request("/session/active", { method: "GET" });
   }
 
-  getSessions() {
-    return this.request("/session/all", { method: "GET" });
+  getSessions(queryParams = {}) {
+    const query = new URLSearchParams(queryParams).toString();
+    return this.request(`/session/all${query ? `?${query}` : ""}`, { method: "GET" });
   }
 
   getHistory(queryParams = {}) {
@@ -38,8 +39,9 @@ class SessionService extends RequestService {
     return this.request(`/session/history${query ? `?${query}` : ""}`, { method: "GET" });
   }
 
-  getInsights() {
-    return this.request("/session/insights", { method: "GET" });
+  getInsights(queryParams = {}) {
+    const query = new URLSearchParams(queryParams).toString();
+    return this.request(`/session/insights${query ? `?${query}` : ""}`, { method: "GET" });
   }
   
   getTodaysInsights() {

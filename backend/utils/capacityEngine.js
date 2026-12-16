@@ -1,7 +1,7 @@
 /**
  * capacityEngine.js
  *
- * Pure, deterministic computation engine for Athena's Adaptive Intelligence Layer:
+ * Pure, deterministic computation engine for the Adaptive Intelligence Layer:
  * - Rolling Capacity (C14): 14-day median of daily focus minutes excluding neutral days.
  * - Planning Overload Ratio (O_day): scheduled minutes / C14.
  * - Decision Rule: Emits advisory overload intent when O_day > 1.30.
@@ -90,7 +90,7 @@ export function calculateRollingCapacity(dailyStatsList = [], targetProductDate,
   });
 
   // Exclude neutral days:
-  // In Athena, state === 'neutral' denotes days with zero effective planned work (rest/inactive days).
+  // state === 'neutral' denotes days with zero effective planned work (rest/inactive days).
   const nonNeutralStats = windowStats.filter((stat) => {
     const isNeutralState = stat.state === "neutral";
     const hasZeroPlannedAndZeroFocus = (stat.effectivePlanned === 0 || stat.totalPlanned === 0) && (stat.focusMinutes === 0 || !stat.focusMinutes);

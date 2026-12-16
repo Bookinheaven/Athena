@@ -10,7 +10,6 @@ import {
   LogOut,
 } from "lucide-react";
 import { useAuth } from "@contexts/AuthContext";
-import { useMultiAccount } from "@contexts/MultiAccountContext";
 import { useUIStore } from "@/stores/uiStore";
 import { APP_CONFIG } from "@/config/branding";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -38,8 +37,7 @@ const getInitials = (name) => {
 
 export const Sidebar = ({ className }) => {
   const { user, logout } = useAuth();
-  const { clearAccountToken } = useMultiAccount();
-  const { sidebarCollapsed } = useUIStore();
+  const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const userId = user?.id;
   const navigate = useNavigate();
   const location = useLocation();
@@ -58,7 +56,6 @@ export const Sidebar = ({ className }) => {
   const handleLogoutConfirm = async () => {
     try {
       await logout();
-      if (userId) clearAccountToken(userId);
       navigate("/login");
     } catch (error) {
       console.error("Logout error:", error);

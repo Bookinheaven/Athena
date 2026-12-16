@@ -1,5 +1,9 @@
 import React from "react";
 import { Target, Coffee, PauseCircle, Clock } from "lucide-react";
+import { useFocusTimer } from "../../../../hooks/useFocusTimer.js";
+import { INITIAL_STATE } from "../../../../runtime/focusReducer.js";
+
+const STATIC_TIMER_REF = { current: null };
 
 export const SessionStatsWidget = ({
   runtime,
@@ -10,7 +14,12 @@ export const SessionStatsWidget = ({
   completedBreakSegments,
 }) => {
   const { sessionStats, state } = runtime;
-  const { elapsed } = timerData;
+  const hasExternalTimerData = typeof timerData?.elapsed === "number";
+  const liveTimer = useFocusTimer({
+    timerRef: !hasExternalTimerData && runtime ? runtime.timerRef : STATIC_TIMER_REF,
+    runtimeState: !hasExternalTimerData && runtime ? runtime.state : INITIAL_STATE,
+  });
+  const elapsed = hasExternalTimerData ? timerData.elapsed : liveTimer.elapsed;
 
   const formatSecs = (secs) => {
     const m = Math.floor(secs / 60);

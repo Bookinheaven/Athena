@@ -1,14 +1,8 @@
 import scheduleBlockRepository from "../repositories/scheduleBlockRepository.js";
 import taskRepository from "../repositories/taskRepository.js";
 import routineOccurrenceRepository from "../repositories/routineOccurrenceRepository.js";
-import dailyStatsRepository from "../repositories/dailyStatsRepository.js";
+import behavioralAdvisoryService from "./behavioralAdvisoryService.js";
 import { parseDateRange, resolveUserTimezone, getProductDate } from "../utils/dateUtils.js";
-import {
-  calculateRollingCapacity,
-  calculatePlanningOverload,
-  getPrecedingDateWindow,
-  CAPACITY_WINDOW_DAYS,
-} from "../utils/capacityEngine.js";
 
 class ScheduleService {
   _createError(message, statusCode = 400) {
@@ -217,40 +211,12 @@ class ScheduleService {
    * @param {string} [timezone=null]
    * @returns {Promise<object>}
    */
-  async getCapacityAlert(userId, dateParam = null, timezone = null) {
-    const tz = timezone || (await resolveUserTimezone(userId));
-    const targetProductDate = getProductDate(dateParam || new Date(), tz);
-    const { windowStart, windowEnd } = getPrecedingDateWindow(
-      targetProductDate,
-      CAPACITY_WINDOW_DAYS
-    );
-
-    // 1. Fetch historical daily stats in preceding 14-day window
-    const pastStats = await dailyStatsRepository.findByUserAndDateRange(
+  async getCapacityAlert(userId, dateParam = null, timezone = null, options = {}) {
+    return behavioralAdvisoryService.getCapacityAlertWithSuppression(
       userId,
-      windowStart,
-      windowEnd
-    );
-
-    // 2. Fetch schedule blocks for the target product date
-    const blocks = await scheduleBlockRepository.findByUserAndDate(
-      userId,
-      targetProductDate
-    );
-
-    // 3. Compute total planned focus minutes (excluding skipped blocks)
-    const scheduledMinutes = blocks
-      .filter((b) => b.status !== "skipped")
-      .reduce((sum, b) => sum + (b.durationMinutes || 0), 0);
-
-    // 4. Compute rolling capacity C14
-    const capacityResult = calculateRollingCapacity(pastStats, targetProductDate);
-
-    // 5. Evaluate planning overload ratio O_day > 1.30
-    return calculatePlanningOverload(
-      scheduledMinutes,
-      capacityResult,
-      targetProductDate
+      dateParam,
+      timezone,
+      options
     );
   }
 }

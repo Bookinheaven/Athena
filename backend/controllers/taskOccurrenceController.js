@@ -1,5 +1,6 @@
 import TaskOccurrenceService from "../services/taskOccurrenceService.js";
 import StreakService from "../services/streakService.js";
+import { sendSafeError } from "../utils/httpError.js";
 
 class TaskOccurrenceController {
   async getOccurrences(req, res) {
@@ -12,10 +13,9 @@ class TaskOccurrenceController {
       );
       res.status(200).json({ success: true, occurrences });
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "TaskOccurrenceController",
+        fallbackMessage: "Failed to process task occurrence request.",
       });
     }
   }
@@ -28,13 +28,14 @@ class TaskOccurrenceController {
         req.body,
         req.timezone
       );
-      await StreakService.processDailyStreak(userId, new Date(), req.timezone);
+      await StreakService.processDailyStreak(userId, new Date(), req.timezone, {
+        affectedDate: occurrence?.productDate,
+      });
       res.status(201).json({ success: true, occurrence });
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "TaskOccurrenceController",
+        fallbackMessage: "Failed to process task occurrence request.",
       });
     }
   }
@@ -47,13 +48,14 @@ class TaskOccurrenceController {
         req.params.id,
         req.body
       );
-      await StreakService.processDailyStreak(userId, new Date(), req.timezone);
+      await StreakService.processDailyStreak(userId, new Date(), req.timezone, {
+        affectedDate: occurrence?.productDate,
+      });
       res.status(200).json({ success: true, occurrence });
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "TaskOccurrenceController",
+        fallbackMessage: "Failed to process task occurrence request.",
       });
     }
   }
@@ -67,13 +69,18 @@ class TaskOccurrenceController {
         req.body.newDate,
         req.timezone
       );
-      await StreakService.processDailyStreak(userId, new Date(), req.timezone);
+      const affectedDates = [
+        result?.originalOccurrence?.productDate,
+        result?.nextOccurrence?.productDate,
+      ].filter(Boolean);
+      await StreakService.processDailyStreak(userId, new Date(), req.timezone, {
+        affectedDates,
+      });
       res.status(200).json({ success: true, ...result });
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "TaskOccurrenceController",
+        fallbackMessage: "Failed to process task occurrence request.",
       });
     }
   }
@@ -94,10 +101,9 @@ class TaskOccurrenceController {
         ...result,
       });
     } catch (error) {
-      const statusCode = error.statusCode || 500;
-      res.status(statusCode).json({
-        success: false,
-        message: error.message,
+      sendSafeError(res, error, {
+        context: "TaskOccurrenceController",
+        fallbackMessage: "Failed to process task occurrence request.",
       });
     }
   }

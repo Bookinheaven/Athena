@@ -1,81 +1,74 @@
 # System Architecture
 
-Athena is engineered as a decoupled, multi-tiered client-server system. It couples an asynchronous web and desktop frontend with a RESTful Node.js API and relational PostgreSQL persistence managed through Drizzle ORM.
+The platform is built as a modular client-server workspace architecture supporting both a **Browser SPA** and a **Native Electron Desktop Shell** communicating over HTTP REST APIs with a **PostgreSQL 17** primary database and **Redis** session/rate-limit store.
 
 ---
 
-## Macro System Topology
+## Macro Topology
 
 ```mermaid
-graph TB
-    subgraph Client Tier ["Client Tier (Browser & Electron)"]
-        UI[React 19 SPA / Vite]
-        Runtime[Route-Persistent Focus Runtime]
-        Storage[LocalStorage Namespaced Cache]
+graph TD
+    subgraph Clients
+        Web[React 19 Web App / Vite 7]
+        Desktop[Electron 43 Desktop App]
     end
 
-    subgraph Edge & Transport ["Network & Edge"]
-        HTTP[HTTPS / Cookie-based REST]
-        WS[WebSocket / Socket.io]
+    subgraph "Backend API (Express 5.1)"
+        API[Controllers / Middleware / Validation]
+        Auth[SessionAuth, CSRF & Rate Limit]
+        Engine[Services & Deterministic Intelligence]
+        Repo[Repositories / Drizzle ORM]
     end
 
-    subgraph Application Tier ["Application Tier (Node.js / Express 5)"]
-        MW[Auth, CORS & Rate-Limit Middleware]
-        Controllers[Domain Controllers]
-        Services[Business Logic & Intelligence Engines]
-        Repos[Data Access Repositories]
+    subgraph Persistence
+        PG[(PostgreSQL 17)]
+        RD[(Redis / Upstash)]
+        Mail[Brevo Email API]
     end
 
-    subgraph Data Tier ["Data Tier"]
-        Postgres[(PostgreSQL 15+ / Drizzle ORM)]
-    end
-
-    UI <--> Runtime
-    Runtime <--> Storage
-    UI --> HTTP
-    UI <--> WS
-    HTTP --> MW
-    MW --> Controllers
-    Controllers --> Services
-    Services --> Repos
-    Repos --> Postgres
+    Web -->|Cookie + X-CSRF-Token| API
+    Desktop -->|Authorization: Bearer| API
+    API --> Auth
+    Auth --> RD
+    API --> Engine
+    Engine --> Repo
+    Repo --> PG
+    API --> Mail
 ```
 
 ---
 
-## Component Responsibilities
+## Core Technology Stack
 
-### 1. Client Tier (Frontend)
-- **Framework:** React 19, Vite, TailwindCSS (v4), shadcn/ui primitives.
-- **Packaging:** Runs both as a responsive browser SPA and as an Electron desktop app (`npm run dev:desktop`).
-- **Core Architecture:**
-  - Route-level layout boundaries (`UserLayout`, `AdminLayout`, `AuthLayout`).
-  - Route-persistent execution state machine mounted at `UserLayout` level ([[Focus Runtime]]).
-  - Strict namespacing for multi-tenant workstation caching ([[Multi Account Isolation]]).
+### Frontend
+- **Runtime:** React 19, Vite 7, React Router DOM 7
+- **Desktop Wrapper:** Electron 43 (`electron/main.cjs`, built via `electron-builder`)
+- **State Hierarchy:**
+  - `AuthContext` (`session_v2` opaque session metadata in-memory, `/api/auth/me`, multi-account switching)
+  - `FocusContext` (`useFocusRuntime` + pure `focusReducer` + `WallClockTimer` + `PersistenceQueue`)
+  - `ThemeContext` (14 CSS variable themes with zero-FOUC boot injection + PostgreSQL profile sync)
+  - `PlannerStore` & `UIStore` (Zustand stores for planner modals and user-scoped sidebar state)
+- **Styling:** Tailwind CSS v4, shadcn/ui, `@base-ui/react`, Framer Motion, Lucide React
+- **Rich Text:** Tiptap Editor (`@tiptap/react`)
 
-### 2. Transport Tier
-- **Authentication Credentials:** Handled via HTTP-only, secure, SameSite cookies (`jwt`), eliminating token theft via cross-site scripting (XSS).
-- **Rate Limiting:** Granular rate-limit tiers configured in `backend/server.js`:
-  - `authLimiter`: 100 requests / 15 min (brute-force protection).
-  - `apiLimiter`: 200 requests / 15 min (standard CRUD).
-  - `heavyLimiter`: 1000 requests / 15 min (high-frequency autosave and session heartbeats).
-- **Real-Time Sockets:** Socket.io server initialized in `backend/config/socket.js` for lightweight event dispatch.
+### Backend
+- **Framework:** Node.js (ES modules), Express 5.1 (`backend/app.js` for serverless/app export; `backend/server.js` for local HTTP startup)
+- **Database:** PostgreSQL 17 with Drizzle ORM (`drizzle-orm/node-postgres`, 20 tables across `backend/db/schema/`) and `pg` connection pooling (`getPgPool()` for explicit transactions)
+- **Redis Store:** `node-redis` in local development (`REDIS_URL`), `@upstash/redis` + `@upstash/ratelimit` in production (`UPSTASH_REDIS_REST_URL`)
+- **Validation & Security:** Zod (`config/env.js`), `express-validator` (`middlewares/validation.js`), Redis sliding-window rate limiters, Fetch Metadata + Origin + session-bound `X-CSRF-Token` validation, Bcrypt password hashing
+- **Communications:** Brevo Transactional Email API (`@getbrevo/brevo`)
 
-### 3. Application Tier (Backend)
-- **Framework:** Express 5 on Node.js (ES modules).
-- **Design Pattern:** Strictly layered `Route → Middleware → Controller → Service → Repository → Database`.
-- **Stateless Execution:** Server processes maintain no in-memory session locks. Any server instance can fulfill any user request via stateless JWT validation against PostgreSQL.
-- **Engines:**
-  - `targetEngine.js` & `targetService.js`: Adaptive 7-day rolling target adjustment.
-  - `capacityEngine.js`: Rolling median workload capacity & 130% overload detection.
+---
 
-### 4. Persistence Tier
-- **Database:** PostgreSQL (15+) configured through Drizzle ORM schema definitions in `backend/db/schema/`.
-- **Primary Entities:**
-  - `users`: Core profile, credentials, preferences JSONB, timezone.
-  - `tasks` & `taskOccurrences`: Canonical tasks and calendar-date occurrence snapshots.
-  - `scheduleBlocks`: Time blocks linked to tasks and focus sessions.
-  - `sessions`, `sessionSegments`, `sessionPauseEvents`, `sessionFeedback`: Hardware-accurate focus telemetry.
-  - `streaks` & `dailyStats`: Daily habit progression, freeze records, and performance metrics.
-  - `goals` & `notes`: Strategic containers and Tiptap rich notes.
+## Architectural Boundaries
 
+1. **Client-Server Decoupling:**
+   - Frontend executes optimistic UI updates and drift-free focus timing locally (`WallClockTimer`), serialized through `PersistenceQueue`.
+   - Backend is the single source of truth for canonical product dates (`YYYY-MM-DD` in user timezone), streaks, task occurrences, daily focus targets, session validation, and opaque session revocation.
+2. **Opaque Session Security & CSRF:**
+   - Web clients authenticate via host-only `HttpOnly; SameSite=Lax` opaque session cookies (`__Host-app_sid` in production, `app_sid` in development) plus group cookies (`__Host-app_ag` / `app_ag`), paired with deterministic session-bound `X-CSRF-Token` headers.
+   - Electron clients authenticate via `POST /api/auth/desktop/login` using `Authorization: Bearer <token>` tokens.
+   - Server processes verify opaque tokens with HMAC-SHA256 (`SESSION_HMAC_SECRET`) against Redis (`sessionStore.js`) and PostgreSQL `auth_sessions` metadata. There is no JWT authentication and no Socket.IO/WebSocket server.
+3. **Production Deterministic Intelligence vs. Experimental Prototypes:**
+   - **Production (`dev` branch):** Deterministic statistical/rule engines in `backend/utils/` (`targetEngine.js`, `shadowTargetEngine.js`, `capacityEngine.js`, `taskFrictionEngine.js`, `generateInsights.js`).
+   - **Experimental / Unmerged:** Python FastAPI Q-learning and local LLM scheduling prototypes exist only on separate unmerged branches (`origin/feature/ai`, `research/ai-model-v2`) and are not part of the active runtime.

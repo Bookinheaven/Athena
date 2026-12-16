@@ -1,6 +1,6 @@
 # Personas and Contexts
 
-Athena is built around a single, highly disciplined productivity engine. Rather than fragmenting the product into separate apps for different professions, Athena uses **contextual metadata layers** on top of the shared core.
+The platform is built around a single, highly disciplined productivity engine. Rather than fragmenting the product into separate apps for different professions, the platform uses **contextual metadata layers** on top of the shared core.
 
 ---
 
@@ -21,7 +21,7 @@ The following personas have been explored as domain-specific extensions to the c
 
 ```mermaid
 graph TD
-    Core[Athena Core Engine]
+    Core[Platform Core Engine]
     Core --> Student[Student Context]
     Core --> Dev[Developer Context]
     Core --> Prof[Academic / Researcher Context]
@@ -63,12 +63,12 @@ graph TD
 - **Target Audience:** Founders, product managers, writers, consultants.
 - **Context Entities:**
   - Clean project tags, goal milestones, and client/stakeholder labels.
-  - Default out-of-the-box configuration in the current Athena platform.
+  - Default out-of-the-box configuration in the current the platform platform.
 
 ---
 
 ## Boundary Safeguards
 
-To prevent feature creep and product dilution, Athena enforces strict architectural boundaries:
+To prevent feature creep and product dilution, the platform enforces strict architectural boundaries:
 - **No Domain Silos:** A developer task and a student assignment must use the exact same `Task` schema, differentiated only by optional tags or contextual references.
-- **No Embedded LMS / IDE:** Athena will not build code editors, terminal emulators, or grading rubrics. It remains an execution and behavioral awareness tool that sits alongside the user's primary work tools.
+- **No Embedded LMS / IDE:** the platform will not build code editors, terminal emulators, or grading rubrics. It remains an execution and behavioral awareness tool that sits alongside the user's primary work tools.

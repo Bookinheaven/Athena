@@ -55,7 +55,7 @@
 - [ ] Daily success / partial / neutral / failed states
 - [ ] Consistent timezone-based day handling
 - [ ] Daily task streaks
-- [ ] Overall Athena streak
+- [ ] Overall the platform streak
 - [ ] Longest streak
 - [ ] Streak calendar
 - [ ] Daily focus target
@@ -167,30 +167,30 @@
 - [ ] Energy-aware scheduling
 ## AI / Adaptive 
 
-- [ ] Behavioral data collection layer
+- [x] Behavioral data collection layer
 - [ ] Behavioral event model
 - [ ] User behavior profile
 - [ ] Work-pattern detection
 - [ ] Planning-pattern detection
-- [ ] Adaptive daily target
+- [x] Adaptive daily target
 - [ ] Adaptive focus duration
 - [ ] Adaptive workload planning
 - [ ] Adaptive scheduling
-- [ ] Overload detection
+- [x] Overload detection
 - [ ] Burnout-risk signals
-- [ ] Personalized interventions
-- [ ] Continuous feedback loop
+- [x] Personalized interventions
+- [x] Continuous feedback loop
 - [ ] AI-generated daily plan
 - [ ] AI-generated weekly plan
 - [ ] AI productivity explanations
-- [ ] Reinforcement learning layer
+- [ ] Reinforcement learning layer (experimental prototype on unmerged research branches)
 ## Platform / Infrastructure
 
-- [ ] Complete data-collection audit
-- [ ] Final domain model
+- [x] Complete data-collection audit
+- [x] Final domain model
 - [ ] Behavioral event schema
 - [ ] Data retention strategy
-- [ ] MongoDB → PostgreSQL migration
+- [x] MongoDB → PostgreSQL migration
 - [ ] Production data consistency checks
 - [ ] Cross-device synchronization
 - [ ] Robust offline/recovery behavior

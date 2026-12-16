@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Dialog,
@@ -28,6 +28,7 @@ import {
   getTomorrowProductDate,
   formatDisplayDate,
 } from "@/utils/dateUtils.js";
+import { APP_EVENTS } from "@/config/events";
 import { formatMinutes } from "../hooks/useTodayData.js";
 
 const PRIORITY_BADGES = {
@@ -35,6 +36,37 @@ const PRIORITY_BADGES = {
   medium: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-900/40",
   low: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-900/40",
 };
+
+export function reconcileCloseoutSelection({
+  prevSelectedIds,
+  prevTaskIds = [],
+  nextTaskIds = [],
+  isOpening = false,
+}) {
+  if (isOpening) {
+    return new Set(nextTaskIds);
+  }
+
+  const prevSet = new Set(prevTaskIds);
+  const nextSet = new Set(nextTaskIds);
+
+  const hasMeaningfulChange =
+    prevSet.size !== nextSet.size ||
+    nextTaskIds.some((id) => !prevSet.has(id));
+
+  if (!hasMeaningfulChange) {
+    return prevSelectedIds;
+  }
+
+  const nextSelected = new Set();
+  for (const id of nextTaskIds) {
+    // Preserve user's choice for existing tasks; auto-select newly added unfinished tasks
+    if (!prevSet.has(id) || prevSelectedIds?.has(id)) {
+      nextSelected.add(id);
+    }
+  }
+  return nextSelected;
+}
 
 export default function DailyCloseoutModal({
   open,
@@ -56,20 +88,80 @@ export default function DailyCloseoutModal({
     );
   }, [todayTasks]);
 
+  const unfinishedTaskIds = useMemo(
+    () => unfinishedTasks.map((t) => t._id || t.id),
+    [unfinishedTasks]
+  );
+
   // Selected tasks for rollover
-  const [selectedTaskIds, setSelectedTaskIds] = useState(() => {
-    return new Set(unfinishedTasks.map((t) => t._id || t.id));
-  });
+  const [selectedTaskIds, setSelectedTaskIds] = useState(
+    () => new Set(unfinishedTaskIds)
+  );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingRowIds, setPendingRowIds] = useState(() => new Set());
   const [actionFeedback, setActionFeedback] = useState(null);
 
-  // Sync selection when unfinished tasks change
-  const handleOpenModal = (nextOpen) => {
-    if (nextOpen) {
-      setSelectedTaskIds(new Set(unfinishedTasks.map((t) => t._id || t.id)));
-      setActionFeedback(null);
+  const wasOpenRef = useRef(false);
+  const prevTaskIdsRef = useRef(unfinishedTaskIds);
+  const closeTimerRef = useRef(null);
+
+  useEffect(() => {
+    const isOpening = Boolean(open) && !wasOpenRef.current;
+    const isClosing = !open && wasOpenRef.current;
+    wasOpenRef.current = Boolean(open);
+
+    if (isClosing) {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      prevTaskIdsRef.current = unfinishedTaskIds;
+      return;
     }
+
+    if (!open) return;
+
+    if (isOpening) {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setActionFeedback(null);
+      setSelectedTaskIds(
+        reconcileCloseoutSelection({
+          prevSelectedIds: new Set(),
+          prevTaskIds: prevTaskIdsRef.current,
+          nextTaskIds: unfinishedTaskIds,
+          isOpening: true,
+        })
+      );
+      prevTaskIdsRef.current = unfinishedTaskIds;
+      return;
+    }
+
+    const prevTaskIds = prevTaskIdsRef.current;
+    setSelectedTaskIds((prev) =>
+      reconcileCloseoutSelection({
+        prevSelectedIds: prev,
+        prevTaskIds,
+        nextTaskIds: unfinishedTaskIds,
+        isOpening: false,
+      })
+    );
+    prevTaskIdsRef.current = unfinishedTaskIds;
+  }, [open, unfinishedTaskIds]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleOpenModal = (nextOpen) => {
     onOpenChange(nextOpen);
   };
 
@@ -120,9 +212,13 @@ export default function DailyCloseoutModal({
         });
 
         // Broadcast change so Today, Planner, and History update
-        window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
 
-        setTimeout(() => {
+        if (closeTimerRef.current) {
+          clearTimeout(closeTimerRef.current);
+        }
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
           onOpenChange(false);
         }, 4000);
       } else {
@@ -142,53 +238,60 @@ export default function DailyCloseoutModal({
     }
   };
 
-  // 2. Mark an individual task as completed directly during closeout
-  const handleMarkCompleted = async (taskId) => {
+  const runRowTaskAction = async (taskId, actionFn, errorMessage) => {
+    if (pendingRowIds.has(taskId) || isSubmitting) return;
+    setPendingRowIds((prev) => new Set(prev).add(taskId));
+    setActionFeedback(null);
     try {
-      await taskService.updateTask(taskId, { status: "completed" });
+      await actionFn();
       setSelectedTaskIds((prev) => {
         const next = new Set(prev);
         next.delete(taskId);
         return next;
       });
-      window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
     } catch (err) {
-      console.error("Failed to mark task completed:", err);
+      console.error(errorMessage, err);
+      setActionFeedback({
+        type: "error",
+        message: err?.message || errorMessage,
+      });
+    } finally {
+      setPendingRowIds((prev) => {
+        const next = new Set(prev);
+        next.delete(taskId);
+        return next;
+      });
     }
   };
+
+  // 2. Mark an individual task as completed directly during closeout
+  const handleMarkCompleted = (taskId) =>
+    runRowTaskAction(
+      taskId,
+      () => taskService.updateTask(taskId, { status: "completed" }),
+      "Failed to mark task completed."
+    );
 
   // 3. Unschedule task (remove from planned date)
-  const handleUnschedule = async (taskId) => {
-    try {
-      await taskService.updateTask(taskId, {
-        plannedDate: null,
-        customPlannedDate: null,
-      });
-      setSelectedTaskIds((prev) => {
-        const next = new Set(prev);
-        next.delete(taskId);
-        return next;
-      });
-      window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
-    } catch (err) {
-      console.error("Failed to unschedule task:", err);
-    }
-  };
+  const handleUnschedule = (taskId) =>
+    runRowTaskAction(
+      taskId,
+      () =>
+        taskService.updateTask(taskId, {
+          plannedDate: null,
+          customPlannedDate: null,
+        }),
+      "Failed to unschedule task."
+    );
 
   // 4. Cancel task
-  const handleCancelTask = async (taskId) => {
-    try {
-      await taskService.updateTask(taskId, { status: "cancelled" });
-      setSelectedTaskIds((prev) => {
-        const next = new Set(prev);
-        next.delete(taskId);
-        return next;
-      });
-      window.dispatchEvent(new CustomEvent("athena:tasks-changed"));
-    } catch (err) {
-      console.error("Failed to cancel task:", err);
-    }
-  };
+  const handleCancelTask = (taskId) =>
+    runRowTaskAction(
+      taskId,
+      () => taskService.updateTask(taskId, { status: "cancelled" }),
+      "Failed to cancel task."
+    );
 
   return (
     <Dialog open={open} onOpenChange={handleOpenModal}>
@@ -370,6 +473,7 @@ export default function DailyCloseoutModal({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={pendingRowIds.has(taskId) || isSubmitting}
                           className="w-7 h-7 rounded-lg text-muted-foreground hover:text-emerald-500 hover:bg-emerald-500/10"
                           title="Mark completed"
                           onClick={() => handleMarkCompleted(taskId)}
@@ -379,6 +483,7 @@ export default function DailyCloseoutModal({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={pendingRowIds.has(taskId) || isSubmitting}
                           className="w-7 h-7 rounded-lg text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10"
                           title="Unschedule (remove from plan)"
                           onClick={() => handleUnschedule(taskId)}
@@ -388,6 +493,7 @@ export default function DailyCloseoutModal({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={pendingRowIds.has(taskId) || isSubmitting}
                           className="w-7 h-7 rounded-lg text-muted-foreground hover:text-red-500 hover:bg-red-500/10"
                           title="Cancel task"
                           onClick={() => handleCancelTask(taskId)}

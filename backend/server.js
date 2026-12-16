@@ -3,7 +3,7 @@ import http from "http";
 import app from "./app.js";
 import { APP_NAME } from "./config/branding.js";
 import { getPgPool, closePgPool } from "./db/index.js";
-import { initSocket } from "./config/socket.js";
+import { closeRedisClient } from "./infrastructure/redis/redisClient.js";
 
 const PORT = env.PORT || 5000;
 
@@ -19,7 +19,6 @@ const startServer = async () => {
   }
 
   const server = http.createServer(app);
-  initSocket(server);
 
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
@@ -29,7 +28,7 @@ const startServer = async () => {
 
   const gracefulShutdown = async () => {
     console.log("Shutting down gracefully...");
-    await closePgPool();
+    await Promise.allSettled([closePgPool(), closeRedisClient()]);
     process.exit(0);
   };
 

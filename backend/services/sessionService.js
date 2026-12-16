@@ -7,45 +7,25 @@ import routineService from "./routineService.js";
 import TaskOccurrenceService from "./taskOccurrenceService.js";
 import TaskService from "./taskService.js";
 import streakService from "./streakService.js";
+import generateInsights from "../utils/generateInsights.js";
+import transformSessionForDashboard from "../utils/transformSessionForDashboard.js";
 import {
   parseDateRange,
   resolveUserTimezone,
   getProductDate,
+  productDateToStart,
+  productDateToEnd,
+  isValidTimezone,
+  normalizeTimezone,
   toStartOfDayUTC,
 } from "../utils/dateUtils.js";
 
-const startLocks = new Map();
-
 class SessionService {
   async start(userId, payload) {
-    const userKey = userId?.toString ? userId.toString() : String(userId);
-    let wasConcurrent = false;
-    while (startLocks.has(userKey)) {
-      wasConcurrent = true;
-      try {
-        await startLocks.get(userKey);
-      } catch {
-        break;
-      }
-    }
-
-    let releaseLock;
-    const lockPromise = new Promise((resolve) => {
-      releaseLock = resolve;
-    });
-    startLocks.set(userKey, lockPromise);
-
-    try {
-      return await this._executeStart(userId, payload, wasConcurrent);
-    } finally {
-      releaseLock();
-      if (startLocks.get(userKey) === lockPromise) {
-        startLocks.delete(userKey);
-      }
-    }
+    return await this._executeStart(userId, payload);
   }
 
-  async _executeStart(userId, payload, wasConcurrent = false) {
+  async _executeStart(userId, payload) {
     const {
       sessionId,
       title,
@@ -195,14 +175,6 @@ class SessionService {
     // 1. If exact requested session already exists and is active, return it
     const oldSession = await this.getSession(userId, sessionId);
     if (oldSession && oldSession.status === "active") return oldSession;
-
-    // 2. Concurrency guard: if another start call was in flight concurrently for this user
-    if (wasConcurrent) {
-      const activeSession = await sessionRepository.findActiveSession(userId).catch(() => null);
-      if (activeSession) {
-        return activeSession;
-      }
-    }
 
     return await sessionRepository.create(
       userId,
@@ -454,7 +426,7 @@ class SessionService {
                 date: currentNormalizedDate,
                 productDate: currentProductDate,
                 outcome: "completed",
-                taskSnapshot: { title: task.title, priority: task.priority },
+                taskSnapshot: { title: task.title, priority: task.priority, estimatedMinutes: task.estimatedMinutes ?? null },
               },
               tz
             );
@@ -475,7 +447,7 @@ class SessionService {
                 date: currentNormalizedDate,
                 productDate: currentProductDate,
                 outcome: "partially_completed",
-                taskSnapshot: { title: task.title, priority: task.priority },
+                taskSnapshot: { title: task.title, priority: task.priority, estimatedMinutes: task.estimatedMinutes ?? null },
               },
               tz
             );
@@ -585,9 +557,13 @@ class SessionService {
     return latest;
   }
 
-  async sessions(userId) {
+  async sessions(userId, query = {}) {
     if (!userId) throw new Error("User not found.");
-    return await sessionRepository.findUserSessions(userId);
+    return await sessionRepository.findUserSessions(userId, {
+      paginate: true,
+      page: query.page,
+      limit: query.limit,
+    });
   }
 
   async history(userId, query = {}) {
@@ -595,8 +571,82 @@ class SessionService {
     return await sessionRepository.findHistory(userId, query);
   }
 
-  async getInsights(userId, type = null) {
-    return {};
+  async getTodaysInsights(userId, options = {}) {
+    if (!userId) {
+      const err = new Error("User not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const asOfDate = options.asOfDate ? new Date(options.asOfDate) : new Date();
+    const tz = isValidTimezone(options.timezone)
+      ? normalizeTimezone(options.timezone)
+      : await resolveUserTimezone(userId);
+
+    const todayProductDate = getProductDate(asOfDate, tz);
+    const startOfToday = productDateToStart(todayProductDate, tz);
+    const endOfToday = productDateToEnd(todayProductDate, tz);
+    const endExclusive = new Date(endOfToday.getTime() + 1);
+
+    const todaysSessions = await sessionRepository.findUserSessionsInDateRange(
+      userId,
+      startOfToday,
+      endExclusive,
+      { dateField: "startedAt" }
+    );
+
+    const output = {
+      sessions: todaysSessions.length,
+      focus_blocks: 0,
+      longest_focus: 0,
+      distractions: [],
+    };
+
+    let maxDuration = 0;
+
+    for (const session of todaysSessions) {
+      const segments = Array.isArray(session.sessionSegments) ? session.sessionSegments : [];
+      output.focus_blocks += segments.filter((seg) => seg?.type === "focus").length;
+
+      const sessionDuration = Number(session.duration) || 0;
+      if (sessionDuration > maxDuration) {
+        maxDuration = sessionDuration;
+      }
+
+      const rawDistractions =
+        session.sessionFeedback?.distractions ?? session.sessionFeedback?.distractionsNotes;
+      if (typeof rawDistractions === "string") {
+        const trimmed = rawDistractions.trim();
+        if (trimmed) {
+          output.distractions.push(trimmed);
+        }
+      }
+    }
+
+    output.longest_focus = maxDuration;
+    return output;
+  }
+
+  async getInsights(userId, options = {}) {
+    if (!userId) {
+      const err = new Error("User not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const tz = isValidTimezone(options.timezone)
+      ? normalizeTimezone(options.timezone)
+      : await resolveUserTimezone(userId);
+
+    const summaries = await sessionRepository.findUserSessionDashboardSummaries(userId, options);
+    const insights = await generateInsights(userId, summaries, {
+      timezone: tz,
+      asOfDate: options.asOfDate,
+    });
+    const recentLimit = Math.min(100, Math.max(1, parseInt(options.limit, 10) || 50));
+    const recentSessions = summaries.slice(0, recentLimit).map(transformSessionForDashboard);
+
+    return { insights, recentSessions };
   }
 }
 

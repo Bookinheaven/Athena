@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, AlertCircle
 import { Button } from "@/components/ui/button.jsx";
 import { Badge } from "@/components/ui/badge.jsx";
 import { formatPlannerDateHeader } from "@/utils/dateUtils.js";
+import { APP_CONFIG } from "@/config/branding";
 
 export default function TimelineHeader({
   selectedDate,
@@ -31,7 +32,7 @@ export default function TimelineHeader({
   }, [totalScheduledMinutes]);
 
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-card/60 border border-border/60 rounded-2xl backdrop-blur-xs">
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-card border border-border rounded-2xl shadow-xs">
       {/* Date Navigation */}
       <div className="flex items-center gap-2">
         <div className="flex items-center bg-secondary/60 rounded-xl p-1 border border-border/40">
@@ -120,7 +121,7 @@ export default function TimelineHeader({
                 ? capacityAlert.explanation
                 : capacityAlert.status === "realistic"
                 ? capacityAlert.explanation
-                : "Athena needs at least 5 active focus days in the last 14 days to establish your typical capacity baseline."
+                : `${APP_CONFIG.shortName} needs at least 5 active focus days in the last 14 days to establish your typical capacity baseline.`
             }
           >
             {capacityAlert.status === "overloaded" && (

@@ -1,4 +1,4 @@
-import { Search, Mail, CheckCircle, XCircle, Eye, Edit, Trash2, AlertCircle, ShieldCheck, User, Timer } from 'lucide-react';
+import { Search, CheckCircle, XCircle, Eye, Edit, Trash2, AlertCircle, ShieldCheck, User, Timer, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -42,13 +42,26 @@ const StatusPill = ({ verified, active }) => (
 export function UsersTab({
   searchQuery,
   setSearchQuery,
-  filteredUsers,
+  filteredUsers = [],
+  pagination = null,
+  isLoading = false,
+  error = '',
+  onRetry,
+  onPageChange,
   setSelectedUser,
   setShowUserDetails,
   onViewUserSessions,
   handleEditUser,
   handleDeleteUser,
 }) {
+  const currentPage = pagination?.page ?? 1;
+  const pageLimit = pagination?.limit ?? 50;
+  const totalRecords = pagination?.total ?? filteredUsers.length;
+  const totalPages = Math.max(1, pagination?.totalPages ?? pagination?.pages ?? 1);
+  const hasPrevPage = pagination?.hasPrevPage ?? currentPage > 1;
+  const hasNextPage = pagination?.hasNextPage ?? currentPage < totalPages;
+  const rowOffset = (currentPage - 1) * pageLimit;
+
   return (
     <div className="rounded-xl border border-border/40 bg-card/60 backdrop-blur-sm overflow-hidden max-w-5xl">
       {/* toolbar */}
@@ -64,7 +77,16 @@ export function UsersTab({
           />
         </div>
         <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-          <span className="text-foreground font-bold">{filteredUsers.length}</span> records
+          {pagination ? (
+            <>
+              <span className="text-foreground font-bold">{filteredUsers.length}</span> of{' '}
+              <span className="text-foreground font-bold">{totalRecords}</span> records
+            </>
+          ) : (
+            <>
+              <span className="text-foreground font-bold">{filteredUsers.length}</span> records
+            </>
+          )}
         </span>
       </div>
 
@@ -81,13 +103,32 @@ export function UsersTab({
             </tr>
           </thead>
           <tbody className="divide-y divide-border/20">
-            {filteredUsers.length > 0 ? (
+            {isLoading && filteredUsers.length === 0 ? (
+              <tr>
+                <td colSpan="6" className="py-14 text-center">
+                  <p className="font-mono text-xs text-muted-foreground">// loading users...</p>
+                </td>
+              </tr>
+            ) : error && filteredUsers.length === 0 ? (
+              <tr>
+                <td colSpan="6" className="py-14 text-center space-y-2">
+                  <AlertCircle className="mx-auto size-7 text-destructive/40" />
+                  <p className="font-mono text-xs text-destructive">{error}</p>
+                  {onRetry && (
+                    <Button variant="outline" size="sm" onClick={onRetry} className="h-7 gap-1.5 font-mono text-[10px]">
+                      <RefreshCw className="size-3" />
+                      retry
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ) : filteredUsers.length > 0 ? (
               filteredUsers.map((u, idx) => (
                 <tr key={u.id || u._id} className="group transition-colors hover:bg-muted/20">
                   {/* index */}
                   <td className="whitespace-nowrap px-4 py-3">
                     <span className="font-mono text-[10px] text-muted-foreground/40 tabular-nums">
-                      {String(idx + 1).padStart(3, '0')}
+                      {String(rowOffset + idx + 1).padStart(3, '0')}
                     </span>
                   </td>
 
@@ -178,6 +219,40 @@ export function UsersTab({
           </tbody>
         </table>
       </div>
+
+      {/* pagination footer */}
+      {pagination && onPageChange && (
+        <div className="flex items-center justify-between border-t border-border/40 bg-muted/10 px-4 py-2.5">
+          <span className="font-mono text-[10px] text-muted-foreground">
+            page <span className="text-foreground font-bold">{currentPage}</span> of{' '}
+            <span className="text-foreground font-bold">{totalPages}</span>
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!hasPrevPage || isLoading}
+              onClick={() => onPageChange(currentPage - 1)}
+              className="h-7 gap-1 px-2.5 font-mono text-[10px]"
+            >
+              <ChevronLeft className="size-3" />
+              prev
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!hasNextPage || isLoading}
+              onClick={() => onPageChange(currentPage + 1)}
+              className="h-7 gap-1 px-2.5 font-mono text-[10px]"
+            >
+              next
+              <ChevronRight className="size-3" />
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

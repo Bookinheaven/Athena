@@ -1,4 +1,38 @@
 import transformSessionForDashboard from "./transformSessionForDashboard.js";
+import {
+  getProductDate,
+  isValidTimezone,
+  normalizeTimezone,
+} from "./dateUtils.js";
+
+const MONDAY_FIRST_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const UTC_SUNDAY_FIRST_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function shiftProductDate(productDateStr, deltaDays) {
+  const [y, m, d] = productDateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getWeekdayForProductDate(productDateStr) {
+  const [y, m, d] = productDateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return UTC_SUNDAY_FIRST_DAYS[dt.getUTCDay()];
+}
+
+function getSessionProductDate(session, timezone) {
+  const ts = session?.startedAt || session?.createdAt;
+  if (!ts) return null;
+  return getProductDate(ts, timezone);
+}
+
+function isSessionCompleted(session) {
+  if (!session) return false;
+  if (session.completionType != null) {
+    return session.completionType === "completed";
+  }
+  return Boolean(session.endedAt != null && session.isDone === true);
+}
 
 const calculateProductivityScore = (kpis) => {
   if (!kpis) return 0;
@@ -11,74 +45,66 @@ const calculateProductivityScore = (kpis) => {
   return Math.round(focusScore + sessionScore + moodScore + focusQualityScore);
 };
 
-const generateDailyComparison = (sessions) => {
-  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const today = new Date();
-
+const generateDailyComparison = (sessions, timezone, todayProductDate) => {
   const thisWeekData = {};
   const lastWeekData = {};
-  days.forEach((day) => {
+  MONDAY_FIRST_DAYS.forEach((day) => {
     thisWeekData[day] = 0;
     lastWeekData[day] = 0;
   });
 
-  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const oneWeekAgo = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const thisWeekStart = shiftProductDate(todayProductDate, -6);
+  const lastWeekStart = shiftProductDate(todayProductDate, -13);
+  const lastWeekEnd = shiftProductDate(todayProductDate, -7);
 
   sessions.forEach((session) => {
-    if (!session.createdAt) return;
-    const sessionDate = new Date(session.createdAt);
-    const dayName = dayNames[sessionDate.getDay()];
+    const pDate = getSessionProductDate(session, timezone);
+    if (!pDate) return;
+    const dayName = getWeekdayForProductDate(pDate);
     const focusMinutes = (session.actualFocusDuration || 0) / 60;
 
-    if (sessionDate >= oneWeekAgo && sessionDate <= today) {
+    if (pDate >= thisWeekStart && pDate <= todayProductDate) {
       thisWeekData[dayName] += focusMinutes;
-    } else if (
-      sessionDate >= new Date(oneWeekAgo.getTime() - 7 * 24 * 60 * 60 * 1000) &&
-      sessionDate < oneWeekAgo
-    ) {
+    } else if (pDate >= lastWeekStart && pDate <= lastWeekEnd) {
       lastWeekData[dayName] += focusMinutes;
     }
   });
 
-  return days.map((day) => ({
+  return MONDAY_FIRST_DAYS.map((day) => ({
     day,
     thisWeek: Math.round(thisWeekData[day] || 0),
     lastWeek: Math.round(lastWeekData[day] || 0),
   }));
 };
 
-const generateMoodTrend = (sessions) => {
-  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
+const generateMoodTrend = (sessions, timezone, todayProductDate) => {
   const moodByDay = {};
   const focusByDay = {};
 
-  days.forEach((day) => {
+  MONDAY_FIRST_DAYS.forEach((day) => {
     moodByDay[day] = [];
     focusByDay[day] = [];
   });
 
-  const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const thisWeekStart = shiftProductDate(todayProductDate, -6);
 
   sessions.forEach((session) => {
-    if (!session.createdAt) return;
+    const pDate = getSessionProductDate(session, timezone);
+    if (!pDate || pDate < thisWeekStart || pDate > todayProductDate) return;
 
-    const sessionDate = new Date(session.createdAt);
-    if (sessionDate < oneWeekAgo) return;
+    const dayName = getWeekdayForProductDate(pDate);
 
-    const dayName = sessionDate.toLocaleDateString("en-US", {
-      weekday: "short",
-    });
-
-    const mood = Number(session.feedbackMood);
-    const focus = Number(session.feedbackFocus);
-
-    if (!isNaN(mood)) moodByDay[dayName].push(mood);
-    if (!isNaN(focus)) focusByDay[dayName].push(focus);
+    if (session.feedbackMood != null) {
+      const mood = Number(session.feedbackMood);
+      if (!isNaN(mood)) moodByDay[dayName].push(mood);
+    }
+    if (session.feedbackFocus != null) {
+      const focus = Number(session.feedbackFocus);
+      if (!isNaN(focus)) focusByDay[dayName].push(focus);
+    }
   });
 
-  return days.map((day) => {
+  return MONDAY_FIRST_DAYS.map((day) => {
     const moodArr = moodByDay[day];
     const focusArr = focusByDay[day];
 
@@ -100,64 +126,68 @@ const generateMoodTrend = (sessions) => {
   });
 };
 
-const generateSessionsByDay = (sessions) => {
-  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
+const generateSessionsByDay = (sessions, timezone, todayProductDate) => {
   const sessionsByDay = {};
-  days.forEach((day) => (sessionsByDay[day] = 0));
+  MONDAY_FIRST_DAYS.forEach((day) => (sessionsByDay[day] = 0));
 
-  const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const thisWeekStart = shiftProductDate(todayProductDate, -6);
 
   sessions.forEach((session) => {
-    if (!session.createdAt) return;
+    const pDate = getSessionProductDate(session, timezone);
+    if (!pDate || pDate < thisWeekStart || pDate > todayProductDate) return;
 
-    const sessionDate = new Date(session.createdAt);
-    if (sessionDate < oneWeekAgo) return;
-
-    const dayName = dayNames[sessionDate.getDay()];
+    const dayName = getWeekdayForProductDate(pDate);
     sessionsByDay[dayName]++;
   });
 
-  return days.map((day) => ({
+  return MONDAY_FIRST_DAYS.map((day) => ({
     day,
     sessions: sessionsByDay[day] || 0,
   }));
 };
 
-const generateInsights = async (userId, sessions) => {
+const generateInsights = async (userId, sessions, options = {}) => {
   const summarizedSessions = sessions.map(transformSessionForDashboard);
+  const timezone = isValidTimezone(options.timezone)
+    ? normalizeTimezone(options.timezone)
+    : "UTC";
+  const asOfDate = options.asOfDate ? new Date(options.asOfDate) : new Date();
+  const todayProductDate = getProductDate(asOfDate, timezone);
 
   if (summarizedSessions.length === 0) {
-    const emptyTrends = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
-      (day) => ({ day, focusTime: 0 })
-    );
     return {
       kpis: {
         totalFocusTime: 0,
-        sessionsCompleted: 0,
-        avgSessions: 0,
         sessionsStarted: 0,
-        avgMood: 0,
-        avgFocus: 0,
+        sessionsCompleted: 0,
+        avgSessions: "0.0",
+        avgMood: "0.0",
+        avgFocus: "0.0",
         avgSessionLength: 0,
-        avgTodosCompleted: 0,
+        avgTodosCompleted: "0.0",
       },
-      focusVsBreakData: [],
-      focusMoodData: [],
+      productivityScore: 0,
+      focusVsBreakData: [
+        { name: "Focus", value: 0, fill: "#805AD5" },
+        { name: "Break", value: 0, fill: "#4A5568" },
+      ],
+      focusMoodData: [
+        { subject: "Focus", value: 0, fullMark: 5 },
+        { subject: "Mood", value: 0, fullMark: 5 },
+      ],
       topDistractions: [],
-      focusTrends: emptyTrends,
-      dailyComparison: emptyTrends.map((d) => ({
-        day: d.day,
+      focusTrends: MONDAY_FIRST_DAYS.map((day) => ({ day, focusTime: 0 })),
+      dailyComparison: MONDAY_FIRST_DAYS.map((day) => ({
+        day,
         thisWeek: 0,
         lastWeek: 0,
       })),
-      moodTrend: emptyTrends.map((d) => ({
-        day: d.day,
-        mood: "0.0",
-        focus: "0.0",
+      moodTrend: MONDAY_FIRST_DAYS.map((day) => ({
+        day,
+        mood: null,
+        focus: null,
       })),
-      sessionsByDay: emptyTrends.map((d) => ({ day: d.day, sessions: 0 })),
+      sessionsByDay: MONDAY_FIRST_DAYS.map((day) => ({ day, sessions: 0 })),
       completionRate: [
         { name: "Completed", value: 0 },
         { name: "Incomplete", value: 0 },
@@ -170,14 +200,14 @@ const generateInsights = async (userId, sessions) => {
     (acc, s) => acc + (s.actualFocusDuration || 0),
     0
   );
-  const sessionsCompleted = summarizedSessions.filter(
-    (s) => s.endedAt != null && s.isDone == true
-  ).length;
+  const sessionsCompleted = summarizedSessions.filter(isSessionCompleted).length;
   const sessionsStarted = summarizedSessions.filter(
-    (s) => s.endedAt != null || s.isDone == true || s.status === "completed"
+    (s) => s.endedAt != null || isSessionCompleted(s) || s.status === "completed"
   ).length;
-  const avgSessions = sessionsCompleted > 0 ? ((sessionsCompleted / sessionsStarted) * 100 ): 0;
-
+  const avgSessions =
+    sessionsCompleted > 0 && sessionsStarted > 0
+      ? (sessionsCompleted / sessionsStarted) * 100
+      : 0;
 
   const validMoods = summarizedSessions
     .map((s) => s.feedbackMood)
@@ -226,8 +256,8 @@ const generateInsights = async (userId, sessions) => {
 
   // Focus Mood Radar chart data
   const focusMoodData = [
-    { subject: "Focus", value: parseFloat(avgFocus), fullMark: 5 },
-    { subject: "Mood", value: parseFloat(avgMood), fullMark: 5 },
+    { subject: "Focus", value: parseFloat(kpis.avgFocus), fullMark: 5 },
+    { subject: "Mood", value: parseFloat(kpis.avgMood), fullMark: 5 },
   ];
 
   // Top distractions
@@ -246,9 +276,9 @@ const generateInsights = async (userId, sessions) => {
     .slice(0, 3);
 
   // Generate trends, daily comparison, sessions by day
-  const dailyComparison = generateDailyComparison(summarizedSessions);
-  const moodTrend = generateMoodTrend(summarizedSessions);
-  const sessionsByDay = generateSessionsByDay(summarizedSessions);
+  const dailyComparison = generateDailyComparison(summarizedSessions, timezone, todayProductDate);
+  const moodTrend = generateMoodTrend(summarizedSessions, timezone, todayProductDate);
+  const sessionsByDay = generateSessionsByDay(summarizedSessions, timezone, todayProductDate);
 
   // Completion rate
   const completedCount = sessionsCompleted;
@@ -258,25 +288,20 @@ const generateInsights = async (userId, sessions) => {
     { name: "Incomplete", value: incompleteCount },
   ];
 
-  // Focus trends - total focus time per day of week
+  // Focus trends - total focus time per day of week in user's timezone
   const dailyTotals = {};
-  ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].forEach(
-    (day) => (dailyTotals[day] = 0)
-  );
-  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  MONDAY_FIRST_DAYS.forEach((day) => (dailyTotals[day] = 0));
   summarizedSessions.forEach((session) => {
-    if (session.createdAt) {
-      const date = new Date(session.createdAt);
-      const dayName = dayNames[date.getDay()];
+    const pDate = getSessionProductDate(session, timezone);
+    if (pDate) {
+      const dayName = getWeekdayForProductDate(pDate);
       dailyTotals[dayName] += (session.actualFocusDuration || 0) / 60;
     }
   });
-  const focusTrends = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
-    (day) => ({
-      day,
-      focusTime: Math.round(dailyTotals[day]),
-    })
-  );
+  const focusTrends = MONDAY_FIRST_DAYS.map((day) => ({
+    day,
+    focusTime: Math.round(dailyTotals[day]),
+  }));
 
   return {
     kpis,

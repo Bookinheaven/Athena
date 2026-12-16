@@ -9,6 +9,7 @@ export default function TodayRoutines({
   occurrences = [],
   isLoading = false,
   isError = false,
+  refreshError = null,
   onCompleteStep,
   onSkipOccurrence,
   onUnskipOccurrence,
@@ -79,17 +80,39 @@ export default function TodayRoutines({
           )}
         </div>
       ) : activeOccurrences.length > 0 ? (
-        <div className="space-y-2.5 max-h-[380px] sm:max-h-[460px] overflow-y-auto custom-scrollbar pr-1">
-          {activeOccurrences.map((occ) => (
-            <TodayRoutineItem
-              key={occ.id || occ._id}
-              occurrence={occ}
-              onCompleteStep={onCompleteStep}
-              onSkipOccurrence={onSkipOccurrence}
-              onUnskipOccurrence={onUnskipOccurrence}
-              onStartFocusStep={onStartFocusStep}
-            />
-          ))}
+        <div className="space-y-2.5">
+          {refreshError && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-foreground"
+            >
+              <span className="truncate">
+                Couldn't refresh routines — showing previously loaded items.
+              </span>
+              {onRetry && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onRetry}
+                  className="h-6 px-2 text-xs rounded-md shrink-0 gap-1"
+                >
+                  <RefreshCw className="w-3 h-3" /> Retry
+                </Button>
+              )}
+            </div>
+          )}
+          <div className="space-y-2.5 max-h-[380px] sm:max-h-[460px] overflow-y-auto custom-scrollbar pr-1">
+            {activeOccurrences.map((occ) => (
+              <TodayRoutineItem
+                key={occ.id || occ._id}
+                occurrence={occ}
+                onCompleteStep={onCompleteStep}
+                onSkipOccurrence={onSkipOccurrence}
+                onUnskipOccurrence={onUnskipOccurrence}
+                onStartFocusStep={onStartFocusStep}
+              />
+            ))}
+          </div>
         </div>
       ) : (
         /* Empty state: No routines scheduled today */

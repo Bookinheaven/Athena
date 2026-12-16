@@ -1,92 +1,112 @@
 # API Architecture
 
-Athena exposes a JSON RESTful HTTP API mounted under `/api`. Endpoints communicate via standard HTTP methods and JSON request/response bodies.
+All backend endpoints are exposed under `/api` via Express 5.1 (`backend/app.js`). A `GET /health` check is available at root level.
 
 ---
 
-## Authentication & Transport Conventions
+## Authentication & Request Conventions
 
-- **Transport Security:** All communication requires HTTPS in production.
-- **Session Identification:** The primary authentication credential is a signed HTTP-only cookie (`jwt`) carrying the authenticated user ID and role.
-- **CSRF / Cross-Origin Policy:** Controlled via `cors` middleware in `backend/server.js`, binding allowed origins strictly to `CLIENT_URL` and standard localhost dev ports.
-- **Standard Response Envelope:**
-  ```json
-  // Success
-  { "success": true, "session": { ... } }
-  
-  // Error
-  { "success": false, "message": "Descriptive error message" }
-  ```
+- **Web Authentication:** Host-only `HttpOnly; SameSite=Lax` opaque session cookie (`__Host-app_sid` in production, `app_sid` in development) plus group cookie (`__Host-app_ag` / `app_ag`).
+- **Desktop Authentication:** `Authorization: Bearer <opaqueToken>` issued by `POST /api/auth/desktop/login`.
+- **CSRF Protection:** Cookie-authenticated mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) require Fetch Metadata + `Origin` allowlist checks and the session-bound `X-CSRF-Token` header returned on login / `/api/auth/me`.
+- **User Identity & Timezone Scoping:** Authenticated routes use `appSessionAuth`, reading `req.user.id` and `req.timezone` (`users.timezone`, defaulting to `"UTC"`) without trusting client-supplied `userId`.
 
 ---
 
-## API Route Catalogue
+## Standardized Response Format
 
-### 1. Authentication (`/api/auth`)
+**Success:**
+```json
+{
+  "success": true,
+  "message": "Optional human-readable summary",
+  "data": {}
+}
+```
+*(Some domain controllers return flat domain keys alongside `success: true`, e.g., `{ success: true, session }`, `{ success: true, streak }`, or `{ success: true, tasks }`.)*
 
-| Method | Endpoint | Auth | Purpose | Key Body Params |
-| :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Public | Register new account | `username, email, password, fullName` |
-| `POST` | `/api/auth/verify-email` | Public | Verify registration OTP | `email, otp` |
-| `POST` | `/api/auth/resend-code` | Public | Resend verification code| `email` |
-| `POST` | `/api/auth/login` | Public | Authenticate user | `email, password` |
-| `POST` | `/api/auth/request-password-reset` | Public | Send reset OTP | `email` |
-| `POST` | `/api/auth/reset-password` | Public | Reset password with OTP | `email, otp, newPassword` |
-| `GET` | `/api/auth/check-auth` | User | Verify cookie & return user | None |
-| `POST` | `/api/auth/logout` | User | Invalidate cookie | None |
+**Error:**
+```json
+{
+  "success": false,
+  "code": "OPTIONAL_ERROR_CODE",
+  "message": "Descriptive error reason"
+}
+```
 
-### 2. User & Profile (`/api/user`)
+---
 
-| Method | Endpoint | Auth | Purpose | Key Body Params |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/user/profile` | User | Fetch profile & settings | None |
-| `PATCH` | `/api/user/profile` | User | Update allowlisted fields | `fullName` |
-| `PATCH` | `/api/user/password`| User | Change password | `currentPassword, newPassword` |
-| `PATCH` | `/api/user/settings`| User | Update user settings | `theme, session` |
+## Endpoint Catalogue
 
-### 3. Focus Sessions (`/api/session`)
+### Authentication & Sessions (`/api/auth`)
 
-| Method | Endpoint | Auth | Purpose | Key Body Params |
-| :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/session/start` | User | Initialize active session | `sessionId, title, plannedDuration, taskIds, sessionSegments` |
-| `PATCH` | `/api/session/:id` | User | Update session progress | `duration, sessionSegments, pauseEvents, status, completionType` |
-| `POST` | `/api/session/:id/feedback`| User | Record session review | `mood, focus, distractions, submittedAt` |
-| `GET` | `/api/session/active` | User | Fetch active session | None |
-| `GET` | `/api/session/history`| User | List past completed sessions| `query: page, limit` |
-| `GET` | `/api/session/today-insights` | User | Aggregate today's metrics | None |
+| Method | Path | Protection | Purpose |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Public + RL | Create unverified user and email 6-digit OTP |
+| `POST` | `/api/auth/verify-email` | Public + RL | Atomically consume Redis OTP and verify email |
+| `POST` | `/api/auth/resend-code` | Public + RL | Re-issue verification OTP (60s cooldown) |
+| `POST` | `/api/auth/request-password-reset` | Public + RL | Issue password reset OTP |
+| `POST` | `/api/auth/reset-password` | Public + RL | Reset password & revoke active sessions |
+| `POST` | `/api/auth/login` | Public + RL | Web cookie login (sets opaque session + group cookies) |
+| `POST` | `/api/auth/desktop/login` | Non-browser + RL | Electron Bearer login |
+| `GET` | `/api/auth/me` | Auth | Resolve current user, active session & CSRF token |
+| `POST` | `/api/auth/logout` | Auth + CSRF | Revoke current session |
+| `POST` | `/api/auth/logout-all` | Auth + CSRF | Revoke all user sessions (`auth_version++`) |
+| `POST` | `/api/auth/change-password` | Auth + CSRF | Verify old password, update hash & rotate sessions |
+| `GET` | `/api/auth/sessions` | Auth | List active/recent device sessions |
+| `DELETE` | `/api/auth/sessions/:sessionId` | Auth + CSRF | Revoke a specific device session |
+| `GET` | `/api/auth/accounts` | Group Cookie | List accounts linked in browser session group |
+| `POST` | `/api/auth/switch-account` | Group CSRF + RL | Switch active account inside browser session group |
+| `POST` | `/api/auth/accounts/:userId/remove` | Group CSRF | Unlink account from browser session group |
 
-### 4. Tasks (`/api/task`)
+---
 
-| Method | Endpoint | Auth | Purpose | Key Body Params |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/task` | User | List all user tasks | `query: status, goal` |
-| `POST` | `/api/task` | User | Create task | `title, goal, priority, dueDate, plannedDate` |
-| `PATCH` | `/api/task/:id` | User | Mutate task fields | `title, status, priority, plannedDate, dueDate` |
-| `PATCH` | `/api/task/reorder` | User | Batch update task order | `orderedIds: [taskId]` |
-| `DELETE` | `/api/task/:id` | User | Delete task | None |
+### Focus Sessions (`/api/session`)
 
-### 5. Schedule Blocks (`/api/schedule-block`)
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `POST` | `/api/session/` | Start a session (idempotent via `clientSessionId`, enforces single active session) |
+| `PATCH` | `/api/session/:id` | Update active/completed/abandoned session state & segments |
+| `PATCH` | `/api/session/:id/progress` | Monotonic checkpoint update (`checkpointRevision`) |
+| `POST` | `/api/session/:id/feedback` | Submit post-session mood, focus rating & distraction notes |
+| `POST` | `/api/session/:id/task-outcome` | Mark linked task outcome after review |
+| `GET` | `/api/session/active` | Retrieve recoverable active session (`404`/null when none) |
+| `GET` | `/api/session/history` | Day-scoped session history |
+| `GET` | `/api/session/today` | Timezone-aware today session totals & focus-block count |
+| `GET` | `/api/session/all` | Paginated/all sessions |
+| `GET` | `/api/session/insights` | Timezone-aware productivity score, weekday distribution & insights |
 
-| Method | Endpoint | Auth | Purpose | Key Body Params |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/schedule-block` | User | Fetch schedule blocks | `query: date` |
-| `POST` | `/api/schedule-block` | User | Schedule block | `taskId, date, startTime, endTime, durationMinutes` |
-| `PATCH` | `/api/schedule-block/:id` | User | Resize or shift block | `startTime, endTime, durationMinutes, status` |
-| `DELETE` | `/api/schedule-block/:id` | User | Remove scheduled block | None |
+---
 
-### 6. Streaks (`/api/streak`)
+### Streaks & Adaptive Intelligence (`/api/streak`)
 
-| Method | Endpoint | Auth | Purpose | Key Body Params |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/streak/summary` | User | Process & fetch streak | None |
-| `PATCH` | `/api/streak/target` | User | Update daily focus target | `dailyTargetMinutes` |
-| `POST` | `/api/streak/freeze` | User | Manually consume freeze | None |
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/streak/summary` | Write-free streak summary, `daily_stats`, `adaptiveTarget` & shadow eligibility flags |
+| `GET` | `/api/streak/monthly` | Month calendar `daily_stats` evaluation (`product_date`) |
+| `GET` | `/api/streak/adaptive-target` | Evaluate adaptive target decision & idempotent shadow evaluation |
+| `POST` | `/api/streak/adaptive-target` | Persist generated recommendation and/or shadow observations |
+| `GET` | `/api/streak/adaptive-target/history` | Recommendation & decision audit history |
+| `POST` | `/api/streak/adaptive-target/decision` | Record `accepted`, `dismissed`, `reverted`, or `auto_applied` decision |
+| `POST` | `/api/streak/adaptive-target/accept` | Accept pending target recommendation |
+| `POST` | `/api/streak/adaptive-target/dismiss` | Dismiss recommendation (starts cooldown backoff) |
+| `POST` | `/api/streak/target-settings` | Update manual daily target & adaptive opt-in preference |
+| `PUT` | `/api/streak/target-settings` | Update manual daily target & adaptive opt-in preference |
+| `GET` | `/api/streak/:type` | Query streak sub-details |
 
-### 7. Notes (`/api/notes`)
+---
 
-| Method | Endpoint | Auth | Purpose | Key Body Params |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/notes` | User | Fetch user notes | None |
-| `POST` | `/api/notes` | User | Create note | `title, content, task, goal, tags` |
-| `PATCH` | `/api/notes/:id` | User | Update note content | `title, content, task, pinned` |
-| `DELETE` | `/api/notes/:id` | User | Delete note | None |
+### Tasks, Occurrences, Routines, Schedule, Goals, Notes, Planner & User
+
+| Prefix | Implemented Endpoints |
+| :--- | :--- |
+| `/api/tasks`, `/api/task` | `GET /`, `POST /`, `PATCH /reorder`, `GET /:id/friction`, `PATCH /:id`, `DELETE /:id` |
+| `/api/task-occurrences` | `GET /`, `POST /`, `POST /rollover`, `PATCH /:id/outcome`, `POST /:id/reschedule` |
+| `/api/routines` | `GET /occurrences/today`, `GET /occurrences`, `PUT`/`PATCH /occurrences/:occurrenceId/steps/:stepId`, `PUT`/`POST /occurrences/:occurrenceId/skip` & `unskip`, `GET`/`POST /`, `GET`/`PUT`/`PATCH`/`DELETE /:id`, `PUT`/`PATCH /:id/status` |
+| `/api/schedule-block` | `GET /`, `GET /capacity` (14-day $C_{14}$ overload check), `POST /`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| `/api/goals` | `GET /`, `POST /`, `GET /:id`, `PATCH /:id`, `DELETE /:id` |
+| `/api/notes` | `GET /`, `POST /`, `PATCH /:id`, `DELETE /:id` |
+| `/api/planner` | `GET /` (Unified planner workspace snapshot) |
+| `/api/user` | `GET /profile`, `PATCH /profile`, `GET /settings(/:type)`, `PATCH /settings(/:type)`, `POST /settings(/:type)/reset` |
+| `/api/general` | `GET /motivational` |
+| `/api/admin` | `appAdminAuth`-protected `/users*`, `/userSessions`, and `/developer-data/*` audit/generator tools |

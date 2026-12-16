@@ -15,7 +15,7 @@ class TaskOccurrenceService {
     return error;
   }
 
-  async ensureOccurrence(userId, data, timezone = null) {
+  async ensureOccurrence(userId, data, timezone = null, dbClient = null) {
     const { taskId, date, outcome = "pending", taskSnapshot, productDate: explicitProductDate } = data;
 
     if (!taskId) {
@@ -30,11 +30,20 @@ class TaskOccurrenceService {
 
     let resolvedSnapshot = taskSnapshot || null;
     if (!resolvedSnapshot) {
-      const task = await taskRepository.findById(userId, taskId);
+      const task = await taskRepository.findById(userId, taskId, dbClient);
       if (task) {
         resolvedSnapshot = {
           title: task.title,
           priority: task.priority || "medium",
+          estimatedMinutes: task.estimatedMinutes ?? null,
+        };
+      }
+    } else if (resolvedSnapshot.estimatedMinutes === undefined) {
+      const task = await taskRepository.findById(userId, taskId, dbClient);
+      if (task) {
+        resolvedSnapshot = {
+          ...resolvedSnapshot,
+          estimatedMinutes: task.estimatedMinutes ?? null,
         };
       }
     }
@@ -42,10 +51,10 @@ class TaskOccurrenceService {
     return await taskOccurrenceRepository.upsert(userId, taskId, productDate, {
       outcome,
       taskSnapshot: resolvedSnapshot,
-    });
+    }, dbClient);
   }
 
-  async recordOutcome(userId, occurrenceId, updateData) {
+  async recordOutcome(userId, occurrenceId, updateData, dbClient = null) {
     const validOutcomes = [
       "pending",
       "completed",
@@ -64,7 +73,7 @@ class TaskOccurrenceService {
       );
     }
 
-    const existing = await taskOccurrenceRepository.findById(occurrenceId);
+    const existing = await taskOccurrenceRepository.findById(occurrenceId, dbClient);
     if (!existing || String(existing.userId) !== String(userId)) {
       throw this._createError("Task occurrence not found or access denied", 404);
     }
@@ -79,7 +88,7 @@ class TaskOccurrenceService {
       setPayload.completedAt = completedAt ? new Date(completedAt) : null;
     }
 
-    const pgOccurrence = await taskOccurrenceRepository.update(occurrenceId, setPayload);
+    const pgOccurrence = await taskOccurrenceRepository.update(occurrenceId, setPayload, dbClient);
     if (!pgOccurrence) {
       throw this._createError("Task occurrence not found or access denied", 404);
     }
@@ -87,7 +96,7 @@ class TaskOccurrenceService {
     return pgOccurrence;
   }
 
-  async reschedule(userId, occurrenceId, newDate, timezone = null) {
+  async reschedule(userId, occurrenceId, newDate, timezone = null, dbClient = null) {
     if (!newDate) {
       throw this._createError("newDate is required for rescheduling", 400);
     }
@@ -95,7 +104,7 @@ class TaskOccurrenceService {
     const tz = timezone || (await resolveUserTimezone(userId));
     const targetProductDate = getProductDate(newDate, tz);
 
-    const original = await taskOccurrenceRepository.findById(occurrenceId);
+    const original = await taskOccurrenceRepository.findById(occurrenceId, dbClient);
     if (!original || String(original.userId) !== String(userId)) {
       throw this._createError("Task occurrence not found or access denied", 404);
     }
@@ -108,21 +117,34 @@ class TaskOccurrenceService {
       );
     }
 
-    // 1. Update original occurrence
+    // 1. Update original occurrence (preserves historical snapshotEstimatedMinutes)
     const updatedOriginal = await taskOccurrenceRepository.update(occurrenceId, {
       outcome: "rescheduled",
       rescheduledToDate: targetProductDate,
-    });
+    }, dbClient);
 
-    // 2. Ensure next occurrence
+    // 2. Ensure next occurrence with latest live task estimate
+    const liveTask = original.taskId
+      ? await taskRepository.findById(userId, original.taskId, dbClient).catch(() => null)
+      : null;
+    const nextSnapshot = {
+      title: liveTask?.title || original.snapshotTitle || original.taskSnapshot?.title,
+      priority: liveTask?.priority || original.snapshotPriority || original.taskSnapshot?.priority || "medium",
+      estimatedMinutes:
+        liveTask?.estimatedMinutes !== undefined
+          ? liveTask.estimatedMinutes
+          : (original.snapshotEstimatedMinutes ?? original.taskSnapshot?.estimatedMinutes ?? null),
+    };
+
     const nextOccurrence = await taskOccurrenceRepository.upsert(
       userId,
       original.taskId,
       targetProductDate,
       {
         outcome: "pending",
-        taskSnapshot: original.taskSnapshot || { title: original.snapshotTitle, priority: original.snapshotPriority },
-      }
+        taskSnapshot: nextSnapshot,
+      },
+      dbClient
     );
 
     // 3. Keep Task.plannedProductDate in sync
@@ -130,7 +152,7 @@ class TaskOccurrenceService {
       await taskRepository.update(userId, original.taskId, {
         customPlannedDate: targetProductDate,
         plannedDate: targetProductDate,
-      });
+      }, dbClient);
     }
 
     return {
@@ -139,7 +161,14 @@ class TaskOccurrenceService {
     };
   }
 
-  async syncTaskPlannedDate(userId, task, previousPlannedDate, timezone = null) {
+  async syncTaskPlannedDate(
+    userId,
+    task,
+    previousPlannedDate,
+    timezone = null,
+    dbClient = null,
+    asOfDate = new Date()
+  ) {
     if (!task) return null;
     const taskId = task.id || task._id;
     if (!taskId) return null;
@@ -148,10 +177,20 @@ class TaskOccurrenceService {
     const taskSnapshot = {
       title: task.title,
       priority: task.priority || "medium",
+      estimatedMinutes: task.estimatedMinutes ?? null,
     };
 
     const planned = task.customPlannedDate || task.plannedProductDate || task.plannedDate;
     if (!planned) {
+      if (previousPlannedDate) {
+        const todayProductDate = getProductDate(asOfDate, tz);
+        await taskOccurrenceRepository.deletePendingOnOrAfterDate(
+          userId,
+          taskId,
+          todayProductDate,
+          dbClient
+        );
+      }
       return null;
     }
 
@@ -164,10 +203,11 @@ class TaskOccurrenceService {
         const oldOcc = await taskOccurrenceRepository.findUserTaskOccurrenceOnDate(
           userId,
           taskId,
-          oldProductDate
+          oldProductDate,
+          dbClient
         );
         if (oldOcc && oldOcc.outcome === "pending") {
-          return await this.reschedule(userId, oldOcc.id, newProductDate, tz);
+          return await this.reschedule(userId, oldOcc.id, newProductDate, tz, dbClient);
         }
       }
     }
@@ -181,7 +221,8 @@ class TaskOccurrenceService {
         outcome: "pending",
         taskSnapshot,
       },
-      tz
+      tz,
+      dbClient
     );
   }
 
@@ -190,7 +231,8 @@ class TaskOccurrenceService {
     task,
     previousStatus,
     asOfDate = new Date(),
-    timezone = null
+    timezone = null,
+    dbClient = null
   ) {
     if (!task) return null;
     const taskId = task.id || task._id;
@@ -205,7 +247,8 @@ class TaskOccurrenceService {
       let occurrence = await taskOccurrenceRepository.findUserTaskOccurrenceOnDate(
         userId,
         taskId,
-        todayProductDate
+        todayProductDate,
+        dbClient
       );
 
       if (!occurrence && (task.plannedDate || task.plannedProductDate || task.customPlannedDate)) {
@@ -214,7 +257,8 @@ class TaskOccurrenceService {
           occurrence = await taskOccurrenceRepository.findUserTaskOccurrenceOnDate(
             userId,
             taskId,
-            pDate
+            pDate,
+            dbClient
           );
         }
       }
@@ -222,8 +266,8 @@ class TaskOccurrenceService {
       if (occurrence && ["pending", "partially_completed"].includes(occurrence.outcome)) {
         return await this.recordOutcome(userId, occurrence.id || occurrence._id, {
           outcome: "completed",
-          completedAt: new Date(),
-        });
+          completedAt: task.completedAt || new Date(),
+        }, dbClient);
       } else if (
         (task.plannedProductDate === todayProductDate || task.customPlannedDate === todayProductDate)
       ) {
@@ -234,9 +278,15 @@ class TaskOccurrenceService {
             date: today,
             productDate: todayProductDate,
             outcome: "completed",
-            taskSnapshot: { title: task.title, priority: task.priority },
+            completedAt: task.completedAt || new Date(),
+            taskSnapshot: {
+              title: task.title,
+              priority: task.priority,
+              estimatedMinutes: task.estimatedMinutes ?? null,
+            },
           },
-          tz
+          tz,
+          dbClient
         );
       }
     }
@@ -249,7 +299,8 @@ class TaskOccurrenceService {
       let todayOccurrence = await taskOccurrenceRepository.findUserTaskOccurrenceOnDate(
         userId,
         taskId,
-        todayProductDate
+        todayProductDate,
+        dbClient
       );
 
       if (todayOccurrence && todayOccurrence.outcome === "completed") {
@@ -258,7 +309,7 @@ class TaskOccurrenceService {
         return await this.recordOutcome(userId, todayOccurrence.id || todayOccurrence._id, {
           outcome: nextOutcome,
           completedAt: null,
-        });
+        }, dbClient);
       }
     }
 
@@ -267,7 +318,8 @@ class TaskOccurrenceService {
       let occurrence = await taskOccurrenceRepository.findUserTaskOccurrenceOnDate(
         userId,
         taskId,
-        todayProductDate
+        todayProductDate,
+        dbClient
       );
 
       if (!occurrence && (task.plannedDate || task.plannedProductDate)) {
@@ -275,14 +327,15 @@ class TaskOccurrenceService {
         occurrence = await taskOccurrenceRepository.findUserTaskOccurrenceOnDate(
           userId,
           taskId,
-          pDate
+          pDate,
+          dbClient
         );
       }
 
       if (occurrence && ["pending", "partially_completed"].includes(occurrence.outcome)) {
         return await this.recordOutcome(userId, occurrence.id || occurrence._id, {
           outcome: "cancelled",
-        });
+        }, dbClient);
       }
     }
 
@@ -294,13 +347,14 @@ class TaskOccurrenceService {
       let todayOccurrence = await taskOccurrenceRepository.findUserTaskOccurrenceOnDate(
         userId,
         taskId,
-        todayProductDate
+        todayProductDate,
+        dbClient
       );
 
       if (todayOccurrence && todayOccurrence.outcome === "cancelled") {
         return await this.recordOutcome(userId, todayOccurrence.id || todayOccurrence._id, {
           outcome: "pending",
-        });
+        }, dbClient);
       }
     }
 
@@ -319,7 +373,7 @@ class TaskOccurrenceService {
 
   async getOccurrences(userId, query = {}, timezone = null) {
     const tz = timezone || (await resolveUserTimezone(userId));
-    await this.evaluateMissedOccurrences(userId, new Date(), tz);
+    const todayProductDate = getProductDate(new Date(), tz);
 
     let occs = [];
     if (query.date) {
@@ -356,6 +410,15 @@ class TaskOccurrenceService {
       const taskList = await taskRepository.findByIds(userId, taskIds);
       const taskMap = new Map(taskList.map((t) => [String(t.id), t]));
       for (const occ of occs) {
+        const occPDate =
+          typeof occ.productDate === "string"
+            ? occ.productDate.slice(0, 10)
+            : occ.productDate instanceof Date
+            ? occ.productDate.toISOString().slice(0, 10)
+            : null;
+        if (occPDate && occPDate < todayProductDate && occ.outcome === "pending") {
+          occ.outcome = "missed";
+        }
         occ.taskId = taskMap.get(String(occ.taskId)) || null;
         if (!occ.taskId && occ.snapshotTitle) {
           occ.taskTitle = occ.snapshotTitle;
@@ -397,10 +460,9 @@ class TaskOccurrenceService {
     if (result.rolledOver && result.rolledOver.length > 0) {
       try {
         const { default: StreakService } = await import("./streakService.js");
-        const fromStart = productDateToStart(fromProductDate, tz);
-        const toStart = productDateToStart(toProductDate, tz);
-        await StreakService.processDailyStreak(userId, fromStart, tz);
-        await StreakService.processDailyStreak(userId, toStart, tz);
+        await StreakService.processDailyStreak(userId, new Date(), tz, {
+          affectedDates: [fromProductDate, toProductDate],
+        });
       } catch (err) {
         console.error("Streak recalculation error after rollover:", err);
       }

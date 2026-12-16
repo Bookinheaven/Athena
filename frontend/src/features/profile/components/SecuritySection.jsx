@@ -1,11 +1,15 @@
 import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { KeyRound, Eye, EyeOff, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAuth } from "@contexts/AuthContext";
 import authService from "@services/authService";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
 
 export const SecuritySection = () => {
+  const navigate = useNavigate();
+  const { notifyPasswordChanged } = useAuth();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -33,7 +37,7 @@ export const SecuritySection = () => {
       return;
     }
 
-    const complexityRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_\-+=\[{\]};:'",<.>/?\\|`~]).+$/;
+    const complexityRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_\-+=[{\]};:'",<.>/?\\|`~]).+$/;
     if (!complexityRegex.test(newPassword)) {
       setError(
         "New password must contain at least one uppercase letter, one lowercase letter, one number, and one special character."
@@ -60,6 +64,13 @@ export const SecuritySection = () => {
         setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
+        if (res?.reauthRequired) {
+          notifyPasswordChanged();
+          navigate("/login", {
+            replace: true,
+            state: { message: "Password updated successfully! Please sign in again." },
+          });
+        }
       } else {
         setError(res?.message || "Failed to change password.");
       }

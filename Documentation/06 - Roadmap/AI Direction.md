@@ -1,25 +1,25 @@
 # AI Direction
 
-Athena's AI strategy is grounded in adaptive systems engineering rather than conversational novelty.
+the platform's AI strategy is grounded in adaptive systems engineering rather than conversational novelty.
 
 ---
 
-## What Athena AI Is NOT
+## What Platform AI Is NOT
 
-Athena will **not** build:
+The platform will **not** build:
 - A generic conversational chatbot in the corner of the screen.
 - Hallucinating agents that generate fake tasks.
 - Unsupervised autonomous actions that mutate user schedules without confirmation.
 
 ---
 
-## What Athena AI IS
+## What Platform AI IS
 
-Athena’s artificial intelligence will operate as an **observant, adaptive co-pilot** focused on structural planning and burnout defense:
+the platform's artificial intelligence will operate as an **observant, adaptive co-pilot** focused on structural planning and burnout defense:
 
 ```mermaid
 graph TD
-    History[Clean Historical Telemetry] --> Engine[Athena Adaptive Engine]
+    History[Clean Historical Telemetry] --> Engine[Platform Adaptive Engine]
     Engine --> Advise1[Adaptive Daily Targets: Auto-adjusting minutes based on fatigue]
     Engine --> Advise2[Capacity Warnings: Alerting when a day is mathematically overbooked]
     Engine --> Advise3[Optimal Focus Scheduling: Recommending peak-hour blocks]
@@ -27,7 +27,7 @@ graph TD
 ```
 
 ### 1. Dynamic Daily Targets
-- Automatically scaling daily focus targets up when consistency is high, and gently dialing targets down when repeated red days or freeze usage signal impending burnout (building upon the unwired prototype in `backend/utils/adaptiveTarget.js`).
+- Automatically scaling daily focus targets up when consistency is high, and gently dialing targets down when repeated red days or freeze usage indicate unsustainable load (`backend/utils/targetEngine.js` & `backend/utils/shadowTargetEngine.js`).
 
 ### 2. Workload & Capacity Warnings
 - Detecting overbooked days before work begins:
@@ -39,6 +39,11 @@ graph TD
 
 ---
 
-## Timing on the Roadmap
+## Current Production vs. Experimental AI Status
 
-Athena’s AI layer will be developed **only after** the core engine is stable, the [[Data Collection Audit]] is complete, and reliable behavioral baselines exist.
+- **Implemented Deterministic Intelligence (`dev` branch):**
+  - Dynamic Daily Targets + Shadow Telemetry (`targetEngine.js`, `shadowTargetEngine.js`, `adaptive_recommendations`, `adaptive_shadow_recommendations`)
+  - 14-Day Rolling Capacity & Overload Warnings (`capacityEngine.js` via `GET /api/schedule-block/capacity`)
+  - Repeated-Deferral Task Friction Detection (`taskFrictionEngine.js` via `GET /api/task/:id/friction`)
+  - Timezone-Aware Session Insights & Productivity Scoring (`generateInsights.js` via `GET /api/session/insights`)
+- **Experimental / Unmerged Prototypes:** FastAPI reinforcement learning (`ai_service/`) and LLM schedule planning prototypes (`backend/services/ai/*`) reside on unmerged feature/research branches (`origin/feature/ai`, `research/ai-model-v2`) pending offline shadow evaluation and safety readiness.

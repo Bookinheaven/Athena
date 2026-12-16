@@ -1,6 +1,6 @@
 # Daily Outcome Model
 
-Athena models days as categorical achievement outcomes rather than arbitrary numeric tallies.
+The platform models days as categorical achievement outcomes rather than arbitrary numeric tallies.
 
 ---
 

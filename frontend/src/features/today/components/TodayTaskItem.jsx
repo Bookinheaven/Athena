@@ -1,13 +1,16 @@
+import React from "react";
 import { CheckCircle2, Circle, Play } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 
-export default function TodayTaskItem({
+export default React.memo(function TodayTaskItem({
   task,
   goalObj,
+  parentTitle = null,
   onToggleStatus,
   onStartFocus,
 }) {
   const isCompleted = task.status === "completed";
+  const resolvedParentTitle = parentTitle || task.parentTitle || null;
 
   return (
     <div
@@ -35,6 +38,11 @@ export default function TodayTaskItem({
         </button>
 
         <div className="min-w-0 flex-1 space-y-1">
+          {resolvedParentTitle && (
+            <p className="text-[11px] text-muted-foreground truncate">
+              {resolvedParentTitle} › <span className="sr-only">{task.title}</span>
+            </p>
+          )}
           <p
             className={`text-sm font-medium truncate ${
               isCompleted
@@ -53,6 +61,14 @@ export default function TodayTaskItem({
             {goalObj && task.priority === "high" && <span>·</span>}
             {task.priority === "high" && (
               <span className="text-destructive font-medium">High</span>
+            )}
+            {task.estimatedMinutes != null && (
+              <>
+                {(goalObj || task.priority === "high") && <span>·</span>}
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  ~{task.estimatedMinutes}m
+                </span>
+              </>
             )}
           </div>
         </div>
@@ -74,4 +90,4 @@ export default function TodayTaskItem({
       </div>
     </div>
   );
-}
+});

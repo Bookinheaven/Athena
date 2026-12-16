@@ -3,20 +3,20 @@
 > **Status:** Specification / Architectural Blueprint  
 > **Branch:** `feat/adaptive-ai-arch`  
 > **Domain:** Behavioral Telemetry, Derived Signals, Deterministic & Statistical Adaptation  
-> **Scope:** Definition of Athena's adaptive co-pilot system grounded strictly in real product data.  
+> **Scope:** Definition of the platform's adaptive co-pilot system grounded strictly in real product data.  
 > **Constraints:** No LLM, no machine learning models, no conversational chatbot, no gamification, no database migrations, no speculative telemetry in this phase.
 
 ---
 
 ## 1. Executive Summary & Foundational Principles
 
-Athena's adaptive intelligence architecture is designed as an **observant, adaptive co-pilot** rather than an autonomous decision-maker or generative chatbot. The system's purpose is to protect the user from cognitive overload, assist in realistic workload planning, and support sustainable deep-work habits through **transparent, explainable, and user-overridable recommendations**.
+the platform's adaptive intelligence architecture is designed as an **observant, adaptive co-pilot** rather than an autonomous decision-maker or generative chatbot. The system's purpose is to protect the user from cognitive overload, assist in realistic workload planning, and support sustainable deep-work habits through **transparent, explainable, and user-overridable recommendations**.
 
 ### Core Tenets
 
-1. **Grounded in Actual Telemetry:** Every adaptation must derive from verifiable, persisted behavioral data already captured by Athena's execution loop (Focus sessions, task occurrences, schedule blocks, daily stats, and user settings).
+1. **Grounded in Actual Telemetry:** Every adaptation must derive from verifiable, persisted behavioral data already captured by the platform's execution loop (Focus sessions, task occurrences, schedule blocks, daily stats, and user settings).
 2. **Deterministic & Statistical First:** Machine learning and generative AI are explicitly rejected where deterministic logic, statistical rollups, or simple threshold heuristics provide greater transparency, predictability, and user trust.
-3. **No Silent Mutation:** Athena will **never** silently alter user plans, reschedule commitments, change priorities, or delete tasks without explicit user approval.
+3. **No Silent Mutation:** the platform will **never** silently alter user plans, reschedule commitments, change priorities, or delete tasks without explicit user approval.
 4. **Transparent Provenance ("Show the Math"):** Every recommendation must explain *why* it was generated using user-visible behavioral facts (e.g., *"You have rescheduled this task 4 times across 3 days"* rather than opaque statements like *"AI detected low motivation"*).
 5. **Non-Judgmental & Non-Diagnostic:** The system records and responds to behavioral actions, not psychological diagnoses. Terms like "ADHD", "laziness", "burnout syndrome", or "executive dysfunction" are strictly forbidden in product interfaces and code semantics.
 
@@ -24,7 +24,7 @@ Athena's adaptive intelligence architecture is designed as an **observant, adapt
 
 ## 2. Data Observability Audit: Three Categorical Boundaries
 
-To prevent speculative features from corrupting system design, all data in Athena is partitioned into three strict categories:
+To prevent speculative features from corrupting system design, all data in the platform is partitioned into three strict categories:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -46,7 +46,7 @@ To prevent speculative features from corrupting system design, all data in Athen
 ```
 
 ### 2.1. Directly Observed Data
-Data explicitly captured and persisted by Athena's PostgreSQL schemas:
+Data explicitly captured and persisted by the platform's PostgreSQL schemas:
 
 * **Execution Sessions (`sessions`):** `startedAt`, `endedAt`, `durationSeconds`, `plannedDurationSeconds`, `totalFocusMinutes`, `totalBreakMinutes`, `pauseCount`, `totalPauseDurationSeconds`, `interruptions`, `status` (`active`, `completed`), `completionType` (`completed`, `skipped`, `abandoned`), `sessionTaskOutcome` (`completed`, `partially_completed`, `not_completed`), snapshot schedule block bindings.
 * **Session Segments (`session_segments`):** `segmentIndex`, `type` (`focus`, `break`), `durationSeconds`, `totalDurationSeconds`, `startedAt`, `completedAt`.
@@ -194,7 +194,7 @@ graph LR
 * **Low Confidence Fallback:** Suppress until 3 sessions have accumulated.
 
 ### Adaptation 4: Dynamic Daily Focus Target Adjustment
-* **Trigger:** Consistency analysis over past 7 product days (leveraging `backend/utils/adaptiveTarget.js` model):
+* **Trigger:** Consistency analysis over past 7 product days (`backend/utils/targetEngine.js` + `backend/services/streakService.js`):
   * **Increase:** Past 5 active days have $\ge 100\%$ target achievement, zero freezes consumed, and current target $< \text{maxTargetMinutes}$.
   * **Decrease:** $\ge 2$ Red days OR $\ge 2$ freezes used in past 7 days, and current target $> \text{minTargetMinutes}$.
 * **Minimum Confidence:** $\ge 5$ evaluated days in the 7-day window.
@@ -297,12 +297,12 @@ The architecture consists of **6 decoupled layers** with strict unidirectional d
 
 ## 8. Missing Data & Instrumentation Gaps
 
-Before subsequent phases can expand adaptive capabilities, the following specific telemetry gaps exist in Athena today:
+Before subsequent phases can expand adaptive capabilities, the following specific telemetry gaps exist in the platform today:
 
 | Missing Telemetry | Why It Is Needed | Can Existing Data Approximate It? | Worth Instrumenting in Future? | Recommended Future Instrumentation |
 | :--- | :--- | :--- | :--- | :--- |
 | **Task Estimation ($T_{\text{est}}$)** | To compare estimated vs actual task duration. | No. Currently tasks have no estimated duration field; only `schedule_blocks` have duration. | **High Value** | Add optional `estimatedMinutes` field to `Task` entity in future schema milestone. |
-| **Offline Context Switches** | Measuring how often user switches active application windows during focus. | No. Desktop runtime only detects manual pause events. | **Low Value** (Privacy Risk) | Reject. OS-level window snooping violates Athena's privacy-first posture. |
+| **Offline Context Switches** | Measuring how often user switches active application windows during focus. | No. Desktop runtime only detects manual pause events. | **Low Value** (Privacy Risk) | Reject. OS-level window snooping violates the platform's privacy-first posture. |
 | **Granular Task Creation Origin** | Knowing if task was created from Planner, Today quick-add, or converted from a Note. | Partially (inferred from timestamp and initial date). | **Low Value** | Not critical for MVP adaptation. |
 | **Explicit Rest/Vacation Mode** | Differentiating intentional rest days from forgotten or abandoned days. | Partially (currently handled by consuming Freeze tokens). | **High Value** | Add planned rest day toggle so streaks are paused without consuming emergency freezes. |
 
@@ -310,9 +310,9 @@ Before subsequent phases can expand adaptive capabilities, the following specifi
 
 ## 9. AI Safety, Ethics & Trust Boundaries
 
-Athena's adaptive co-pilot must adhere to strict ethical and operational boundaries:
+the platform's adaptive co-pilot must adhere to strict ethical and operational boundaries:
 
-### What Athena Will NEVER Do
+### What the Platform Will NEVER Do
 1. **No Silent Mutations:** Never automatically move a task to another day, change its priority, or alter its status without a confirmation click.
 2. **No Diagnostic or Psychiatric Claims:** Never label user behavior with clinical terminology (e.g. "ADHD paralysis", "executive failure", "dopamine crash"). Recommendations must describe observable events (e.g. *"This task has been postponed 4 times"*).
 3. **No Fake Urgency or Shaming:** Never use manipulative notifications, guilt-inducing copy (e.g. *"You're failing your goals"*), or artificial streaks.
@@ -321,47 +321,33 @@ Athena's adaptive co-pilot must adhere to strict ethical and operational boundar
 
 ---
 
-## 10. Initial MVP Scope: Phase 1 Implementation Targets
+## 10. Current Production Implementation vs. Experimental Prototypes
 
-The MVP adaptive implementation will focus exclusively on **3 high-confidence, low-complexity capabilities**:
+### Implemented in Production (`dev` branch)
+1. **Adaptive Daily Focus Target (`backend/utils/targetEngine.js` & `backend/services/streakService.js`):** Evaluates a rolling 7-day window (`TARGET_WINDOW_DAYS = 7`, requiring `>= 5` active days), recommends bounded `±5m` adjustments within `[minTargetMinutes, maxTargetMinutes]`, persists lifecycle events in `adaptive_recommendations`, and enforces dismissal cooldown backoff.
+2. **Shadow Telemetry & Evaluation (`backend/utils/shadowTargetEngine.js` & `adaptiveRecommendationRepository.js`):** Runs candidate policies (`rule_v3_target_only` v3.0.0-shadow, `prod_v1_cooldown_backoff` v1.1.0-shadow) silently on eligible `recommended`, `stable`, and `cooldown` days, guarded by database uniqueness on `(user_id, product_date, algorithm_key, algorithm_version)` and advisory transaction locks without mutating user-facing state.
+3. **Capacity & Overload Intelligence (`backend/utils/capacityEngine.js` & `scheduleService.js`):** Computes 14-day rolling median focus capacity ($C_{14}$) and emits advisory overload warnings via `GET /api/schedule-block/capacity` when scheduled minutes exceed `OVERLOAD_THRESHOLD = 1.30`.
+4. **Task Friction Detection (`backend/utils/taskFrictionEngine.js` & `taskService.js`):** Flags unfinished tasks via `GET /api/task/:id/friction` when `rescheduleCount >= 3` and cumulative focus time is `< 10` minutes.
+5. **Session Analytics (`backend/utils/generateInsights.js` & `sessionService.js`):** Computes timezone-aware weekday distributions, weekly focus comparisons, and productivity scores (`GET /api/session/insights`, `GET /api/session/today`).
 
-```
-┌───────────────────────────────────────────────────────────────────────────┐
-│                           INITIAL MVP SCOPE                               │
-├─────────────────────────────────────┬─────────────────────────────────────┤
-│ 1. Dynamic Daily Focus Target       │ Auto-steps daily goal +/- 5m based  │
-│                                     │ on 7-day consistency and freezes.   │
-├─────────────────────────────────────┼─────────────────────────────────────┤
-│ 2. Planner Capacity Overload Alert  │ Advisory warning when scheduled day │
-│                                     │ exceeds 130% of 14-day capacity.    │
-├─────────────────────────────────────┼─────────────────────────────────────┤
-│ 3. Task Avoidance Drag Diagnostic   │ Subtle badge in Task Inspector for  │
-│                                     │ tasks rescheduled >= 3 times.       │
-└─────────────────────────────────────┴─────────────────────────────────────┘
-```
-
-### Rationale for MVP Selection
-* **Zero New Database Fields:** All 3 capabilities execute directly on existing PostgreSQL data in `daily_stats`, `streaks`, `task_occurrences`, and `schedule_blocks`.
-* **Zero External Dependencies:** 100% computed via pure in-memory JavaScript math functions.
-* **100% Explainable:** Each capability can be verified by the user by reviewing their own History calendar.
+### Experimental / Unmerged AI Prototypes
+Experimental FastAPI RL (`ai_service/`) and local LLM planning (`backend/services/ai/*`) prototypes exist on separate unmerged branches (`origin/feature/ai` and `research/ai-model-v2`). They are not deployed in production `dev`.
 
 ---
 
 ## 11. Explicitly Deferred Capabilities
 
-The following capabilities are recognized as valuable long-term concepts but are **strictly deferred** from Phase 1:
+The following capabilities remain **deferred** from the production runtime:
 
 1. **LLM Task Decomposition:** Generating subtasks using a generative model. *Deferred until prompt safety, latency boundaries, and user opt-in infrastructure are established.*
-2. **Predictive Session Failure Model:** Machine learning model to predict mid-session abandonment based on pause patterns. *Deferred until dataset contains $> 10,000$ validated sessions.*
-3. **Automatic Smart Schedule Block Placement:** Constraint-satisfaction solver to auto-tile the user's day. *Deferred because manual time-blocking is a foundational cognitive habit in Athena's philosophy.*
-4. **Natural Language Weekly Executive Summary:** LLM-generated reflection report. *Deferred to Phase 3.*
+2. **Predictive Session Failure Model:** Machine learning model to predict mid-session abandonment based on pause patterns. *Deferred until telemetry history supports validated offline evaluation.*
+3. **Automatic Smart Schedule Block Placement:** Constraint-satisfaction solver to auto-tile the user's day. *Deferred because manual time-blocking is a foundational cognitive habit in the platform's philosophy.*
+4. **Natural Language Weekly Executive Summary:** LLM-generated reflection report. *Deferred to a later phase.*
 
 ---
 
 ## 12. Verification & Architectural Invariants
 
-* **Schema Independence:** This architecture introduces zero schema migrations and zero breaking API changes.
-* **Testing Strategy for Future Implementation:**
-  * Feature layer must be covered by deterministic unit tests verifying edge cases (0 active days, 1 active day, leap days, timezone crossing).
-  * Decision engine must be covered by tabular truth-table tests asserting exact output intents for simulated inputs.
-* **User Control Guarantee:** Every adaptive feature must include an explicit toggle in `Settings -> Focus` allowing complete opt-out.
+* **Persistence & Idempotency:** Production target recommendations and shadow candidate logs are persisted in PostgreSQL (`0005_adaptive_recommendation_telemetry.sql`) with database-backed uniqueness and zero-PII JSONB snapshots; read endpoints such as `GET /api/streak/summary` remain write-free.
+* **Testing Strategy:** Unit, timezone, shadow concurrency, and PostgreSQL integration tests in `backend/tests/` (`targetEngine`, `shadowTargetEngine`, `adaptiveTelemetry.test.js`, `shadowEvaluation.test.js`, `capacityEngine`, `taskFrictionEngine`) plus frontend UI tests (`adaptiveRecommendation.test.jsx`) verify truth tables and lifecycle invariants.
+* **User Control Guarantee:** Adaptive suggestions require explicit opt-in (`streaks.adaptive_target_enabled`) configurable in Settings -> Focus.
