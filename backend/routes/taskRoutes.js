@@ -14,6 +14,26 @@ router.post("/", taskController.createTask);
 
 router.patch("/reorder", taskController.reorderTasks);
 
+router.get(
+  "/:id/hierarchy",
+  [param("id").isUUID()],
+  taskController.getTaskHierarchy
+);
+router.post(
+  "/:id/subtasks",
+  [param("id").isUUID()],
+  taskController.createSubtask
+);
+router.post(
+  "/:id/breakdown",
+  [
+    param("id").isUUID(),
+    body("subtasks").isArray({ min: 1, max: 20 }),
+    body("subtasks.*.title").isString().trim().notEmpty().isLength({ max: 200 }),
+    body("dismissFriction").optional().isBoolean(),
+  ],
+  taskController.breakdownTask
+);
 router.get("/:id/friction", taskController.getTaskFriction);
 router.get(
   "/:id/friction/advisory",

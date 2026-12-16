@@ -124,12 +124,12 @@ function translatePgHierarchyError(err, context = "update") {
 }
 
 class TaskRepository {
-  async findById(userId, taskId) {
+  async findById(userId, taskId, dbClient = null) {
     const cleanTaskId = normalizeTaskId(taskId || userId);
     const cleanUserId = taskId ? normalizeUserId(userId) : null;
     if (!cleanTaskId) return null;
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const condition = cleanUserId
       ? and(eq(tasks.id, cleanTaskId), eq(tasks.userId, cleanUserId))
       : eq(tasks.id, cleanTaskId);
@@ -138,10 +138,10 @@ class TaskRepository {
     return toDomainTask(rows[0]);
   }
 
-  async findByUserId(userId) {
+  async findByUserId(userId, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) return [];
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(tasks)
@@ -150,10 +150,10 @@ class TaskRepository {
     return rows.map(toDomainTask);
   }
 
-  async findByGoalId(goalId) {
+  async findByGoalId(goalId, dbClient = null) {
     const cleanGoalId = normalizeGoalId(goalId);
     if (!cleanGoalId) return [];
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(tasks)
@@ -161,13 +161,26 @@ class TaskRepository {
     return rows.map(toDomainTask);
   }
 
-  async findByIds(userId, taskIds) {
+  async findParentIdsWithActiveChildren(taskIds = [], dbClient = null) {
+    const cleanIds = Array.from(new Set(taskIds.map(normalizeTaskId).filter(Boolean)));
+    if (cleanIds.length === 0) return new Set();
+
+    const db = dbClient || getDrizzleDb();
+    const rows = await db
+      .selectDistinct({ parentTaskId: tasks.parentTaskId })
+      .from(tasks)
+      .where(and(inArray(tasks.parentTaskId, cleanIds), ne(tasks.status, "cancelled")));
+
+    return new Set(rows.map((r) => r.parentTaskId).filter(Boolean));
+  }
+
+  async findByIds(userId, taskIds, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId || !Array.isArray(taskIds) || taskIds.length === 0) return [];
     const cleanTaskIds = taskIds.map(normalizeTaskId).filter(Boolean);
     if (cleanTaskIds.length === 0) return [];
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(tasks)
@@ -444,12 +457,12 @@ class TaskRepository {
     return getDrizzleDb().transaction(execute);
   }
 
-  async update(userId, taskId, data) {
+  async update(userId, taskId, data, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
     if (!cleanTaskId) return null;
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const fieldsToSet = {
       updatedAt: new Date(),
     };
@@ -500,12 +513,12 @@ class TaskRepository {
     return toDomainTask(rows[0]);
   }
 
-  async delete(userId, taskId) {
+  async delete(userId, taskId, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
     if (!cleanTaskId) return null;
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const condition = cleanUserId
       ? and(eq(tasks.id, cleanTaskId), eq(tasks.userId, cleanUserId))
       : eq(tasks.id, cleanTaskId);

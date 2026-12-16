@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../../../contexts/AuthContext.jsx";
 import plannerService from "../../../../services/plannerService.js";
 import taskService from "../../../../services/taskService.js";
 import goalService from "../../../../services/goalService.js";
@@ -7,12 +8,19 @@ import notesService from "../../../../services/notesService.js";
 import sessionService from "../../../../services/sessionService.js";
 import routineService from "../../../../services/routineService.js";
 import { usePlannerStore } from "../../../stores/plannerStore.js";
-import { isTaskPlannedForToday, getTodayProductDate, formatScheduleConfirmation } from "@/utils/dateUtils.js";
+import { getTodayProductDate, formatScheduleConfirmation } from "@/utils/dateUtils.js";
 import toast from "react-hot-toast";
 import { APP_EVENTS } from "@/config/events";
+import {
+  getParentTaskId,
+  getTaskId,
+  isActionableTodayTask,
+} from "../utils/taskHierarchy.js";
 
 export const usePlannerData = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const currentUserId = (user?.id || user?._id)?.toString() || null;
   const { setSelectedTaskId, setSelectedGoalId, setSelectedNoteId } =
     usePlannerStore();
 
@@ -31,6 +39,13 @@ export const usePlannerData = () => {
   const [taskDefaultGoalId, setTaskDefaultGoalId] = useState(null);
   const [taskDefaultPlannedToday, setTaskDefaultPlannedToday] = useState(false);
 
+  const [breakdownModalOpen, setBreakdownModalOpen] = useState(false);
+  const [breakdownTask, setBreakdownTask] = useState(null);
+  const [breakdownFrictionContext, setBreakdownFrictionContext] = useState(null);
+
+  const [hierarchyConfirmPrompt, setHierarchyConfirmPrompt] = useState(null);
+  const [isHierarchyConfirmSubmitting, setIsHierarchyConfirmSubmitting] = useState(false);
+
   const [goalModalOpen, setGoalModalOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState(null);
 
@@ -39,6 +54,15 @@ export const usePlannerData = () => {
 
   const [durationModalOpen, setDurationModalOpen] = useState(false);
   const [tasksToStart, setTasksToStart] = useState([]);
+
+  // Reset transient hierarchy/modal state cleanly on account switch
+  useEffect(() => {
+    setBreakdownModalOpen(false);
+    setBreakdownTask(null);
+    setBreakdownFrictionContext(null);
+    setHierarchyConfirmPrompt(null);
+    setIsHierarchyConfirmSubmitting(false);
+  }, [currentUserId]);
 
   // 1. Initial Consolidated Data Fetch
   const loadPlannerData = useCallback(async () => {
@@ -118,9 +142,9 @@ export const usePlannerData = () => {
     };
   }, [loadPlannerData]);
 
-  // Derived Collections using canonical product date matching (drift-proof across timezones)
+  // Derived Collections using canonical product date & backend commitment rules
   const todayTasks = useMemo(() => {
-    return tasks.filter((t) => isTaskPlannedForToday(t));
+    return tasks.filter((t) => isActionableTodayTask(t, tasks));
   }, [tasks]);
 
   const activeTasks = useMemo(() => {
@@ -132,24 +156,49 @@ export const usePlannerData = () => {
   // 2. Task Mutations
   const handleToggleTaskStatus = useCallback(
     async (taskId, currentStatus) => {
+      const targetTask = tasks.find((t) => getTaskId(t) === taskId);
       const newStatus = currentStatus === "completed" ? "todo" : "completed";
       setTasks((prev) =>
-        prev.map((t) => (t._id === taskId ? { ...t, status: newStatus } : t))
+        prev.map((t) => (getTaskId(t) === taskId ? { ...t, status: newStatus } : t))
       );
 
       try {
-        await taskService.updateTask(taskId, { status: newStatus });
+        const updated = await taskService.updateTask(taskId, { status: newStatus });
+        await loadPlannerData();
         window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+
+        const parentId = getParentTaskId(updated || targetTask);
+        if (newStatus === "completed" && parentId && updated?.readyToCompleteParent) {
+          const parentTask = tasks.find((t) => getTaskId(t) === parentId);
+          if (parentTask && parentTask.status !== "completed") {
+            setHierarchyConfirmPrompt({
+              kind: "ready_to_complete_parent",
+              parentId,
+              parentTitle: parentTask.title,
+            });
+          }
+        }
       } catch (err) {
-        console.error("Failed to toggle status:", err);
         setTasks((prev) =>
           prev.map((t) =>
-            t._id === taskId ? { ...t, status: currentStatus } : t
+            getTaskId(t) === taskId ? { ...t, status: currentStatus } : t
           )
         );
+        if (err?.status === 409 && err?.code === "UNFINISHED_SUBTASKS") {
+          setHierarchyConfirmPrompt({
+            kind: "unfinished_subtasks",
+            taskId,
+            taskTitle: targetTask?.title || "this task",
+            unfinishedChildrenCount:
+              err?.data?.unfinishedChildrenCount ?? 1,
+          });
+          return;
+        }
+        console.error("Failed to toggle status:", err);
+        toast.error(err?.message || "Failed to update task status");
       }
     },
-    []
+    [tasks, loadPlannerData]
   );
 
   const handleAddToToday = useCallback(
@@ -275,17 +324,127 @@ export const usePlannerData = () => {
 
   const handleDeleteTask = useCallback(
     async (taskId) => {
-      setTasks((prev) => prev.filter((t) => t._id !== taskId));
+      const prevTasks = tasks;
+      setTasks((prev) => prev.filter((t) => getTaskId(t) !== taskId));
       setSelectedTaskId((prev) => (prev === taskId ? null : prev));
       try {
         await taskService.deleteTask(taskId);
+        await loadPlannerData();
         window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+        toast.success("Task deleted");
       } catch (err) {
         console.error("Failed to delete task:", err);
+        setTasks(prevTasks);
+        toast.error(err?.message || "Failed to delete task");
       }
     },
-    [setSelectedTaskId]
+    [tasks, loadPlannerData, setSelectedTaskId]
   );
+
+  const handleCancelTask = useCallback(
+    async (taskId) => {
+      const targetTask = tasks.find((t) => getTaskId(t) === taskId);
+      try {
+        await taskService.cancelTask(taskId);
+        await loadPlannerData();
+        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+        toast.success("Task cancelled");
+      } catch (err) {
+        if (err?.status === 409 && err?.code === "ACTIVE_SUBTASKS") {
+          setHierarchyConfirmPrompt({
+            kind: "active_subtasks",
+            taskId,
+            taskTitle: targetTask?.title || "this task",
+            activeChildrenCount: err?.data?.activeChildrenCount ?? 1,
+          });
+          return;
+        }
+        console.error("Failed to cancel task:", err);
+        toast.error(err?.message || "Failed to cancel task");
+      }
+    },
+    [tasks, loadPlannerData]
+  );
+
+  const handleCreateSubtask = useCallback(
+    async (parentTaskId, payload) => {
+      const created = await taskService.createSubtask(parentTaskId, payload);
+      await loadPlannerData();
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+      toast.success("Subtask added");
+      return created;
+    },
+    [loadPlannerData]
+  );
+
+  const handleRequestReparent = useCallback(
+    (taskId, targetParentId = null) => {
+      const targetTask = tasks.find((t) => getTaskId(t) === taskId);
+      const targetParent = targetParentId
+        ? tasks.find((t) => getTaskId(t) === targetParentId)
+        : null;
+      setHierarchyConfirmPrompt({
+        kind: "reparent",
+        taskId,
+        targetParentId: targetParentId ?? null,
+        taskTitle: targetTask?.title || "this task",
+        targetParentTitle: targetParent?.title || null,
+      });
+    },
+    [tasks]
+  );
+
+  const openBreakdownModal = useCallback((task, frictionContext = null) => {
+    if (!task) return;
+    setBreakdownTask(task);
+    setBreakdownFrictionContext(frictionContext || null);
+    setBreakdownModalOpen(true);
+  }, []);
+
+  const handleBreakdownSuccess = useCallback(async () => {
+    await loadPlannerData();
+    window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+    toast.success("Subtasks created");
+  }, [loadPlannerData]);
+
+  const handleConfirmHierarchyPrompt = useCallback(async () => {
+    if (!hierarchyConfirmPrompt || isHierarchyConfirmSubmitting) return;
+    setIsHierarchyConfirmSubmitting(true);
+    try {
+      if (hierarchyConfirmPrompt.kind === "unfinished_subtasks") {
+        await taskService.completeTask(hierarchyConfirmPrompt.taskId, {
+          confirmCompleteChildren: true,
+        });
+        toast.success("Parent and unfinished subtasks completed");
+      } else if (hierarchyConfirmPrompt.kind === "active_subtasks") {
+        await taskService.cancelTask(hierarchyConfirmPrompt.taskId, {
+          cascadeCancel: true,
+        });
+        toast.success("Parent and active subtasks cancelled");
+      } else if (hierarchyConfirmPrompt.kind === "ready_to_complete_parent") {
+        await taskService.completeTask(hierarchyConfirmPrompt.parentId);
+        toast.success("Parent task completed");
+      } else if (hierarchyConfirmPrompt.kind === "reparent") {
+        await taskService.reparentTask(
+          hierarchyConfirmPrompt.taskId,
+          hierarchyConfirmPrompt.targetParentId
+        );
+        toast.success(
+          hierarchyConfirmPrompt.targetParentId
+            ? "Task moved under parent"
+            : "Subtask detached to top level"
+        );
+      }
+      setHierarchyConfirmPrompt(null);
+      await loadPlannerData();
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+    } catch (err) {
+      console.error("Failed to apply hierarchy action:", err);
+      toast.error(err?.message || "Could not complete action");
+    } finally {
+      setIsHierarchyConfirmSubmitting(false);
+    }
+  }, [hierarchyConfirmPrompt, isHierarchyConfirmSubmitting, loadPlannerData]);
 
   // 3. Goal Mutations
   const handleSaveGoal = useCallback(
@@ -448,6 +607,13 @@ export const usePlannerData = () => {
       durationModalOpen,
       setDurationModalOpen,
       tasksToStart,
+      breakdownModalOpen,
+      setBreakdownModalOpen,
+      breakdownTask,
+      breakdownFrictionContext,
+      hierarchyConfirmPrompt,
+      setHierarchyConfirmPrompt,
+      isHierarchyConfirmSubmitting,
     },
     actions: {
       toggleTaskStatus: handleToggleTaskStatus,
@@ -455,6 +621,13 @@ export const usePlannerData = () => {
       removeFromToday: handleRemoveFromToday,
       saveTask: handleSaveTask,
       deleteTask: handleDeleteTask,
+      cancelTask: handleCancelTask,
+      createSubtask: handleCreateSubtask,
+      requestReparent: handleRequestReparent,
+      openBreakdownModal,
+      handleBreakdownSuccess,
+      confirmHierarchyPrompt: handleConfirmHierarchyPrompt,
+      dismissHierarchyPrompt: () => setHierarchyConfirmPrompt(null),
       saveGoal: handleSaveGoal,
       deleteGoal: handleDeleteGoal,
       saveNote: handleSaveNote,

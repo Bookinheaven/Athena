@@ -430,6 +430,9 @@ export default class RequestService {
           const httpError = new Error(message);
           httpError.status = status;
           httpError.code = data?.code;
+          if (isClientErr && data && typeof data === "object") {
+            httpError.data = data;
+          }
           if (!isTransientStatus(status)) {
             httpError.isClientError = isClientErr;
             httpError.isNonRetryable = true;

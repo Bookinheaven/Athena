@@ -82,14 +82,15 @@ class BehavioralAdvisoryService {
     const tRepo = deps.taskRepo || this.taskRepo;
     const occRepo = deps.taskOccurrenceRepo || this.taskOccurrenceRepo;
     const sRepo = deps.sessionRepo || this.sessionRepo;
+    const dbClient = deps.dbClient || null;
 
-    const task = await tRepo.findById(userId, cleanTaskId);
+    const task = await tRepo.findById(userId, cleanTaskId, dbClient);
     if (!task) {
       throw createError("Task not found or access denied", 404);
     }
 
     const [occurrences, focusSeconds] = await Promise.all([
-      occRepo.findByUserAndTaskId(userId, cleanTaskId),
+      occRepo.findByUserAndTaskId(userId, cleanTaskId, dbClient),
       sRepo.getFocusSecondsForTask(userId, cleanTaskId),
     ]);
 
@@ -176,7 +177,8 @@ class BehavioralAdvisoryService {
     const now = options.now ? new Date(options.now) : new Date();
     const { cleanTaskId, friction } = await this._evaluateRawTaskFriction(
       userId,
-      taskId
+      taskId,
+      { dbClient: options.dbClient || null }
     );
     const snapshot = buildTaskFrictionSnapshot(friction);
     const cooldownUntil = computeTaskFrictionCooldownUntil(
@@ -192,6 +194,7 @@ class BehavioralAdvisoryService {
       triggerSnapshot: snapshot,
       cooldownUntil,
       now,
+      dbClient: options.dbClient || null,
       shouldRefreshExisting: (existing) => {
         if (existing.status !== ADVISORY_STATUSES.DISMISSED) return true;
         const evalState = evaluateTaskFrictionSuppression(

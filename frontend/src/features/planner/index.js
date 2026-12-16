@@ -17,6 +17,8 @@ export { default as RoutineCard } from "./components/RoutineCard.jsx";
 export { default as RoutineModal } from "./components/RoutineModal.jsx";
 export { default as RoutineDeleteModal } from "./components/RoutineDeleteModal.jsx";
 export { default as TaskModal } from "./components/TaskModal.jsx";
+export { default as TaskBreakdownModal } from "./components/TaskBreakdownModal.jsx";
+export { default as TaskHierarchyConfirmDialog } from "./components/TaskHierarchyConfirmDialog.jsx";
 export { default as GoalModal } from "./components/GoalModal.jsx";
 export { default as NoteModal } from "./components/NoteModal.jsx";
 export { default as DurationModal } from "./components/DurationModal.jsx";

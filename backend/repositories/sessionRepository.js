@@ -1688,6 +1688,147 @@ class SessionRepository {
     const breakdown = await this.getTaskFocusBreakdown(userId, taskId, options);
     return breakdown.attributedFocusSeconds;
   }
+
+  /**
+   * Computes non-double-counted focus totals for a one-level task hierarchy
+   * (parent + children) using authoritative M2.1 attribution & shared-session rules.
+   */
+  async getHierarchyFocusBreakdown(
+    userId,
+    parentTaskId,
+    childTaskIds = [],
+    options = {}
+  ) {
+    const cleanUserId = normalizeUserId(userId);
+    const cleanParentId = normalizeTaskId(parentTaskId);
+    const cleanChildIds = Array.from(
+      new Set((Array.isArray(childTaskIds) ? childTaskIds : []).map(normalizeTaskId).filter(Boolean))
+    ).filter((cid) => cid !== cleanParentId);
+
+    const allHierarchyIds = cleanParentId ? [cleanParentId, ...cleanChildIds] : cleanChildIds;
+    if (!cleanUserId || allHierarchyIds.length === 0) {
+      return {
+        parentTaskId: cleanParentId,
+        directFocusSeconds: 0,
+        childrenFocusSeconds: 0,
+        totalAttributedFocusSeconds: 0,
+        sharedFocusSeconds: 0,
+        attributedSessionsCount: 0,
+        sharedSessionsCount: 0,
+        unverifiedLegacySessionsCount: 0,
+      };
+    }
+
+    const includeActive = Boolean(options?.includeActive);
+    const statusFilter = includeActive ? "" : "AND s.status = 'completed'";
+
+    const pool = getPgPool();
+    const query = `
+      WITH hierarchy_tasks AS (
+        SELECT unnest($2::uuid[]) AS task_id
+      ),
+      session_links AS (
+        SELECT DISTINCT s.id AS session_id, s.total_focus_seconds, s.duration_seconds, link.task_id
+        FROM sessions s
+        JOIN LATERAL (
+          SELECT st.task_id FROM session_tasks st WHERE st.session_id = s.id
+          UNION
+          SELECT sb.task_id FROM schedule_blocks sb WHERE sb.id = s.schedule_block_id AND sb.task_id IS NOT NULL
+        ) link ON TRUE
+        JOIN hierarchy_tasks ht ON ht.task_id = link.task_id
+        WHERE s.user_id = $1
+          ${statusFilter}
+      ),
+      session_meta AS (
+        SELECT DISTINCT sl.session_id, sl.total_focus_seconds, sl.duration_seconds,
+          (
+            SELECT COUNT(DISTINCT tid)::int
+            FROM (
+              SELECT st2.task_id AS tid FROM session_tasks st2 WHERE st2.session_id = sl.session_id
+              UNION
+              SELECT sb2.task_id AS tid FROM sessions s2
+              JOIN schedule_blocks sb2 ON sb2.id = s2.schedule_block_id
+              WHERE s2.id = sl.session_id AND sb2.task_id IS NOT NULL
+            ) all_t
+          ) AS unique_task_count,
+          (
+            SELECT COALESCE(SUM(st_all.allocated_focus_seconds), 0)::int
+            FROM session_tasks st_all
+            WHERE st_all.session_id = sl.session_id AND st_all.allocated_focus_seconds IS NOT NULL
+          ) AS total_explicit_allocated_seconds
+        FROM session_links sl
+      ),
+      link_eval AS (
+        SELECT
+          sl.session_id,
+          sl.task_id,
+          sm.total_focus_seconds,
+          sm.duration_seconds,
+          sm.unique_task_count,
+          sm.total_explicit_allocated_seconds,
+          st_self.allocated_focus_seconds AS explicit_allocated_seconds,
+          st_self.allocation_source,
+          CASE
+            WHEN sm.unique_task_count = 1 THEN sm.total_focus_seconds
+            WHEN sm.unique_task_count > 1
+              AND st_self.allocated_focus_seconds IS NOT NULL
+              AND st_self.allocation_source IS NOT NULL
+              AND sm.total_explicit_allocated_seconds <= sm.total_focus_seconds
+              THEN st_self.allocated_focus_seconds
+            ELSE 0
+          END AS attributed_seconds,
+          (
+            sm.unique_task_count > 1
+            AND (
+              st_self.allocated_focus_seconds IS NULL
+              OR st_self.allocation_source IS NULL
+              OR sm.total_explicit_allocated_seconds > sm.total_focus_seconds
+            )
+          ) AS is_shared_link
+        FROM session_links sl
+        JOIN session_meta sm ON sm.session_id = sl.session_id
+        LEFT JOIN session_tasks st_self
+          ON st_self.session_id = sl.session_id AND st_self.task_id = sl.task_id
+      ),
+      session_rollup AS (
+        SELECT
+          le.session_id,
+          MAX(le.total_focus_seconds)::int AS total_focus_seconds,
+          MAX(le.duration_seconds)::int AS duration_seconds,
+          BOOL_OR(le.attributed_seconds > 0) AS has_attributed,
+          BOOL_OR(le.is_shared_link) AS has_shared
+        FROM link_eval le
+        GROUP BY le.session_id
+      )
+      SELECT
+        COALESCE((SELECT SUM(attributed_seconds) FROM link_eval WHERE task_id = $3), 0)::int AS direct_focus_seconds,
+        COALESCE((SELECT SUM(attributed_seconds) FROM link_eval WHERE task_id <> $3), 0)::int AS children_focus_seconds,
+        COALESCE((SELECT SUM(total_focus_seconds) FROM session_rollup WHERE has_shared), 0)::int AS shared_focus_seconds,
+        COALESCE((SELECT COUNT(*) FROM session_rollup WHERE has_attributed), 0)::int AS attributed_sessions_count,
+        COALESCE((SELECT COUNT(*) FROM session_rollup WHERE has_shared), 0)::int AS shared_sessions_count,
+        COALESCE((SELECT COUNT(*) FROM session_rollup WHERE total_focus_seconds = 0 AND duration_seconds > 0), 0)::int AS unverified_legacy_sessions_count
+    `;
+
+    const res = await pool.query(query, [
+      cleanUserId,
+      allHierarchyIds,
+      cleanParentId || "00000000-0000-0000-0000-000000000000",
+    ]);
+    const row = res?.rows?.[0] || {};
+    const directFocusSeconds = Number(row.direct_focus_seconds || 0);
+    const childrenFocusSeconds = Number(row.children_focus_seconds || 0);
+
+    return {
+      parentTaskId: cleanParentId,
+      directFocusSeconds,
+      childrenFocusSeconds,
+      totalAttributedFocusSeconds: directFocusSeconds + childrenFocusSeconds,
+      sharedFocusSeconds: Number(row.shared_focus_seconds || 0),
+      attributedSessionsCount: Number(row.attributed_sessions_count || 0),
+      sharedSessionsCount: Number(row.shared_sessions_count || 0),
+      unverifiedLegacySessionsCount: Number(row.unverified_legacy_sessions_count || 0),
+    };
+  }
 }
 
 export const sessionRepository = new SessionRepository();

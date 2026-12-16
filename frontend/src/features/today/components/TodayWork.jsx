@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, ArrowRight, CalendarCheck } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
@@ -6,9 +6,11 @@ import { Badge } from "@/components/ui/badge.jsx";
 import { Input } from "@/components/ui/input.jsx";
 import TodayTaskItem from "./TodayTaskItem.jsx";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
+import { buildTaskMap, getParentTitle } from "../../planner/utils/taskHierarchy.js";
 
 export default function TodayWork({
   tasks = [],
+  allTasks = null,
   completedTasks = [],
   goals = [],
   onToggleStatus,
@@ -22,6 +24,11 @@ export default function TodayWork({
   const navigate = useNavigate();
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const taskMap = useMemo(
+    () => buildTaskMap(Array.isArray(allTasks) ? allTasks : tasks),
+    [allTasks, tasks]
+  );
 
   const handleFormSubmit = async (e) => {
     e.preventDefault();
@@ -132,6 +139,7 @@ export default function TodayWork({
                 key={task._id}
                 task={task}
                 goalObj={goalObj}
+                parentTitle={getParentTitle(task, taskMap)}
                 onToggleStatus={onToggleStatus}
                 onStartFocus={onStartFocus}
               />

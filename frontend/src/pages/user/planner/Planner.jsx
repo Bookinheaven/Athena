@@ -13,6 +13,8 @@ import {
   NotesView,
   RoutinesView,
   TaskModal,
+  TaskBreakdownModal,
+  TaskHierarchyConfirmDialog,
   GoalModal,
   NoteModal,
   DurationModal,
@@ -187,6 +189,10 @@ export default function Planner() {
                 onRemoveFromToday={actions.removeFromToday}
                 onEditTask={actions.openEditTask}
                 onDeleteTask={actions.deleteTask}
+                onCancelTask={actions.cancelTask}
+                onCreateSubtask={actions.createSubtask}
+                onOpenBreakdown={actions.openBreakdownModal}
+                onReparentTask={actions.requestReparent}
                 onOpenCreateTask={() => actions.openCreateTask(null, false)}
                 onBatchUpdateTasks={actions.batchUpdateTasks}
               />
@@ -265,6 +271,21 @@ export default function Planner() {
           getPreferredFocusDurationSeconds(user?.id, user) / 60
         )}
         onConfirmStart={actions.confirmStartFocus}
+      />
+
+      <TaskBreakdownModal
+        open={modals.breakdownModalOpen}
+        onOpenChange={modals.setBreakdownModalOpen}
+        task={modals.breakdownTask}
+        frictionContext={modals.breakdownFrictionContext}
+        onSuccess={actions.handleBreakdownSuccess}
+      />
+
+      <TaskHierarchyConfirmDialog
+        prompt={modals.hierarchyConfirmPrompt}
+        isSubmitting={modals.isHierarchyConfirmSubmitting}
+        onCancel={actions.dismissHierarchyPrompt}
+        onConfirm={actions.confirmHierarchyPrompt}
       />
     </div>
   );

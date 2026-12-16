@@ -16,6 +16,12 @@ import { Badge } from "@/components/ui/badge.jsx";
 import { Input } from "@/components/ui/input.jsx";
 import { isTaskPlannedForToday, getTaskScheduleInfo } from "@/utils/dateUtils.js";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
+import {
+  buildTaskMap,
+  getParentTitle,
+  isActionableTodayTask,
+  isExcludedDecomposedParent,
+} from "../utils/taskHierarchy.js";
 
 export default function TodayPlanView({
   tasks = [],
@@ -30,8 +36,11 @@ export default function TodayPlanView({
 }) {
   const [unplannedSearch, setUnplannedSearch] = useState("");
 
+  const taskMap = useMemo(() => buildTaskMap(tasks), [tasks]);
+
   const todayTasks = useMemo(() => {
-    return tasks.filter((t) => isTaskPlannedForToday(t))
+    return tasks
+      .filter((t) => isActionableTodayTask(t, tasks))
       .sort((a, b) => (a.order || 0) - (b.order || 0));
   }, [tasks]);
 
@@ -43,7 +52,8 @@ export default function TodayPlanView({
     return tasks
       .filter((t) => {
         if (t.status === "completed" || t.status === "cancelled") return false;
-        return !isTaskPlannedForToday(t);
+        if (isTaskPlannedForToday(t)) return false;
+        return !isExcludedDecomposedParent(t, tasks);
       })
       .filter((t) => {
         if (!unplannedSearch.trim()) return true;
@@ -84,6 +94,7 @@ export default function TodayPlanView({
             todayTasks.map((task) => {
               const isCompleted = task.status === "completed";
               const goalObj = goals.find((g) => g._id === task.goal);
+              const parentTitle = getParentTitle(task, taskMap);
 
               return (
                 <div
@@ -111,6 +122,11 @@ export default function TodayPlanView({
                     </button>
 
                     <div className="min-w-0 flex-1 space-y-1">
+                      {parentTitle && (
+                        <p className="text-[11px] text-muted-foreground truncate">
+                          {parentTitle} › <span className="sr-only">{task.title}</span>
+                        </p>
+                      )}
                       <p
                         className={`text-sm font-medium truncate ${isCompleted
                             ? "line-through text-muted-foreground"
@@ -250,6 +266,7 @@ export default function TodayPlanView({
                   unplannedTasks.map((task) => {
                     const goalObj = goals.find((g) => g._id === task.goal);
                     const scheduleInfo = getTaskScheduleInfo(task);
+                    const parentTitle = getParentTitle(task, taskMap);
 
                     return (
                       <div
@@ -257,6 +274,11 @@ export default function TodayPlanView({
                         className="p-3 bg-secondary/30 hover:bg-secondary/60 rounded-xl border border-border/40 transition-colors flex items-center justify-between gap-3 group"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
+                          {parentTitle && (
+                            <p className="text-[10px] text-muted-foreground truncate">
+                              {parentTitle} › <span className="sr-only">{task.title}</span>
+                            </p>
+                          )}
                           <p className="text-xs font-medium text-foreground truncate">
                             {task.title}
                           </p>

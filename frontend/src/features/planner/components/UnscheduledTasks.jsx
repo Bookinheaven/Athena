@@ -15,6 +15,11 @@ import { Button } from "@/components/ui/button.jsx";
 import { Badge } from "@/components/ui/badge.jsx";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
 import { getTaskProductDate, getTaskScheduleInfo } from "@/utils/dateUtils.js";
+import {
+  buildTaskMap,
+  getParentTitle,
+  isActionableTimelineBacklogTask,
+} from "../utils/taskHierarchy.js";
 
 export default function UnscheduledTasks({
   tasks = [],
@@ -51,10 +56,12 @@ export default function UnscheduledTasks({
     );
   }, [scheduledBlocks]);
 
+  const taskMap = useMemo(() => buildTaskMap(tasks), [tasks]);
+
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
-      // Must not be completed
-      if (t.status === "completed" || t.status === "cancelled") return false;
+      // Exclude closed tasks and container parents with active scheduled children
+      if (!isActionableTimelineBacklogTask(t, tasks)) return false;
 
       // Filter Mode
       if (filterMode === "unscheduled" && scheduledTaskIds.has(t._id.toString())) {
@@ -355,6 +362,7 @@ export default function UnscheduledTasks({
             filteredTasks.map((task) => {
               const isScheduled = scheduledTaskIds.has(task._id.toString());
               const goalTitle = task.goal ? goalsMap.get(task.goal.toString()) : null;
+              const parentTitle = getParentTitle(task, taskMap);
 
               // Canonical schedule info
               const taskProductDate = getTaskProductDate(task);
@@ -375,6 +383,11 @@ export default function UnscheduledTasks({
                   <div className="flex items-start gap-2 min-w-0 flex-1">
                     <GripVertical className="w-3.5 h-3.5 text-muted-foreground/50 group-hover:text-foreground/80 mt-0.5 shrink-0 transition-colors" />
                     <div className="min-w-0 space-y-0.5">
+                      {parentTitle && (
+                        <p className="text-[10px] text-muted-foreground truncate">
+                          {parentTitle} › <span className="sr-only">{task.title}</span>
+                        </p>
+                      )}
                       <p className="text-xs font-semibold text-foreground truncate">
                         {task.title}
                       </p>

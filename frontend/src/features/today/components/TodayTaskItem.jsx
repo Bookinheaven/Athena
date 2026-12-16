@@ -4,10 +4,12 @@ import { Button } from "@/components/ui/button.jsx";
 export default function TodayTaskItem({
   task,
   goalObj,
+  parentTitle = null,
   onToggleStatus,
   onStartFocus,
 }) {
   const isCompleted = task.status === "completed";
+  const resolvedParentTitle = parentTitle || task.parentTitle || null;
 
   return (
     <div
@@ -35,6 +37,11 @@ export default function TodayTaskItem({
         </button>
 
         <div className="min-w-0 flex-1 space-y-1">
+          {resolvedParentTitle && (
+            <p className="text-[11px] text-muted-foreground truncate">
+              {resolvedParentTitle} › <span className="sr-only">{task.title}</span>
+            </p>
+          )}
           <p
             className={`text-sm font-medium truncate ${
               isCompleted

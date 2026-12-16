@@ -32,6 +32,8 @@ export function toDomainOccurrence(row) {
     rescheduledTo: rDate,
     rescheduledToDate: rDate,
     completedAt: row.completedAt,
+    excludedFromStreak: Boolean(row.excludedFromStreak),
+    exclusionReason: row.exclusionReason ?? null,
     notes: row.notes || "",
     taskSnapshot: {
       title: row.snapshotTitle,
@@ -47,10 +49,10 @@ export function toDomainOccurrence(row) {
 }
 
 class TaskOccurrenceRepository {
-  async findById(occurrenceId) {
+  async findById(occurrenceId, dbClient = null) {
     const cleanId = normalizeOccurrenceId(occurrenceId);
     if (!cleanId) return null;
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(taskOccurrences)
@@ -59,13 +61,13 @@ class TaskOccurrenceRepository {
     return toDomainOccurrence(rows[0]);
   }
 
-  async findUserTaskOccurrenceOnDate(userId, taskId, productDate) {
+  async findUserTaskOccurrenceOnDate(userId, taskId, productDate, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
     if (!cleanUserId || !cleanTaskId || !productDate) return null;
 
     const cleanDate = typeof productDate === "string" ? productDate.slice(0, 10) : productDate.toISOString().slice(0, 10);
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(taskOccurrences)
@@ -134,11 +136,11 @@ class TaskOccurrenceRepository {
     return rows.map(toDomainOccurrence);
   }
 
-  async findByUserAndTaskId(userId, taskId) {
+  async findByUserAndTaskId(userId, taskId, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
     if (!cleanUserId || !cleanTaskId) return [];
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .select()
       .from(taskOccurrences)
@@ -152,7 +154,7 @@ class TaskOccurrenceRepository {
     return rows.map(toDomainOccurrence);
   }
 
-  async upsert(userId, taskId, productDate, data = {}) {
+  async upsert(userId, taskId, productDate, data = {}, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
     if (!cleanUserId || !cleanTaskId || !productDate) {
@@ -160,7 +162,7 @@ class TaskOccurrenceRepository {
     }
 
     const cleanDate = typeof productDate === "string" ? productDate.slice(0, 10) : productDate.toISOString().slice(0, 10);
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
 
     const snapshot = data.taskSnapshot || {};
     const title = (snapshot.title || data.title || "Untitled Task").slice(0, 200);
@@ -221,10 +223,10 @@ class TaskOccurrenceRepository {
     return toDomainOccurrence(rows[0]);
   }
 
-  async update(occurrenceId, updateData) {
+  async update(occurrenceId, updateData, dbClient = null) {
     const cleanId = normalizeOccurrenceId(occurrenceId);
     if (!cleanId || !updateData) return null;
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
 
     const fieldsToSet = {
       updatedAt: new Date(),
@@ -362,7 +364,7 @@ class TaskOccurrenceRepository {
     return Number(rows[0]?.count) > 0;
   }
 
-  async syncPendingEstimatedMinutes(userId, taskId, estimatedMinutes) {
+  async syncPendingEstimatedMinutes(userId, taskId, estimatedMinutes, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
     if (!cleanUserId || !cleanTaskId) return 0;
@@ -372,7 +374,7 @@ class TaskOccurrenceRepository {
         ? null
         : normalizeEstimatedMinutes(estimatedMinutes);
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .update(taskOccurrences)
       .set({
@@ -391,12 +393,12 @@ class TaskOccurrenceRepository {
     return rows.length;
   }
 
-  async deletePendingByTaskId(userId, taskId) {
+  async deletePendingByTaskId(userId, taskId, dbClient = null) {
     const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
     if (!cleanUserId || !cleanTaskId) return 0;
 
-    const db = getDrizzleDb();
+    const db = dbClient || getDrizzleDb();
     const rows = await db
       .delete(taskOccurrences)
       .where(
@@ -409,6 +411,146 @@ class TaskOccurrenceRepository {
       .returning();
 
     return rows.length;
+  }
+
+  async deletePendingOnOrAfterDate(userId, taskId, fromProductDate, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    const cleanTaskId = normalizeTaskId(taskId);
+    if (!cleanUserId || !cleanTaskId || !fromProductDate) return [];
+
+    const fromStr =
+      typeof fromProductDate === "string"
+        ? fromProductDate.slice(0, 10)
+        : fromProductDate.toISOString().slice(0, 10);
+    const db = dbClient || getDrizzleDb();
+
+    const rows = await db
+      .delete(taskOccurrences)
+      .where(
+        and(
+          eq(taskOccurrences.userId, cleanUserId),
+          eq(taskOccurrences.taskId, cleanTaskId),
+          eq(taskOccurrences.outcome, "pending"),
+          gte(taskOccurrences.productDate, fromStr)
+        )
+      )
+      .returning({ productDate: taskOccurrences.productDate });
+
+    return rows
+      .map((r) =>
+        r.productDate instanceof Date
+          ? r.productDate.toISOString().slice(0, 10)
+          : String(r.productDate).slice(0, 10)
+      )
+      .filter(Boolean);
+  }
+
+  /**
+   * Reconciles `excluded_from_streak` on pending occurrences (`product_date >= todayProductDate`)
+   * for a parent task without deleting occurrence rows or mutating resolved historical outcomes.
+   *
+   * Rule:
+   * - Excluded (`decomposed_children`) iff >= 1 non-cancelled child is scheduled
+   *   (has `planned_product_date IS NOT NULL` or a non-cancelled occurrence >= today).
+   * - Restored (`excluded_from_streak = false`, `exclusion_reason = NULL`) when
+   *   zero scheduled non-cancelled children remain (all unscheduled, cancelled, detached, or deleted).
+   */
+  async reconcileParentStreakExclusion(
+    userId,
+    parentTaskId,
+    todayProductDate,
+    dbClient = null
+  ) {
+    const cleanUserId = normalizeUserId(userId);
+    const cleanParentId = normalizeTaskId(parentTaskId);
+    if (!cleanUserId || !cleanParentId || !todayProductDate) {
+      return { excluded: false, affectedDates: [] };
+    }
+
+    const todayStr =
+      typeof todayProductDate === "string"
+        ? todayProductDate.slice(0, 10)
+        : todayProductDate.toISOString().slice(0, 10);
+    const db = dbClient || getDrizzleDb();
+
+    const childRes = await db.execute(sql`
+      SELECT id, planned_product_date
+      FROM tasks
+      WHERE user_id = ${cleanUserId}::uuid
+        AND parent_task_id = ${cleanParentId}::uuid
+        AND status <> 'cancelled'
+    `);
+    const activeChildren = childRes.rows || [];
+
+    let hasScheduledActiveChild = activeChildren.some(
+      (c) => c.planned_product_date !== null && c.planned_product_date !== undefined
+    );
+
+    if (!hasScheduledActiveChild && activeChildren.length > 0) {
+      const childIds = activeChildren.map((c) => c.id);
+      const occCheck = await db
+        .select({ id: taskOccurrences.id })
+        .from(taskOccurrences)
+        .where(
+          and(
+            eq(taskOccurrences.userId, cleanUserId),
+            inArray(taskOccurrences.taskId, childIds),
+            gte(taskOccurrences.productDate, todayStr),
+            sql`${taskOccurrences.outcome} <> 'cancelled'`
+          )
+        )
+        .limit(1);
+      hasScheduledActiveChild = occCheck.length > 0;
+    }
+
+    let updatedRows;
+    if (hasScheduledActiveChild) {
+      updatedRows = await db
+        .update(taskOccurrences)
+        .set({
+          excludedFromStreak: true,
+          exclusionReason: "decomposed_children",
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(taskOccurrences.userId, cleanUserId),
+            eq(taskOccurrences.taskId, cleanParentId),
+            eq(taskOccurrences.outcome, "pending"),
+            gte(taskOccurrences.productDate, todayStr),
+            eq(taskOccurrences.excludedFromStreak, false)
+          )
+        )
+        .returning({ productDate: taskOccurrences.productDate });
+    } else {
+      updatedRows = await db
+        .update(taskOccurrences)
+        .set({
+          excludedFromStreak: false,
+          exclusionReason: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(taskOccurrences.userId, cleanUserId),
+            eq(taskOccurrences.taskId, cleanParentId),
+            eq(taskOccurrences.outcome, "pending"),
+            gte(taskOccurrences.productDate, todayStr),
+            eq(taskOccurrences.excludedFromStreak, true)
+          )
+        )
+        .returning({ productDate: taskOccurrences.productDate });
+    }
+
+    const affectedDates = updatedRows
+      .map((r) =>
+        r.productDate instanceof Date
+          ? r.productDate.toISOString().slice(0, 10)
+          : String(r.productDate).slice(0, 10)
+      )
+      .filter(Boolean);
+
+    return { excluded: hasScheduledActiveChild, affectedDates };
   }
 
   async rolloverBatch(userId, fromProductDate, toProductDate, taskIds) {

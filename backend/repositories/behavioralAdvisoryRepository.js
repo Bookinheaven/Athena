@@ -125,6 +125,7 @@ class BehavioralAdvisoryRepository {
     cooldownUntil = null,
     now = new Date(),
     shouldRefreshExisting = () => true,
+    dbClient = null,
   }) {
     const cleanUserId = normalizeUuid(userId);
     const cleanTaskId = taskId ? normalizeUuid(taskId) : null;
@@ -136,7 +137,7 @@ class BehavioralAdvisoryRepository {
     const nowDate = now instanceof Date ? now : new Date(now);
     const cooldownDate = cooldownUntil ? new Date(cooldownUntil) : null;
 
-    return db.transaction(async (tx) => {
+    const execute = async (tx) => {
       let insertedRows;
 
       if (advisoryType === ADVISORY_TYPES.TASK_FRICTION) {
@@ -236,7 +237,12 @@ class BehavioralAdvisoryRepository {
         .returning();
 
       return toDomainAdvisory(updatedRows[0]);
-    });
+    };
+
+    if (dbClient) {
+      return execute(dbClient);
+    }
+    return db.transaction(execute);
   }
 }
 

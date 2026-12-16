@@ -1,5 +1,19 @@
+import { validationResult } from "express-validator";
 import TaskService from "../services/taskService.js";
 import { sendSafeError } from "../utils/httpError.js";
+
+function handleValidationErrors(req, res) {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: errors.array(),
+    });
+    return true;
+  }
+  return false;
+}
 
 class TaskController {
   async createTask(req, res) {
@@ -16,6 +30,65 @@ class TaskController {
       sendSafeError(res, error, {
         context: "TaskController",
         fallbackMessage: "Failed to process task request.",
+      });
+    }
+  }
+
+  async createSubtask(req, res) {
+    if (handleValidationErrors(req, res)) return;
+    try {
+      const task = await TaskService.createChildTask(
+        req.user.id,
+        req.params.id,
+        req.body,
+        new Date(),
+        req.timezone
+      );
+      res.status(201).json(task);
+    } catch (error) {
+      sendSafeError(res, error, {
+        context: "TaskController.createSubtask",
+        fallbackMessage: "Failed to create subtask.",
+      });
+    }
+  }
+
+  async getTaskHierarchy(req, res) {
+    if (handleValidationErrors(req, res)) return;
+    try {
+      const hierarchy = await TaskService.getTaskHierarchy(
+        req.user.id,
+        req.params.id
+      );
+      res.status(200).json({ success: true, ...hierarchy });
+    } catch (error) {
+      sendSafeError(res, error, {
+        context: "TaskController.getTaskHierarchy",
+        fallbackMessage: "Failed to fetch task hierarchy.",
+      });
+    }
+  }
+
+  async breakdownTask(req, res) {
+    if (handleValidationErrors(req, res)) return;
+    try {
+      const idempotencyKey =
+        req.get("Idempotency-Key") ?? req.body?.idempotencyKey;
+      const result = await TaskService.breakdownTask(
+        req.user.id,
+        req.params.id,
+        idempotencyKey,
+        req.body,
+        new Date(),
+        req.timezone
+      );
+      const status = result.replay ? 200 : 201;
+      res.status(status).json({ success: true, ...result });
+    } catch (error) {
+      sendSafeError(res, error, {
+        context: "TaskController.breakdownTask",
+        fallbackMessage: "Failed to break down task.",
+        preserveFields: error?.code ? { code: error.code } : null,
       });
     }
   }
@@ -45,9 +118,18 @@ class TaskController {
 
       res.json(task);
     } catch (error) {
+      const preserveFields = {};
+      if (error?.code) preserveFields.code = error.code;
+      if (error?.unfinishedChildrenCount !== undefined) {
+        preserveFields.unfinishedChildrenCount = error.unfinishedChildrenCount;
+      }
+      if (error?.activeChildrenCount !== undefined) {
+        preserveFields.activeChildrenCount = error.activeChildrenCount;
+      }
       sendSafeError(res, error, {
         context: "TaskController",
         fallbackMessage: "Failed to process task request.",
+        preserveFields: Object.keys(preserveFields).length > 0 ? preserveFields : null,
       });
     }
   }

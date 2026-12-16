@@ -6,11 +6,16 @@ import StreakService from "../../../../services/streakService.js";
 import taskService from "../../../../services/taskService.js";
 import goalService from "../../../../services/goalService.js";
 import routineService from "../../../../services/routineService.js";
-import { isTaskPlannedForToday, getTodayProductDate } from "@/utils/dateUtils.js";
+import { getTodayProductDate } from "@/utils/dateUtils.js";
 import toast from "react-hot-toast";
 import { APP_EVENTS } from "@/config/events";
 import { registerTransientCacheCleaner } from "../../../../services/userStateService.js";
 import { getPreferredFocusDurationSeconds } from "../../focus/hooks/useFocusSettings.js";
+import {
+  getParentTaskId,
+  getTaskId,
+  isActionableTodayTask,
+} from "../../planner/utils/taskHierarchy.js";
 
 export const formatMinutes = (minutes = 0) => {
   if (isNaN(minutes) || minutes <= 0) return "0m";
@@ -92,6 +97,13 @@ export const useTodayData = () => {
   );
   const [isRoutinesLoading, setIsRoutinesLoading] = useState(!hasValidCache);
   const [isRoutinesError, setIsRoutinesError] = useState(false);
+  const [hierarchyConfirmPrompt, setHierarchyConfirmPrompt] = useState(null);
+  const [isHierarchyConfirmSubmitting, setIsHierarchyConfirmSubmitting] = useState(false);
+
+  useEffect(() => {
+    setHierarchyConfirmPrompt(null);
+    setIsHierarchyConfirmSubmitting(false);
+  }, [currentUserId]);
 
   const loadData = useCallback(async ({ isInitial = false } = {}) => {
     if (isInitial) {
@@ -185,9 +197,10 @@ export const useTodayData = () => {
     };
   }, [loadData]);
 
-  // Derived today's tasks using canonical product date matching (drift-proof across timezones)
+  // Derived today's tasks matching canonical product date & backend container exclusion rules
   const todayTasks = useMemo(() => {
-    return data.tasks.filter((t) => isTaskPlannedForToday(t))
+    return data.tasks
+      .filter((t) => isActionableTodayTask(t, data.tasks))
       .sort((a, b) => (a.order || 0) - (b.order || 0));
   }, [data.tasks]);
 
@@ -303,30 +316,78 @@ export const useTodayData = () => {
 
   const handleToggleTaskStatus = useCallback(
     async (taskId, currentStatus) => {
+      const targetTask = data.tasks.find((t) => getTaskId(t) === taskId);
       const newStatus = currentStatus === "completed" ? "todo" : "completed";
       setData((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) =>
-          t._id === taskId ? { ...t, status: newStatus } : t
+          getTaskId(t) === taskId ? { ...t, status: newStatus } : t
         ),
       }));
 
       try {
-        await taskService.updateTask(taskId, { status: newStatus });
+        const updated = await taskService.updateTask(taskId, { status: newStatus });
         window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+
+        const parentId = getParentTaskId(updated || targetTask);
+        if (newStatus === "completed" && parentId && updated?.readyToCompleteParent) {
+          const parentTask = data.tasks.find((t) => getTaskId(t) === parentId);
+          if (parentTask && parentTask.status !== "completed") {
+            setHierarchyConfirmPrompt({
+              kind: "ready_to_complete_parent",
+              parentId,
+              parentTitle: parentTask.title,
+            });
+          }
+        }
       } catch (err) {
-        console.error("Failed to update task status:", err);
         // Revert on failure
         setData((prev) => ({
           ...prev,
           tasks: prev.tasks.map((t) =>
-            t._id === taskId ? { ...t, status: currentStatus } : t
+            getTaskId(t) === taskId ? { ...t, status: currentStatus } : t
           ),
         }));
+        if (err?.status === 409 && err?.code === "UNFINISHED_SUBTASKS") {
+          setHierarchyConfirmPrompt({
+            kind: "unfinished_subtasks",
+            taskId,
+            taskTitle: targetTask?.title || "this task",
+            unfinishedChildrenCount:
+              err?.data?.unfinishedChildrenCount ?? 1,
+          });
+          return;
+        }
+        console.error("Failed to update task status:", err);
+        toast.error(err?.message || "Failed to update task status");
       }
     },
-    []
+    [data.tasks]
   );
+
+  const handleConfirmHierarchyPrompt = useCallback(async () => {
+    if (!hierarchyConfirmPrompt || isHierarchyConfirmSubmitting) return;
+    setIsHierarchyConfirmSubmitting(true);
+    try {
+      if (hierarchyConfirmPrompt.kind === "unfinished_subtasks") {
+        await taskService.completeTask(hierarchyConfirmPrompt.taskId, {
+          confirmCompleteChildren: true,
+        });
+        toast.success("Parent and unfinished subtasks completed");
+      } else if (hierarchyConfirmPrompt.kind === "ready_to_complete_parent") {
+        await taskService.completeTask(hierarchyConfirmPrompt.parentId);
+        toast.success("Parent task completed");
+      }
+      setHierarchyConfirmPrompt(null);
+      await loadData({ isInitial: false });
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+    } catch (err) {
+      console.error("Failed to confirm parent task completion:", err);
+      toast.error(err?.message || "Could not complete parent task");
+    } finally {
+      setIsHierarchyConfirmSubmitting(false);
+    }
+  }, [hierarchyConfirmPrompt, isHierarchyConfirmSubmitting, loadData]);
 
   const handleQuickAddTask = useCallback(
     async (title) => {
@@ -580,10 +641,14 @@ export const useTodayData = () => {
       targetMinutes,
     },
     insight: data.insights,
+    hierarchyConfirmPrompt,
+    isHierarchyConfirmSubmitting,
     actions: {
       handleStartFocus,
       handleStartRoutineStepFocus,
       handleToggleTaskStatus,
+      confirmHierarchyPrompt: handleConfirmHierarchyPrompt,
+      dismissHierarchyPrompt: () => setHierarchyConfirmPrompt(null),
       handleQuickAddTask,
       handleApplyTarget,
       handleDismissTarget,

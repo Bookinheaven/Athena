@@ -94,9 +94,17 @@ function hasDailyStatChanged(existingStat, nextPayload) {
   return false;
 }
 
+export function filterStreakEligibleTaskOccurrences(taskOccurrences = []) {
+  return (Array.isArray(taskOccurrences) ? taskOccurrences : []).filter(
+    (occ) => occ && !occ.excludedFromStreak
+  );
+}
+
 class StreakService {
   /**
    * Helper to compute unified task & routine commitment outcome metrics on a single day.
+   * Uses filterStreakEligibleTaskOccurrences so excluded decomposed-container
+   * occurrences are consistently omitted from both processDailyStreak and summary projections.
    *
    * @param {Array<object>} taskOccurrences
    * @param {Array<object>} routineOccurrences
@@ -104,8 +112,10 @@ class StreakService {
    * @returns {object}
    */
   evaluateCommitmentsArray(taskOccurrences = [], routineOccurrences = [], isCurrentDay = false) {
+    const eligibleTaskOccurrences = filterStreakEligibleTaskOccurrences(taskOccurrences);
+
     // 1. Task outcomes
-    const tasksTotalPlanned = taskOccurrences.length;
+    const tasksTotalPlanned = eligibleTaskOccurrences.length;
     let tasksCompleted = 0;
     let tasksPartiallyCompleted = 0;
     let tasksRescheduled = 0;
@@ -113,7 +123,7 @@ class StreakService {
     let tasksMissed = 0;
     let tasksPending = 0;
 
-    for (const occ of taskOccurrences) {
+    for (const occ of eligibleTaskOccurrences) {
       switch (occ.outcome) {
         case "completed":
           tasksCompleted++;
@@ -591,8 +601,9 @@ class StreakService {
       }
     }
     const forceFullReconcile = Boolean(options?.fullReconcile);
+    const externalTx = options?.tx || null;
 
-    return db.transaction(async (tx) => {
+    const execute = async (tx) => {
       // Serialize concurrent streak processing per user using PostgreSQL transaction-scoped advisory lock
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`streak:${cleanUserId}`}))`);
 
@@ -777,7 +788,12 @@ class StreakService {
         streakRate: todayEval.completionRate,
         freezeUsed: stats?.usedFreeze || 0,
       };
-    });
+    };
+
+    if (externalTx) {
+      return execute(externalTx);
+    }
+    return db.transaction(execute);
   }
 
   /**

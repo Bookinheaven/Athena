@@ -13,6 +13,7 @@ import {
   TodayError,
   DailyCloseoutModal,
 } from "../../../features/today";
+import { TaskHierarchyConfirmDialog } from "../../../features/planner";
 
 const UserDashboard = () => {
   const {
@@ -25,6 +26,8 @@ const UserDashboard = () => {
     progress,
     streak,
     insight,
+    hierarchyConfirmPrompt,
+    isHierarchyConfirmSubmitting,
     actions,
   } = useTodayData();
 
@@ -94,6 +97,7 @@ const UserDashboard = () => {
 
                 <TodayWork
                   tasks={tasks.today}
+                  allTasks={tasks.all}
                   completedTasks={tasks.completed}
                   goals={tasks.goals}
                   onToggleStatus={actions.handleToggleTaskStatus}
@@ -135,6 +139,13 @@ const UserDashboard = () => {
               progress={progress}
               streak={streak}
               goals={tasks.goals}
+            />
+
+            <TaskHierarchyConfirmDialog
+              prompt={hierarchyConfirmPrompt}
+              isSubmitting={isHierarchyConfirmSubmitting}
+              onCancel={actions.dismissHierarchyPrompt}
+              onConfirm={actions.confirmHierarchyPrompt}
             />
           </div>
         )}
