@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../../../contexts/AuthContext.jsx";
 import sessionService from "../../../../services/sessionService.js";
@@ -8,7 +8,12 @@ import goalService from "../../../../services/goalService.js";
 import routineService from "../../../../services/routineService.js";
 import { getTodayProductDate } from "@/utils/dateUtils.js";
 import toast from "react-hot-toast";
-import { APP_EVENTS } from "@/config/events";
+import {
+  APP_EVENTS,
+  createEventSourceId,
+  dispatchAppEvent,
+  isSelfDispatchedEvent,
+} from "@/config/events";
 import { registerTransientCacheCleaner } from "../../../../services/userStateService.js";
 import { getPreferredFocusDurationSeconds } from "../../focus/hooks/useFocusSettings.js";
 import {
@@ -69,65 +74,199 @@ async function ensureAdaptiveOnceInFlight(userId) {
   return promise;
 }
 
+const EMPTY_CORE_DATA = Object.freeze({
+  tasks: [],
+  goals: [],
+  streak: null,
+  insights: null,
+});
+
+function settleResource(promise) {
+  return Promise.resolve(promise).then(
+    (value) => ({ ok: true, value }),
+    (error) => ({ ok: false, error })
+  );
+}
+
+function getErrorMessage(error, fallback) {
+  return error?.message || fallback;
+}
+
 export const useTodayData = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const currentUserId = (user?.id || user?._id)?.toString();
+  const currentUserId = (user?.id || user?._id)?.toString() || null;
   const hasValidCache =
     todayDataCache.userId === currentUserId && todayDataCache.data !== null;
+  const hasValidRoutinesCache =
+    todayDataCache.userId === currentUserId &&
+    Array.isArray(todayDataCache.routineOccurrences);
+
+  const [instanceId] = useState(() => createEventSourceId("today"));
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const routinesRefetchSeqRef = useRef(0);
+  const activeUserIdRef = useRef(currentUserId);
+  const hasLoadedCoreRef = useRef(hasValidCache);
+  const hasLoadedRoutinesRef = useRef(hasValidRoutinesCache);
+  const pendingEventRefreshRef = useRef(false);
 
   const [isLoading, setIsLoading] = useState(!hasValidCache);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isError, setIsError] = useState(false);
+  const [error, setError] = useState(null);
+  const [refreshError, setRefreshError] = useState(null);
+  const [partialErrors, setPartialErrors] = useState({});
   const [data, setData] = useState(
-    hasValidCache
-      ? todayDataCache.data
-      : {
-          tasks: [],
-          goals: [],
-          streak: null,
-          insights: null,
-        }
+    hasValidCache ? todayDataCache.data : EMPTY_CORE_DATA
   );
 
   const [routineOccurrences, setRoutineOccurrences] = useState(
-    hasValidCache && todayDataCache.routineOccurrences
-      ? todayDataCache.routineOccurrences
-      : []
+    hasValidRoutinesCache ? todayDataCache.routineOccurrences : []
   );
-  const [isRoutinesLoading, setIsRoutinesLoading] = useState(!hasValidCache);
+  const [isRoutinesLoading, setIsRoutinesLoading] = useState(!hasValidRoutinesCache);
   const [isRoutinesError, setIsRoutinesError] = useState(false);
+  const [routinesRefreshError, setRoutinesRefreshError] = useState(null);
   const [hierarchyConfirmPrompt, setHierarchyConfirmPrompt] = useState(null);
   const [isHierarchyConfirmSubmitting, setIsHierarchyConfirmSubmitting] = useState(false);
 
+  const dataRef = useRef(data);
+  const routinesRef = useRef(routineOccurrences);
+
   useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  useEffect(() => {
+    routinesRef.current = routineOccurrences;
+  }, [routineOccurrences]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pendingEventRefreshRef.current = false;
+    };
+  }, []);
+
+  // Reset per-instance state cleanly when switching accounts
+  useEffect(() => {
+    if (activeUserIdRef.current !== currentUserId) {
+      activeUserIdRef.current = currentUserId;
+      requestSeqRef.current += 1;
+      routinesRefetchSeqRef.current += 1;
+      const cacheMatches =
+        todayDataCache.userId === currentUserId && todayDataCache.data !== null;
+      const routinesCacheMatches =
+        todayDataCache.userId === currentUserId &&
+        Array.isArray(todayDataCache.routineOccurrences);
+      hasLoadedCoreRef.current = cacheMatches;
+      hasLoadedRoutinesRef.current = routinesCacheMatches;
+      const nextInitialData = cacheMatches ? todayDataCache.data : EMPTY_CORE_DATA;
+      const nextInitialRoutines = routinesCacheMatches
+        ? todayDataCache.routineOccurrences
+        : [];
+      dataRef.current = nextInitialData;
+      routinesRef.current = nextInitialRoutines;
+      setData(nextInitialData);
+      setRoutineOccurrences(nextInitialRoutines);
+      setIsLoading(!cacheMatches);
+      setIsRefreshing(false);
+      setIsError(false);
+      setError(null);
+      setRefreshError(null);
+      setPartialErrors({});
+      setIsRoutinesLoading(!routinesCacheMatches);
+      setIsRoutinesError(false);
+      setRoutinesRefreshError(null);
+    }
     setHierarchyConfirmPrompt(null);
     setIsHierarchyConfirmSubmitting(false);
   }, [currentUserId]);
 
+  const syncCache = useCallback((userId, nextCoreData, nextOccurrences) => {
+    if (!userId) return;
+    todayDataCache = {
+      data: nextCoreData,
+      routineOccurrences: nextOccurrences,
+      userId,
+    };
+  }, []);
+
   const loadData = useCallback(async ({ isInitial = false } = {}) => {
-    if (isInitial) {
+    const reqId = ++requestSeqRef.current;
+    const targetUserId = currentUserId;
+    const treatAsInitial = isInitial || !hasLoadedCoreRef.current;
+
+    if (treatAsInitial) {
       setIsLoading(true);
       setIsError(false);
-      setIsRoutinesLoading(true);
-      setIsRoutinesError(false);
+      setError(null);
+      setRefreshError(null);
+      if (!hasLoadedRoutinesRef.current) {
+        setIsRoutinesLoading(true);
+        setIsRoutinesError(false);
+        setRoutinesRefreshError(null);
+      }
+    } else {
+      setIsRefreshing(true);
     }
+
     try {
-      const [tasksData, goalsData, streakData, todaysInsights, routinesData] =
+      const [tasksRes, goalsRes, streakRes, insightsRes, routinesRes] =
         await Promise.all([
-          taskService.getTasks().catch(() => []),
-          goalService.getGoals().catch(() => []),
-          StreakService.fetchStreak().catch(() => null),
-          sessionService.getTodaysInsights().catch(() => null),
-          routineService.getTodayOccurrences().catch((err) => {
-            console.error("Failed to load today routine occurrences:", err);
-            return null;
-          }),
+          settleResource(taskService.getTasks()),
+          settleResource(goalService.getGoals()),
+          settleResource(StreakService.fetchStreak()),
+          settleResource(sessionService.getTodaysInsights()),
+          settleResource(routineService.getTodayOccurrences()),
         ]);
 
-      let resolvedStreak = streakData || null;
-      if (shouldEnsureAdaptiveToday(resolvedStreak)) {
-        const ensured = await ensureAdaptiveOnceInFlight(currentUserId);
+      if (
+        !mountedRef.current ||
+        reqId !== requestSeqRef.current ||
+        targetUserId !== activeUserIdRef.current
+      ) {
+        return;
+      }
+
+      const nextPartialErrors = {};
+      if (!goalsRes.ok) {
+        nextPartialErrors.goals = getErrorMessage(
+          goalsRes.error,
+          "Couldn't load goals"
+        );
+      }
+      if (!streakRes.ok) {
+        nextPartialErrors.streak = getErrorMessage(
+          streakRes.error,
+          "Couldn't load streak and daily target"
+        );
+      }
+      if (!insightsRes.ok) {
+        nextPartialErrors.insights = getErrorMessage(
+          insightsRes.error,
+          "Couldn't load today's insight"
+        );
+      }
+      if (!routinesRes.ok) {
+        nextPartialErrors.routines = getErrorMessage(
+          routinesRes.error,
+          "Couldn't load today's routines"
+        );
+      }
+
+      let resolvedStreak = streakRes.ok ? streakRes.value || null : undefined;
+      if (streakRes.ok && shouldEnsureAdaptiveToday(resolvedStreak)) {
+        const ensured = await ensureAdaptiveOnceInFlight(targetUserId);
+        if (
+          !mountedRef.current ||
+          reqId !== requestSeqRef.current ||
+          targetUserId !== activeUserIdRef.current
+        ) {
+          return;
+        }
         if (ensured?.recommendation) {
           resolvedStreak = {
             ...resolvedStreak,
@@ -136,66 +275,156 @@ export const useTodayData = () => {
         }
       }
 
-      const nextData = {
-        tasks: Array.isArray(tasksData) ? tasksData : [],
-        goals: Array.isArray(goalsData) ? goalsData : [],
-        streak: resolvedStreak,
-        insights: todaysInsights?.insights || null,
-      };
-      setData(nextData);
-
-      let activeOccurrences = [];
-      if (routinesData === null) {
-        if (isInitial) setIsRoutinesError(true);
-      } else {
-        // Exclude occurrences for archived routines from Today dashboard
-        activeOccurrences = Array.isArray(routinesData)
-          ? routinesData.filter((occ) => occ.routineStatus !== "archived" && occ.status !== "archived")
+      // Independent optional routines widget
+      let nextRoutinesForCache = routinesRef.current;
+      if (routinesRes.ok) {
+        const activeOccurrences = Array.isArray(routinesRes.value)
+          ? routinesRes.value.filter(
+              (occ) => occ.routineStatus !== "archived" && occ.status !== "archived"
+            )
           : [];
+        routinesRef.current = activeOccurrences;
+        nextRoutinesForCache = activeOccurrences;
+        hasLoadedRoutinesRef.current = true;
         setRoutineOccurrences(activeOccurrences);
         setIsRoutinesError(false);
+        setRoutinesRefreshError(null);
+      } else {
+        console.error("Failed to load today routine occurrences:", routinesRes.error);
+        if (!hasLoadedRoutinesRef.current) {
+          setIsRoutinesError(true);
+          setRoutinesRefreshError(null);
+        } else {
+          // Preserve previously loaded routine occurrences on background failure
+          setIsRoutinesError(false);
+          setRoutinesRefreshError(nextPartialErrors.routines);
+        }
       }
 
-      // Persist to memory cache for instantaneous navigation
-      if (currentUserId) {
-        todayDataCache = {
-          data: nextData,
-          routineOccurrences: activeOccurrences,
-          userId: currentUserId,
+      // Essential dashboard resource: tasks
+      const prevData = dataRef.current;
+      if (!tasksRes.ok) {
+        const essentialMsg = getErrorMessage(
+          tasksRes.error,
+          "Failed to load today's work"
+        );
+        console.error("Failed to load Today tasks:", tasksRes.error);
+
+        if (!hasLoadedCoreRef.current) {
+          setIsError(true);
+          setError(essentialMsg);
+          setRefreshError(null);
+          setPartialErrors({ ...nextPartialErrors, tasks: essentialMsg });
+          return;
+        }
+
+        // Preserve previously loaded tasks while updating any optional slices that succeeded
+        const preservedData = {
+          tasks: prevData.tasks,
+          goals: goalsRes.ok
+            ? Array.isArray(goalsRes.value)
+              ? goalsRes.value
+              : []
+            : prevData.goals,
+          streak: streakRes.ok ? resolvedStreak : prevData.streak,
+          insights: insightsRes.ok
+            ? insightsRes.value?.insights || null
+            : prevData.insights,
         };
+        dataRef.current = preservedData;
+        setData(preservedData);
+        setIsError(false);
+        setError(null);
+        setRefreshError(essentialMsg);
+        setPartialErrors({ ...nextPartialErrors, tasks: essentialMsg });
+        syncCache(targetUserId, preservedData, nextRoutinesForCache);
+        return;
       }
+
+      const nextData = {
+        tasks: Array.isArray(tasksRes.value) ? tasksRes.value : [],
+        goals: goalsRes.ok
+          ? Array.isArray(goalsRes.value)
+            ? goalsRes.value
+            : []
+          : prevData.goals,
+        streak: streakRes.ok ? resolvedStreak : prevData.streak,
+        insights: insightsRes.ok
+          ? insightsRes.value?.insights || null
+          : prevData.insights,
+      };
+      dataRef.current = nextData;
+      hasLoadedCoreRef.current = true;
+      setData(nextData);
+      setIsError(false);
+      setError(null);
+      setRefreshError(null);
+      setPartialErrors(nextPartialErrors);
+      syncCache(targetUserId, nextData, nextRoutinesForCache);
     } catch (err) {
+      if (
+        !mountedRef.current ||
+        reqId !== requestSeqRef.current ||
+        targetUserId !== activeUserIdRef.current
+      ) {
+        return;
+      }
+      const errMsg = getErrorMessage(err, "Failed to load Today data");
       console.error("Failed to load Today data", err);
-      if (isInitial) setIsError(true);
+      if (!hasLoadedCoreRef.current) {
+        setIsError(true);
+        setError(errMsg);
+      } else {
+        setRefreshError(errMsg);
+      }
     } finally {
-      if (isInitial) {
+      if (
+        mountedRef.current &&
+        reqId === requestSeqRef.current &&
+        targetUserId === activeUserIdRef.current
+      ) {
         setIsLoading(false);
+        setIsRefreshing(false);
         setIsRoutinesLoading(false);
       }
     }
-  }, [currentUserId]);
+  }, [currentUserId, syncCache]);
 
   const refetch = useCallback(() => {
-    return loadData({ isInitial: true });
+    return loadData({ isInitial: !hasLoadedCoreRef.current });
   }, [loadData]);
 
   useEffect(() => {
     // If cache is already primed, fetch fresh data silently in background without jarring skeleton flash
-    loadData({ isInitial: !hasValidCache });
-  }, [loadData, hasValidCache]);
+    loadData({ isInitial: !hasLoadedCoreRef.current });
+  }, [loadData]);
 
-  // Synchronize whenever task/outcome/routine changes occur across Today, Planner, or Focus
+  // Synchronize whenever task/outcome/routine changes originate from outside this hook
   useEffect(() => {
-    const handleChanged = () => {
-      loadData({ isInitial: false });
+    const scheduleExternalRefresh = () => {
+      if (pendingEventRefreshRef.current) return;
+      pendingEventRefreshRef.current = true;
+      queueMicrotask(() => {
+        pendingEventRefreshRef.current = false;
+        if (!mountedRef.current) return;
+        loadData({ isInitial: false });
+      });
+    };
+
+    const handleChanged = (event) => {
+      if (isSelfDispatchedEvent(event, instanceId)) {
+        return;
+      }
+      scheduleExternalRefresh();
     };
     window.addEventListener(APP_EVENTS.TASKS_CHANGED, handleChanged);
     window.addEventListener(APP_EVENTS.ROUTINES_CHANGED, handleChanged);
     return () => {
+      pendingEventRefreshRef.current = false;
       window.removeEventListener(APP_EVENTS.TASKS_CHANGED, handleChanged);
       window.removeEventListener(APP_EVENTS.ROUTINES_CHANGED, handleChanged);
     };
-  }, [loadData]);
+  }, [loadData, instanceId]);
 
   // Derived today's tasks matching canonical product date & backend container exclusion rules
   const todayTasks = useMemo(() => {
@@ -318,20 +547,35 @@ export const useTodayData = () => {
     async (taskId, currentStatus) => {
       const targetTask = data.tasks.find((t) => getTaskId(t) === taskId);
       const newStatus = currentStatus === "completed" ? "todo" : "completed";
-      setData((prev) => ({
-        ...prev,
-        tasks: prev.tasks.map((t) =>
+      const optimisticData = {
+        ...dataRef.current,
+        tasks: dataRef.current.tasks.map((t) =>
           getTaskId(t) === taskId ? { ...t, status: newStatus } : t
         ),
-      }));
+      };
+      dataRef.current = optimisticData;
+      setData(optimisticData);
 
       try {
         const updated = await taskService.updateTask(taskId, { status: newStatus });
-        window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+        const syncedData = {
+          ...dataRef.current,
+          tasks: dataRef.current.tasks.map((t) =>
+            getTaskId(t) === taskId
+              ? { ...t, ...(updated || {}), status: newStatus }
+              : t
+          ),
+        };
+        dataRef.current = syncedData;
+        setData(syncedData);
+        syncCache(activeUserIdRef.current, syncedData, routinesRef.current);
+        dispatchAppEvent(APP_EVENTS.TASKS_CHANGED, {
+          source: instanceId,
+        });
 
         const parentId = getParentTaskId(updated || targetTask);
         if (newStatus === "completed" && parentId && updated?.readyToCompleteParent) {
-          const parentTask = data.tasks.find((t) => getTaskId(t) === parentId);
+          const parentTask = syncedData.tasks.find((t) => getTaskId(t) === parentId);
           if (parentTask && parentTask.status !== "completed") {
             setHierarchyConfirmPrompt({
               kind: "ready_to_complete_parent",
@@ -342,12 +586,15 @@ export const useTodayData = () => {
         }
       } catch (err) {
         // Revert on failure
-        setData((prev) => ({
-          ...prev,
-          tasks: prev.tasks.map((t) =>
+        const revertedData = {
+          ...dataRef.current,
+          tasks: dataRef.current.tasks.map((t) =>
             getTaskId(t) === taskId ? { ...t, status: currentStatus } : t
           ),
-        }));
+        };
+        dataRef.current = revertedData;
+        setData(revertedData);
+        syncCache(activeUserIdRef.current, revertedData, routinesRef.current);
         if (err?.status === 409 && err?.code === "UNFINISHED_SUBTASKS") {
           setHierarchyConfirmPrompt({
             kind: "unfinished_subtasks",
@@ -362,7 +609,7 @@ export const useTodayData = () => {
         toast.error(err?.message || "Failed to update task status");
       }
     },
-    [data.tasks]
+    [data.tasks, syncCache, instanceId]
   );
 
   const handleConfirmHierarchyPrompt = useCallback(async () => {
@@ -380,14 +627,16 @@ export const useTodayData = () => {
       }
       setHierarchyConfirmPrompt(null);
       await loadData({ isInitial: false });
-      window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
+      dispatchAppEvent(APP_EVENTS.TASKS_CHANGED, {
+        source: instanceId,
+      });
     } catch (err) {
       console.error("Failed to confirm parent task completion:", err);
       toast.error(err?.message || "Could not complete parent task");
     } finally {
       setIsHierarchyConfirmSubmitting(false);
     }
-  }, [hierarchyConfirmPrompt, isHierarchyConfirmSubmitting, loadData]);
+  }, [hierarchyConfirmPrompt, isHierarchyConfirmSubmitting, loadData, instanceId]);
 
   const handleQuickAddTask = useCallback(
     async (title) => {
@@ -401,23 +650,29 @@ export const useTodayData = () => {
         });
 
         if (created) {
-          setData((prev) => {
-            const cleanId = created._id || created.id;
-            if (prev.tasks.some((t) => (t._id || t.id) === cleanId)) return prev;
-            return {
+          const cleanId = created._id || created.id;
+          const prev = dataRef.current;
+          if (!prev.tasks.some((t) => (t._id || t.id) === cleanId)) {
+            const nextData = {
               ...prev,
               tasks: [...prev.tasks, created],
             };
+            dataRef.current = nextData;
+            setData(nextData);
+            syncCache(activeUserIdRef.current, nextData, routinesRef.current);
+          }
+          dispatchAppEvent(APP_EVENTS.TASKS_CHANGED, {
+            source: instanceId,
           });
-          window.dispatchEvent(new CustomEvent(APP_EVENTS.TASKS_CHANGED));
           return true;
         }
       } catch (err) {
         console.error("Failed to create task:", err);
+        toast.error(err?.message || "Failed to create task");
       }
       return false;
     },
-    [todayTasks.length]
+    [todayTasks.length, syncCache, instanceId]
   );
 
   const handleApplyTarget = useCallback(
@@ -593,22 +848,74 @@ export const useTodayData = () => {
   );
 
   const handleRefetchRoutines = useCallback(async () => {
-    setIsRoutinesLoading(true);
-    setIsRoutinesError(false);
-    try {
-      const data = await routineService.getTodayOccurrences();
-      setRoutineOccurrences(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error("Failed to refetch routines:", err);
-      setIsRoutinesError(true);
-    } finally {
-      setIsRoutinesLoading(false);
+    const seq = ++routinesRefetchSeqRef.current;
+    const targetUserId = activeUserIdRef.current;
+    if (!hasLoadedRoutinesRef.current) {
+      setIsRoutinesLoading(true);
+      setIsRoutinesError(false);
     }
-  }, []);
+    setRoutinesRefreshError(null);
+    try {
+      const nextData = await routineService.getTodayOccurrences();
+      if (
+        !mountedRef.current ||
+        seq !== routinesRefetchSeqRef.current ||
+        targetUserId !== activeUserIdRef.current
+      ) {
+        return;
+      }
+      const activeOccurrences = Array.isArray(nextData)
+        ? nextData.filter(
+            (occ) => occ.routineStatus !== "archived" && occ.status !== "archived"
+          )
+        : [];
+      routinesRef.current = activeOccurrences;
+      hasLoadedRoutinesRef.current = true;
+      setRoutineOccurrences(activeOccurrences);
+      setIsRoutinesError(false);
+      setRoutinesRefreshError(null);
+      setPartialErrors((prev) => {
+        if (!prev.routines) return prev;
+        const { routines: _omitted, ...rest } = prev;
+        return rest;
+      });
+      syncCache(targetUserId, dataRef.current, activeOccurrences);
+    } catch (err) {
+      if (
+        !mountedRef.current ||
+        seq !== routinesRefetchSeqRef.current ||
+        targetUserId !== activeUserIdRef.current
+      ) {
+        return;
+      }
+      console.error("Failed to refetch routines:", err);
+      const errMsg = getErrorMessage(err, "Could not load today's routines");
+      if (!hasLoadedRoutinesRef.current) {
+        setIsRoutinesError(true);
+      } else {
+        setRoutinesRefreshError(errMsg);
+      }
+    } finally {
+      if (
+        mountedRef.current &&
+        seq === routinesRefetchSeqRef.current &&
+        targetUserId === activeUserIdRef.current
+      ) {
+        setIsRoutinesLoading(false);
+      }
+    }
+  }, [syncCache]);
+
+  const hasPartialErrors = Object.keys(partialErrors).length > 0;
 
   return {
     isLoading,
+    isRefreshing,
     isError,
+    error,
+    refreshError,
+    partialErrors,
+    hasPartialErrors,
     refetch,
     header: {
       greeting,
@@ -626,6 +933,7 @@ export const useTodayData = () => {
       occurrences: routineOccurrences,
       isLoading: isRoutinesLoading,
       isError: isRoutinesError,
+      refreshError: routinesRefreshError,
     },
     progress: {
       focusMinutes,

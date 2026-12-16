@@ -19,7 +19,7 @@ import {
   NoteModal,
   DurationModal,
 } from "../../../features/planner";
-import { AlertCircle, ArrowRight } from "lucide-react";
+import { AlertCircle, ArrowRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 import { Skeleton } from "@/components/ui/skeleton.jsx";
 import { APP_CONFIG } from "@/config/branding";
@@ -54,7 +54,12 @@ export default function Planner() {
 
   const {
     isLoading,
+    isRefreshing,
     isError,
+    error,
+    refreshError,
+    partialErrors,
+    hasPartialErrors,
     refetch,
     activeSession,
     tasks,
@@ -79,7 +84,7 @@ export default function Planner() {
               Couldn't load planner
             </h2>
             <p className="text-sm text-muted-foreground">
-              An error occurred while connecting to {APP_CONFIG.shortName} services.
+              {error || `An error occurred while connecting to ${APP_CONFIG.shortName} services.`}
             </p>
           </div>
           <Button
@@ -93,6 +98,12 @@ export default function Planner() {
       </div>
     );
   }
+
+  const partialKeys = Object.keys(partialErrors).filter(
+    (k) => k !== "tasks" && k !== "activeSession"
+  );
+  const showPlannerNotice =
+    !isLoading && (Boolean(refreshError) || (hasPartialErrors && partialKeys.length > 0));
 
   return (
     <div className="flex-1 bg-background text-foreground">
@@ -131,19 +142,47 @@ export default function Planner() {
             <Skeleton className="h-10 w-96 rounded-xl" />
           </div>
         ) : (
-          <PlannerHeader
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            todayCount={todayTasks.length}
-            tasksCount={activeTasks.length}
-            routinesCount={routinesCount}
-            goalsCount={goals.length}
-            notesCount={notes.length}
-            onOpenCreateTask={() =>
-              actions.openCreateTask(null, activeTab === "today")
-            }
-            onOpenCreateGoal={actions.openCreateGoal}
-          />
+          <>
+            <PlannerHeader
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              todayCount={todayTasks.length}
+              tasksCount={activeTasks.length}
+              routinesCount={routinesCount}
+              goalsCount={goals.length}
+              notesCount={notes.length}
+              onOpenCreateTask={() =>
+                actions.openCreateTask(null, activeTab === "today")
+              }
+              onOpenCreateGoal={actions.openCreateGoal}
+            />
+            {showPlannerNotice && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-foreground"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>
+                    {refreshError
+                      ? "Couldn't refresh planner data — showing previously loaded items."
+                      : `Some planner sections couldn't load (${partialKeys.join(", ")}).`}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={refetch}
+                  disabled={isRefreshing}
+                  className="h-7 px-2.5 text-xs rounded-lg gap-1 shrink-0"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRefreshing ? "animate-spin" : ""}`} />
+                  Retry
+                </Button>
+              </div>
+            )}
+          </>
         )}
 
         {/* 2. Active Tab Content */}

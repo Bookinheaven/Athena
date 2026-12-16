@@ -23,7 +23,16 @@ import {
 } from "@/components/ui/dialog.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import { Input } from "@/components/ui/input.jsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select.jsx";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
+
+const UNLINKED_OPTION = "__none__";
 
 export function normalizeInitialNoteContent(raw = "") {
   if (!raw || !raw.trim()) return "";
@@ -300,36 +309,58 @@ export default function NoteModal({
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Linked Goal
               </label>
-              <select
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl border border-input bg-card text-foreground text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              <Select
+                value={goal ? String(goal) : UNLINKED_OPTION}
+                onValueChange={(next) =>
+                  setGoal(next === UNLINKED_OPTION ? "" : next)
+                }
               >
-                <option value="">None</option>
-                {goals.map((g) => (
-                  <option key={g._id} value={g._id}>
-                    {g.title}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger className="w-full h-10 rounded-xl border-input bg-card text-foreground text-sm">
+                  <SelectValue>
+                    <span className="truncate">
+                      {goals.find((g) => String(g._id) === String(goal))?.title ||
+                        "None"}
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent align="start" className="max-h-60">
+                  <SelectItem value={UNLINKED_OPTION}>None</SelectItem>
+                  {goals.map((g) => (
+                    <SelectItem key={g._id} value={String(g._id)}>
+                      {g.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Linked Task
               </label>
-              <select
-                value={task}
-                onChange={(e) => setTask(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl border border-input bg-card text-foreground text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              <Select
+                value={task ? String(task) : UNLINKED_OPTION}
+                onValueChange={(next) =>
+                  setTask(next === UNLINKED_OPTION ? "" : next)
+                }
               >
-                <option value="">None</option>
-                {tasks.map((t) => (
-                  <option key={t._id} value={t._id}>
-                    {t.title}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger className="w-full h-10 rounded-xl border-input bg-card text-foreground text-sm">
+                  <SelectValue>
+                    <span className="truncate">
+                      {tasks.find((t) => String(t._id) === String(task))?.title ||
+                        "None"}
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent align="start" className="max-h-60">
+                  <SelectItem value={UNLINKED_OPTION}>None</SelectItem>
+                  {tasks.map((t) => (
+                    <SelectItem key={t._id} value={String(t._id)}>
+                      {t.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { AlertCircle, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button.jsx";
 import {
   useTodayData,
   TodayHeader,
@@ -18,7 +20,11 @@ import { TaskHierarchyConfirmDialog } from "../../../features/planner";
 const UserDashboard = () => {
   const {
     isLoading,
+    isRefreshing,
     isError,
+    error,
+    refreshError,
+    partialErrors,
     refetch,
     header,
     tasks,
@@ -35,8 +41,14 @@ const UserDashboard = () => {
   const [isCloseoutOpen, setIsCloseoutOpen] = useState(false);
 
   if (isError) {
-    return <TodayError onRetry={refetch} />;
+    return <TodayError onRetry={refetch} message={error} />;
   }
+
+  const nonRoutinePartialKeys = Object.keys(partialErrors).filter(
+    (k) => k !== "routines" && k !== "tasks"
+  );
+  const showDashboardNotice =
+    !isLoading && (Boolean(refreshError) || nonRoutinePartialKeys.length > 0);
 
   return (
     <div className="flex-1 bg-background text-foreground">
@@ -50,6 +62,33 @@ const UserDashboard = () => {
               greeting={header.greeting}
               currentDate={header.currentDate}
             />
+
+            {showDashboardNotice && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-foreground"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>
+                    {refreshError
+                      ? "Couldn't refresh Today's tasks — showing previously loaded data."
+                      : `Some dashboard data couldn't load (${nonRoutinePartialKeys.join(", ")}).`}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={refetch}
+                  disabled={isRefreshing}
+                  className="h-7 px-2.5 text-xs rounded-lg gap-1 shrink-0"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRefreshing ? "animate-spin" : ""}`} />
+                  Retry
+                </Button>
+              </div>
+            )}
 
             {/* 2. Daily Overview (Progress & Streak) */}
             <section className="grid grid-cols-1 md:grid-cols-12 gap-4">
@@ -88,6 +127,7 @@ const UserDashboard = () => {
                   occurrences={routines.occurrences}
                   isLoading={routines.isLoading}
                   isError={routines.isError}
+                  refreshError={routines.refreshError}
                   onCompleteStep={actions.handleCompleteRoutineStep}
                   onSkipOccurrence={actions.handleSkipRoutineOccurrence}
                   onUnskipOccurrence={actions.handleUnskipRoutineOccurrence}

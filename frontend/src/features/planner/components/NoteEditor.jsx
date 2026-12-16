@@ -24,28 +24,40 @@ import {
   Target,
 } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
+import { Separator } from "@/components/ui/separator.jsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select.jsx";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
+
+const UNLINKED_OPTION = "__none__";
 
 const EditorToolbar = ({ editor }) => {
   if (!editor) return null;
 
   const ToolButton = ({ onClick, isActive = false, disabled = false, children, title }) => (
-    <button
+    <Button
       type="button"
+      variant={isActive ? "secondary" : "ghost"}
+      size="icon-xs"
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       disabled={disabled}
       title={title}
       aria-label={title}
       aria-pressed={isActive}
-      className={`p-1.5 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+      className={`h-7 w-7 rounded-lg transition-colors cursor-pointer ${
         isActive
-          ? "bg-primary/15 text-primary font-semibold"
+          ? "bg-primary/15 text-primary hover:bg-primary/20"
           : "text-muted-foreground hover:bg-secondary hover:text-foreground"
       }`}
     >
       {children}
-    </button>
+    </Button>
   );
 
   return (
@@ -76,7 +88,7 @@ const EditorToolbar = ({ editor }) => {
         <Strikethrough className="w-3.5 h-3.5" />
       </ToolButton>
 
-      <div className="w-px h-4 bg-border/60 mx-1.5" />
+      <Separator orientation="vertical" className="h-4 mx-1.5" />
 
       <ToolButton
         onClick={() =>
@@ -97,7 +109,7 @@ const EditorToolbar = ({ editor }) => {
         <Heading3 className="w-3.5 h-3.5" />
       </ToolButton>
 
-      <div className="w-px h-4 bg-border/60 mx-1.5" />
+      <Separator orientation="vertical" className="h-4 mx-1.5" />
 
       <ToolButton
         onClick={() => editor.chain().focus().toggleBulletList().run()}
@@ -128,7 +140,7 @@ const EditorToolbar = ({ editor }) => {
         <Code className="w-3.5 h-3.5" />
       </ToolButton>
 
-      <div className="w-px h-4 bg-border/60 mx-1.5" />
+      <Separator orientation="vertical" className="h-4 mx-1.5" />
 
       <ToolButton
         onClick={() => editor.chain().focus().undo().run()}
@@ -369,6 +381,12 @@ export default function NoteEditor({
     typeof note.task === "object"
       ? note.task?._id || ""
       : note.task || note.taskId || "";
+  const selectedGoal = goals.find(
+    (g) => String(g._id || g.id) === String(currentGoalId)
+  );
+  const selectedTask = tasks.find(
+    (t) => String(t._id || t.id) === String(currentTaskId)
+  );
   const currentHtml = editor ? editor.getHTML() : note.content || "";
   const wordCount = countNoteWords(currentHtml);
 
@@ -377,57 +395,91 @@ export default function NoteEditor({
       {/* Top Header Bar: Pin, Context Links, Save Status & Delete */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 sm:px-6 py-3 border-b border-border/60 bg-muted/20">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <button
+          <Button
             type="button"
+            variant={note.pinned ? "secondary" : "outline"}
+            size="sm"
             onClick={handlePinToggle}
             aria-pressed={Boolean(note.pinned)}
             aria-label={note.pinned ? "Unpin note" : "Pin note"}
-            className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+            className={`h-7 px-2.5 rounded-lg text-xs font-medium gap-1.5 ${
               note.pinned
-                ? "bg-primary/10 text-primary border-primary/25"
-                : "bg-background/60 text-muted-foreground hover:text-foreground border-border/70"
+                ? "bg-primary/10 text-primary border-primary/25 hover:bg-primary/15"
+                : "text-muted-foreground hover:text-foreground"
             }`}
             title={note.pinned ? "Unpin note" : "Pin note to top"}
           >
             <Pin className={`w-3.5 h-3.5 ${note.pinned ? "fill-current" : ""}`} />
             <span>{note.pinned ? "Pinned" : "Pin"}</span>
-          </button>
+          </Button>
 
-          {/* Interactive Goal Link */}
-          <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-border/70 bg-background/60 text-xs text-muted-foreground hover:border-border transition-colors max-w-[200px]">
-            <Target className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
-            <select
+          {/* Interactive Goal Link (shadcn Select) */}
+          <Select
+            value={currentGoalId ? String(currentGoalId) : UNLINKED_OPTION}
+            onValueChange={(next) =>
+              handleGoalLinkChange(next === UNLINKED_OPTION ? "" : next)
+            }
+          >
+            <SelectTrigger
+              size="sm"
               aria-label="Linked goal"
-              value={currentGoalId}
-              onChange={(e) => handleGoalLinkChange(e.target.value)}
-              className="bg-transparent text-xs font-medium text-foreground focus:outline-none truncate pr-1 cursor-pointer max-w-[155px]"
+              className="h-7 rounded-lg border-border/70 bg-background/60 px-2.5 text-xs font-medium max-w-[195px]"
             >
-              <option value="">No goal</option>
-              {goals.map((g) => (
-                <option key={g._id || g.id} value={g._id || g.id}>
-                  {g.title}
-                </option>
-              ))}
-            </select>
-          </label>
+              <Target className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+              <SelectValue>
+                <span className="truncate">
+                  {selectedGoal ? selectedGoal.title : "No goal"}
+                </span>
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="start" className="w-64 min-w-(--anchor-width) max-h-60 text-xs">
+              <SelectItem value={UNLINKED_OPTION} className="text-xs">
+                No goal
+              </SelectItem>
+              {goals.map((g) => {
+                const gId = String(g._id || g.id);
+                return (
+                  <SelectItem key={gId} value={gId} className="text-xs">
+                    {g.title}
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
 
-          {/* Interactive Task Link */}
-          <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-border/70 bg-background/60 text-xs text-muted-foreground hover:border-border transition-colors max-w-[240px]">
-            <Tag className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
-            <select
+          {/* Interactive Task Link (shadcn Select) */}
+          <Select
+            value={currentTaskId ? String(currentTaskId) : UNLINKED_OPTION}
+            onValueChange={(next) =>
+              handleTaskLinkChange(next === UNLINKED_OPTION ? "" : next)
+            }
+          >
+            <SelectTrigger
+              size="sm"
               aria-label="Linked task"
-              value={currentTaskId}
-              onChange={(e) => handleTaskLinkChange(e.target.value)}
-              className="bg-transparent text-xs font-medium text-foreground focus:outline-none truncate pr-1 cursor-pointer max-w-[195px]"
+              className="h-7 rounded-lg border-border/70 bg-background/60 px-2.5 text-xs font-medium max-w-[230px]"
             >
-              <option value="">No task</option>
-              {tasks.map((t) => (
-                <option key={t._id || t.id} value={t._id || t.id}>
-                  {t.title}
-                </option>
-              ))}
-            </select>
-          </label>
+              <Tag className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+              <SelectValue>
+                <span className="truncate">
+                  {selectedTask ? selectedTask.title : "No task"}
+                </span>
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="start" className="w-72 min-w-(--anchor-width) max-h-60 text-xs">
+              <SelectItem value={UNLINKED_OPTION} className="text-xs">
+                No task
+              </SelectItem>
+              {tasks.map((t) => {
+                const tId = String(t._id || t.id);
+                return (
+                  <SelectItem key={tId} value={tId} className="text-xs">
+                    {t.title}
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
         </div>
 
         {/* Save Status & Actions */}
@@ -455,18 +507,20 @@ export default function NoteEditor({
               <span className="inline-flex items-center gap-1.5 text-destructive">
                 <AlertCircle className="w-3.5 h-3.5" />
                 <span>Save failed</span>
-                <button
+                <Button
                   type="button"
+                  variant="link"
+                  size="xs"
                   onClick={handleRetrySave}
-                  className="underline font-semibold hover:opacity-80 cursor-pointer"
+                  className="h-auto p-0 text-xs text-destructive underline font-semibold hover:opacity-80 cursor-pointer"
                 >
                   Retry
-                </button>
+                </Button>
               </span>
             )}
           </div>
 
-          <div className="w-px h-4 bg-border/60" />
+          <Separator orientation="vertical" className="h-4" />
 
           {/* Delete Action */}
           {showDeleteConfirm ? (
