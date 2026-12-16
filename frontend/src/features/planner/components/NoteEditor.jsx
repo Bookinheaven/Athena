@@ -13,6 +13,8 @@ import {
   Code,
   Heading2,
   Heading3,
+  Undo2,
+  Redo2,
   Pin,
   Trash2,
   Check,
@@ -22,21 +24,23 @@ import {
   Target,
 } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
-import { Badge } from "@/components/ui/badge.jsx";
-import { Input } from "@/components/ui/input.jsx";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
 
 const EditorToolbar = ({ editor }) => {
   if (!editor) return null;
 
-  const ToolButton = ({ onClick, isActive, children, title }) => (
+  const ToolButton = ({ onClick, isActive = false, disabled = false, children, title }) => (
     <button
       type="button"
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
+      disabled={disabled}
       title={title}
-      className={`p-1.5 rounded-md text-xs transition-colors ${
+      aria-label={title}
+      aria-pressed={isActive}
+      className={`p-1.5 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
         isActive
-          ? "bg-primary/20 text-primary font-semibold"
+          ? "bg-primary/15 text-primary font-semibold"
           : "text-muted-foreground hover:bg-secondary hover:text-foreground"
       }`}
     >
@@ -45,7 +49,11 @@ const EditorToolbar = ({ editor }) => {
   );
 
   return (
-    <div className="flex flex-wrap items-center gap-0.5 p-1 bg-secondary/30 rounded-xl border border-border/40 w-fit">
+    <div
+      role="toolbar"
+      aria-label="Formatting options"
+      className="flex flex-wrap items-center gap-0.5"
+    >
       <ToolButton
         onClick={() => editor.chain().focus().toggleBold().run()}
         isActive={editor.isActive("bold")}
@@ -68,7 +76,7 @@ const EditorToolbar = ({ editor }) => {
         <Strikethrough className="w-3.5 h-3.5" />
       </ToolButton>
 
-      <div className="w-px h-4 bg-border/60 mx-1" />
+      <div className="w-px h-4 bg-border/60 mx-1.5" />
 
       <ToolButton
         onClick={() =>
@@ -89,7 +97,7 @@ const EditorToolbar = ({ editor }) => {
         <Heading3 className="w-3.5 h-3.5" />
       </ToolButton>
 
-      <div className="w-px h-4 bg-border/60 mx-1" />
+      <div className="w-px h-4 bg-border/60 mx-1.5" />
 
       <ToolButton
         onClick={() => editor.chain().focus().toggleBulletList().run()}
@@ -119,9 +127,36 @@ const EditorToolbar = ({ editor }) => {
       >
         <Code className="w-3.5 h-3.5" />
       </ToolButton>
+
+      <div className="w-px h-4 bg-border/60 mx-1.5" />
+
+      <ToolButton
+        onClick={() => editor.chain().focus().undo().run()}
+        disabled={!editor.can().chain().focus().undo().run()}
+        title="Undo (Ctrl+Z)"
+      >
+        <Undo2 className="w-3.5 h-3.5" />
+      </ToolButton>
+      <ToolButton
+        onClick={() => editor.chain().focus().redo().run()}
+        disabled={!editor.can().chain().focus().redo().run()}
+        title="Redo (Ctrl+Shift+Z)"
+      >
+        <Redo2 className="w-3.5 h-3.5" />
+      </ToolButton>
     </div>
   );
 };
+
+export function countNoteWords(html = "") {
+  if (!html) return 0;
+  const plain = html
+    .replace(/<[^>]*>?/gm, " ")
+    .replace(/&nbsp;/g, " ")
+    .trim();
+  if (!plain) return 0;
+  return plain.split(/\s+/).length;
+}
 
 export function buildNoteSavePayload(title, content) {
   return {
@@ -209,7 +244,19 @@ export default function NoteEditor({
   });
 
   const editorRef = useRef(editor);
+  const titleInputRef = useRef(null);
   editorRef.current = editor;
+
+  const autoResizeTitle = useCallback(() => {
+    const el = titleInputRef.current;
+    if (!el || !el.style) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
+  useEffect(() => {
+    autoResizeTitle();
+  }, [title, noteId, autoResizeTitle]);
 
   // Flush pending unsaved edits when switching away from a note or unmounting
   useEffect(() => {
@@ -283,81 +330,154 @@ export default function NoteEditor({
       await onUpdateNote({ pinned: !note.pinned }, noteId);
     } catch (err) {
       console.error("Failed to toggle pin:", err);
+      setSaveStatus("error");
     }
   };
 
-  const linkedGoal = goals.find((g) => g._id === note.goal);
-  const linkedTask = tasks.find((t) => t._id === (note.task || note.taskId));
+  const handleGoalLinkChange = async (nextGoalId) => {
+    setSaveStatus("saving");
+    try {
+      await onUpdateNote({ goal: nextGoalId || null }, noteId);
+      setSaveStatus("saved");
+    } catch (err) {
+      console.error("Failed to update linked goal:", err);
+      setSaveStatus("error");
+    }
+  };
+
+  const handleTaskLinkChange = async (nextTaskId) => {
+    setSaveStatus("saving");
+    try {
+      await onUpdateNote({ task: nextTaskId || null }, noteId);
+      setSaveStatus("saved");
+    } catch (err) {
+      console.error("Failed to update linked task:", err);
+      setSaveStatus("error");
+    }
+  };
+
+  const handleRetrySave = () => {
+    const currentHtml = editorRef.current
+      ? editorRef.current.getHTML()
+      : noteContentRef.current;
+    performSave(titleRef.current, currentHtml, noteIdRef.current);
+  };
+
+  const currentGoalId =
+    typeof note.goal === "object" ? note.goal?._id || "" : note.goal || "";
+  const currentTaskId =
+    typeof note.task === "object"
+      ? note.task?._id || ""
+      : note.task || note.taskId || "";
+  const currentHtml = editor ? editor.getHTML() : note.content || "";
+  const wordCount = countNoteWords(currentHtml);
 
   return (
-    <div className="bg-card border border-border rounded-2xl shadow-xs overflow-hidden flex flex-col h-full min-h-[520px]">
-      {/* Top Header Bar */}
-      <div className="flex items-center justify-between px-6 py-3.5 border-b border-border/50 bg-secondary/10">
-        <div className="flex items-center gap-2">
+    <div className="bg-card border border-border rounded-2xl shadow-xs overflow-hidden flex flex-col h-full min-h-[540px]">
+      {/* Top Header Bar: Pin, Context Links, Save Status & Delete */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 sm:px-6 py-3 border-b border-border/60 bg-muted/20">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={handlePinToggle}
-            className={`p-1.5 rounded-lg border transition-colors ${
+            aria-pressed={Boolean(note.pinned)}
+            aria-label={note.pinned ? "Unpin note" : "Pin note"}
+            className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
               note.pinned
-                ? "bg-primary/10 text-primary border-primary/20"
-                : "text-muted-foreground hover:text-foreground border-border"
+                ? "bg-primary/10 text-primary border-primary/25"
+                : "bg-background/60 text-muted-foreground hover:text-foreground border-border/70"
             }`}
             title={note.pinned ? "Unpin note" : "Pin note to top"}
           >
-            <Pin className="w-3.5 h-3.5 fill-current" />
+            <Pin className={`w-3.5 h-3.5 ${note.pinned ? "fill-current" : ""}`} />
+            <span>{note.pinned ? "Pinned" : "Pin"}</span>
           </button>
 
-          {linkedGoal && (
-            <Badge variant="secondary" className="text-xs font-medium gap-1">
-              <Target className="w-3 h-3 text-muted-foreground" />
-              {linkedGoal.title}
-            </Badge>
-          )}
+          {/* Interactive Goal Link */}
+          <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-border/70 bg-background/60 text-xs text-muted-foreground hover:border-border transition-colors max-w-[200px]">
+            <Target className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+            <select
+              aria-label="Linked goal"
+              value={currentGoalId}
+              onChange={(e) => handleGoalLinkChange(e.target.value)}
+              className="bg-transparent text-xs font-medium text-foreground focus:outline-none truncate pr-1 cursor-pointer max-w-[155px]"
+            >
+              <option value="">No goal</option>
+              {goals.map((g) => (
+                <option key={g._id || g.id} value={g._id || g.id}>
+                  {g.title}
+                </option>
+              ))}
+            </select>
+          </label>
 
-          {linkedTask && (
-            <Badge variant="outline" className="text-xs font-medium gap-1">
-              <Tag className="w-3 h-3 text-muted-foreground" />
-              {linkedTask.title}
-            </Badge>
-          )}
+          {/* Interactive Task Link */}
+          <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-border/70 bg-background/60 text-xs text-muted-foreground hover:border-border transition-colors max-w-[240px]">
+            <Tag className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+            <select
+              aria-label="Linked task"
+              value={currentTaskId}
+              onChange={(e) => handleTaskLinkChange(e.target.value)}
+              className="bg-transparent text-xs font-medium text-foreground focus:outline-none truncate pr-1 cursor-pointer max-w-[195px]"
+            >
+              <option value="">No task</option>
+              {tasks.map((t) => (
+                <option key={t._id || t.id} value={t._id || t.id}>
+                  {t.title}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         {/* Save Status & Actions */}
-        <div className="flex items-center gap-3">
-          <div className="text-xs font-medium text-muted-foreground flex items-center gap-1.5 select-none">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div
+            aria-live="polite"
+            className="text-xs font-medium text-muted-foreground flex items-center gap-1.5 select-none"
+          >
             {saveStatus === "saving" && (
               <>
-                <Loader2 className="w-3 h-3 animate-spin text-primary" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
                 <span>Saving...</span>
               </>
             )}
             {saveStatus === "saved" && (
               <>
-                <Check className="w-3 h-3 text-emerald-500" />
-                <span className="text-muted-foreground/70">Saved</span>
+                <Check className="w-3.5 h-3.5 text-emerald-500" />
+                <span className="text-muted-foreground">Saved</span>
               </>
             )}
             {saveStatus === "unsaved" && (
-              <span className="text-amber-500">Unsaved changes</span>
+              <span className="text-amber-500">Unsaved</span>
             )}
             {saveStatus === "error" && (
-              <>
-                <AlertCircle className="w-3 h-3 text-destructive" />
-                <span className="text-destructive">Save failed</span>
-              </>
+              <span className="inline-flex items-center gap-1.5 text-destructive">
+                <AlertCircle className="w-3.5 h-3.5" />
+                <span>Save failed</span>
+                <button
+                  type="button"
+                  onClick={handleRetrySave}
+                  className="underline font-semibold hover:opacity-80 cursor-pointer"
+                >
+                  Retry
+                </button>
+              </span>
             )}
           </div>
 
+          <div className="w-px h-4 bg-border/60" />
+
           {/* Delete Action */}
           {showDeleteConfirm ? (
-            <div className="flex items-center gap-1.5 bg-destructive/10 border border-destructive/20 px-2 py-1 rounded-xl">
+            <div className="flex items-center gap-1.5 bg-destructive/10 border border-destructive/25 px-2 py-1 rounded-lg">
               <span className="text-xs text-destructive font-medium">
                 Delete?
               </span>
               <Button
                 size="sm"
                 variant="destructive"
-                className="h-6 px-2 text-xs rounded-lg font-semibold"
+                className="h-6 px-2 text-xs rounded-md font-semibold"
                 onClick={() => onDeleteNote(noteId)}
               >
                 Yes
@@ -365,7 +485,7 @@ export default function NoteEditor({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-6 px-1.5 text-xs rounded-lg"
+                className="h-6 px-1.5 text-xs rounded-md"
                 onClick={() => setShowDeleteConfirm(false)}
               >
                 No
@@ -375,7 +495,8 @@ export default function NoteEditor({
             <Button
               size="sm"
               variant="ghost"
-              className="h-8 px-2 text-muted-foreground hover:text-destructive rounded-lg"
+              aria-label="Delete note"
+              className="h-7 px-2 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
               title="Delete note"
               onClick={() => setShowDeleteConfirm(true)}
             >
@@ -385,24 +506,62 @@ export default function NoteEditor({
         </div>
       </div>
 
+      {/* Docked Formatting Toolbar */}
+      <div className="px-5 sm:px-6 py-2 border-b border-border/50 bg-card">
+        <EditorToolbar editor={editor} />
+      </div>
+
       {/* Writing Surface */}
-      <div className="p-6 sm:p-8 flex-1 flex flex-col space-y-4">
-        {/* Note Title Input */}
-        <Input
+      <div
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            editor?.chain().focus().run();
+          }
+        }}
+        className="px-6 sm:px-8 pt-6 pb-8 flex-1 flex flex-col space-y-4 cursor-text"
+      >
+        {/* Auto-wrapping Document Title */}
+        <textarea
+          ref={titleInputRef}
+          rows={1}
+          aria-label="Note title"
           placeholder={PLACEHOLDERS.notes.title}
           value={title}
           onChange={handleTitleChange}
           onBlur={handleTitleBlur}
-          className="text-xl sm:text-2xl font-bold tracking-tight border-0 px-0 h-10 shadow-none focus-visible:ring-0 placeholder:text-muted-foreground/40 bg-transparent"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              editor?.chain().focus().run();
+            }
+          }}
+          className="w-full bg-transparent border-0 p-0 text-xl sm:text-2xl font-bold tracking-tight text-foreground leading-snug placeholder:text-muted-foreground/45 resize-none overflow-hidden focus:outline-none focus-visible:outline-none"
         />
 
-        {/* TipTap Toolbar */}
-        <EditorToolbar editor={editor} />
-
         {/* Rich Text Editor Body */}
-        <div className="flex-1 min-h-[300px] cursor-text">
+        <div
+          onClick={() => editor?.chain().focus().run()}
+          className="flex-1 min-h-[320px] cursor-text"
+        >
           <EditorContent editor={editor} />
         </div>
+      </div>
+
+      {/* Subtle Document Footer */}
+      <div className="px-6 py-2.5 border-t border-border/40 bg-muted/10 flex items-center justify-between text-[11px] text-muted-foreground">
+        <span>
+          {wordCount} {wordCount === 1 ? "word" : "words"}
+        </span>
+        {(note.updatedAt || note.createdAt) && (
+          <span>
+            Updated {new Date(note.updatedAt || note.createdAt).toLocaleString([], {
+              month: "short",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </span>
+        )}
       </div>
     </div>
   );

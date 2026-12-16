@@ -4,9 +4,8 @@ import {
   Plus,
   Pin,
   Search,
-  Target,
-  Sparkles,
   NotebookPen,
+  X,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card.jsx";
 import { Button } from "@/components/ui/button.jsx";
@@ -27,7 +26,6 @@ export default function NotesView({
   tasks = [],
   selectedNoteId = null,
   onSelectNote,
-  onCreateNote,
   onUpdateNote,
   onDeleteNote,
   onOpenCreateNote,
@@ -53,6 +51,16 @@ export default function NotesView({
         );
       });
   }, [notes, search]);
+
+  const goalsById = useMemo(
+    () => new Map(goals.map((g) => [String(g._id || g.id), g])),
+    [goals]
+  );
+
+  const tasksById = useMemo(
+    () => new Map(tasks.map((t) => [String(t._id || t.id), t])),
+    [tasks]
+  );
 
   const selectedNote = useMemo(() => {
     if (!selectedNoteId) return null;
@@ -82,36 +90,52 @@ export default function NotesView({
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Notes List */}
         <div className="lg:col-span-5 xl:col-span-4 space-y-3">
           {/* Search bar */}
           <div className="relative">
             <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
+              aria-label="Search notes"
               placeholder={PLACEHOLDERS.notes.search}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 h-9 text-xs rounded-xl"
+              className="pl-9 pr-8 h-9 text-xs rounded-xl"
             />
+            {search && (
+              <button
+                type="button"
+                aria-label="Clear note search"
+                onClick={() => setSearch("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
-          <div className="space-y-2 max-h-[640px] overflow-y-auto pr-1">
+          <div className="space-y-2 max-h-[640px] overflow-y-auto pr-1 custom-scrollbar">
             {filteredNotes.length > 0 ? (
               filteredNotes.map((note) => {
                 const noteId = note._id || note.id;
                 const isSelected = noteId === selectedNoteId;
-                const goalObj = goals.find((g) => g._id === note.goal);
+                const goalId = typeof note.goal === "object" ? note.goal?._id : note.goal;
+                const taskId = typeof note.task === "object" ? note.task?._id : (note.task || note.taskId);
+                const goalObj = goalId ? goalsById.get(String(goalId)) : null;
+                const taskObj = taskId ? tasksById.get(String(taskId)) : null;
                 const previewText = getPlainTextPreview(note.content);
 
                 return (
-                  <div
+                  <button
                     key={noteId}
+                    type="button"
                     onClick={() => onSelectNote(noteId)}
-                    className={`p-4 rounded-xl border cursor-pointer transition-all duration-200 space-y-2 ${
+                    aria-current={isSelected ? "true" : undefined}
+                    className={`w-full text-left p-3.5 rounded-xl border cursor-pointer transition-colors space-y-1.5 ${
                       isSelected
-                        ? "ring-2 ring-primary border-primary bg-primary/5 shadow-xs"
-                        : "bg-card border-border hover:border-border/80 shadow-2xs"
+                        ? "border-primary bg-primary/5 ring-1 ring-primary/40 shadow-2xs"
+                        : "bg-card border-border hover:border-border/80 hover:bg-muted/20"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -128,27 +152,35 @@ export default function NotesView({
                         {previewText}
                       </p>
                     ) : (
-                      <p className="text-xs text-muted-foreground/50 italic">
+                      <p className="text-xs text-muted-foreground/60 italic">
                         Empty note
                       </p>
                     )}
 
-                    <div className="flex items-center gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {goalObj && (
                         <Badge
                           variant="secondary"
-                          className="text-[10px] px-1.5 py-0 rounded font-medium"
+                          className="text-[11px] px-1.5 py-0 rounded font-medium max-w-[140px] truncate"
                         >
                           {goalObj.title}
                         </Badge>
                       )}
-                      <span className="text-[10px] text-muted-foreground/70">
+                      {taskObj && (
+                        <Badge
+                          variant="outline"
+                          className="text-[11px] px-1.5 py-0 rounded font-medium max-w-[160px] truncate"
+                        >
+                          {taskObj.title}
+                        </Badge>
+                      )}
+                      <span className="text-[11px] text-muted-foreground ml-auto">
                         {new Date(
                           note.updatedAt || note.createdAt || Date.now()
                         ).toLocaleDateString()}
                       </span>
                     </div>
-                  </div>
+                  </button>
                 );
               })
             ) : (

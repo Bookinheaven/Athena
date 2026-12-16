@@ -31,13 +31,18 @@ import Placeholder from "@tiptap/extension-placeholder";
 const MenuBar = ({ editor }) => {
   if (!editor) return null;
 
-  const Button = ({ onClick, disabled, isActive, children }) => (
+  const Button = ({ onClick, disabled, isActive, title, children }) => (
     <button
+      type="button"
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       disabled={disabled}
-      className={`p-1.5 rounded-full transition-all duration-200 ${isActive
-        ? "bg-primary/20 text-primary shadow-xs"
-        : "text-muted-foreground hover:bg-primary/10 hover:text-foreground"
+      title={title}
+      aria-label={title}
+      aria-pressed={Boolean(isActive)}
+      className={`p-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${isActive
+        ? "bg-primary/15 text-primary"
+        : "text-muted-foreground hover:bg-secondary hover:text-foreground"
         }`}
     >
       {children}
@@ -45,47 +50,57 @@ const MenuBar = ({ editor }) => {
   );
 
   return (
-    <div className="flex items-center gap-1 p-1 bg-secondary/50 border border-border rounded-full mb-4 w-fit shrink-0 shadow-xs">
+    <div
+      role="toolbar"
+      aria-label="Focus note formatting"
+      className="flex flex-wrap items-center gap-0.5 p-1 bg-secondary/40 border border-border rounded-xl mb-3 w-fit shrink-0"
+    >
       <Button
         onClick={() => editor.chain().focus().toggleBold().run()}
         disabled={!editor.can().chain().focus().toggleBold().run()}
         isActive={editor.isActive("bold")}
+        title="Bold"
       >
-        <Bold size={16} strokeWidth={2.5} />
+        <Bold size={15} strokeWidth={2.25} />
       </Button>
       <Button
         onClick={() => editor.chain().focus().toggleItalic().run()}
         disabled={!editor.can().chain().focus().toggleItalic().run()}
         isActive={editor.isActive("italic")}
+        title="Italic"
       >
-        <Italic size={16} strokeWidth={2.5} />
+        <Italic size={15} strokeWidth={2.25} />
       </Button>
       <Button
         onClick={() => editor.chain().focus().toggleStrike().run()}
         disabled={!editor.can().chain().focus().toggleStrike().run()}
         isActive={editor.isActive("strike")}
+        title="Strikethrough"
       >
-        <Strikethrough size={16} strokeWidth={2.5} />
+        <Strikethrough size={15} strokeWidth={2.25} />
       </Button>
-      <div className="w-px h-5 bg-border-secondary mx-1" />
+      <div className="w-px h-4 bg-border mx-1" />
       <Button
         onClick={() => editor.chain().focus().toggleBulletList().run()}
         isActive={editor.isActive("bulletList")}
+        title="Bullet list"
       >
-        <List size={16} strokeWidth={2.5} />
+        <List size={15} strokeWidth={2.25} />
       </Button>
       <Button
         onClick={() => editor.chain().focus().toggleOrderedList().run()}
         isActive={editor.isActive("orderedList")}
+        title="Numbered list"
       >
-        <ListOrdered size={16} strokeWidth={2.5} />
+        <ListOrdered size={15} strokeWidth={2.25} />
       </Button>
-      <div className="w-px h-5 bg-border-secondary mx-1" />
+      <div className="w-px h-4 bg-border mx-1" />
       <Button
         onClick={() => editor.chain().focus().toggleBlockquote().run()}
         isActive={editor.isActive("blockquote")}
+        title="Quote"
       >
-        <Quote size={16} strokeWidth={2.5} />
+        <Quote size={15} strokeWidth={2.25} />
       </Button>
     </div>
   );
@@ -774,18 +789,28 @@ export const Notes = ({
                 </button>
               </div>
 
-              <input
-                type="text"
+              <textarea
+                rows={1}
+                aria-label="Note title"
                 placeholder={PLACEHOLDERS.notes.title}
                 value={localTitle}
                 onChange={handleTitleChange}
                 onBlur={flushPendingSave}
-                className="w-full bg-transparent border-none text-base sm:text-lg font-bold text-foreground placeholder:text-muted-foreground focus:outline-none mb-3"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    editor?.chain().focus().run();
+                  }
+                }}
+                className="w-full bg-transparent border-0 p-0 text-base sm:text-lg font-bold text-foreground placeholder:text-muted-foreground/50 resize-none overflow-hidden focus:outline-none focus-visible:outline-none mb-3"
               />
 
               <MenuBar editor={editor} />
 
-              <div className="flex-1 overflow-y-auto custom-scrollbar mt-3">
+              <div
+                onClick={() => editor?.chain().focus().run()}
+                className="flex-1 overflow-y-auto custom-scrollbar mt-2 cursor-text"
+              >
                 <EditorContent editor={editor} />
               </div>
             </div>
