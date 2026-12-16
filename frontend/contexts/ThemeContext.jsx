@@ -16,6 +16,12 @@ export const useTheme = () => {
   return context;
 };
 
+export function resolveToggledTheme(currentTheme, prefersDark = false) {
+  if (currentTheme === 'light') return 'dark';
+  if (currentTheme === 'system') return prefersDark ? 'light' : 'dark';
+  return 'light';
+}
+
 export const ThemeProvider = ({ children }) => {
   const auth = useContext(AuthContext);
   const user = auth?.user;
@@ -32,6 +38,9 @@ export const ThemeProvider = ({ children }) => {
   });
 
   const [showThemeModal, setShowThemeModal] = useState(false);
+
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   // Sync theme when user identity or backend theme changes
   useEffect(() => {
@@ -94,22 +103,35 @@ export const ThemeProvider = ({ children }) => {
     }
   }, [theme]);
 
-  const setTheme = useCallback((newTheme) => {
-    setThemeState(newTheme);
+  const setTheme = useCallback((newThemeOrUpdater) => {
+    const resolvedTheme =
+      typeof newThemeOrUpdater === 'function'
+        ? newThemeOrUpdater(themeRef.current)
+        : newThemeOrUpdater;
+
+    if (typeof resolvedTheme !== 'string' || !resolvedTheme) return;
+
+    themeRef.current = resolvedTheme;
+    setThemeState(resolvedTheme);
 
     const activeUserId = currentUserIdRef.current;
     if (activeUserId) {
-      localStorage.setItem(getUserScopedKey('app-theme', activeUserId), newTheme);
-      userService.updateSettings({ theme: newTheme }, 'theme').catch((err) => {
+      localStorage.setItem(getUserScopedKey('app-theme', activeUserId), resolvedTheme);
+      userService.updateSettings({ theme: resolvedTheme }, 'theme').catch((err) => {
         console.error('[ThemeContext] Failed to persist theme to backend:', err);
       });
     } else {
-      localStorage.setItem('app-theme', newTheme);
+      localStorage.setItem('app-theme', resolvedTheme);
     }
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
+    const prefersDark =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const nextTheme = resolveToggledTheme(themeRef.current, prefersDark);
+    setTheme(nextTheme);
   }, [setTheme]);
 
   return (

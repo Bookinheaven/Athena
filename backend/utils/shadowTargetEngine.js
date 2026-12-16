@@ -129,6 +129,23 @@ export function evaluateDismissalCooldown(recentRecommendations = [], targetProd
 }
 
 /**
+ * Determines whether a daily_stats record represents a day with planned task/routine
+ * commitments (`effectivePlanned > 0` or fallback `totalPlanned > 0` / positive completion).
+ * Distinguishes zero-commitment days from days where planned work was missed.
+ */
+export function hasPlannedCommitmentsOnDay(stat) {
+  if (!stat || typeof stat !== "object") return false;
+  if (stat.effectivePlanned !== undefined && stat.effectivePlanned !== null) {
+    if (Number(stat.effectivePlanned) > 0) return true;
+    // If all planned commitments were cancelled/skipped/rescheduled, effectivePlanned is 0.
+    return false;
+  }
+  if (Number(stat.totalPlanned ?? 0) > 0) return true;
+  if (stat.state && stat.state !== "neutral") return true;
+  return Number(stat.completionRate || 0) > 0;
+}
+
+/**
  * Builds strictly minimized, non-PII bounded numerical context for storage & shadow evaluation.
  */
 export function buildBoundedBehavioralContext({
@@ -151,6 +168,7 @@ export function buildBoundedBehavioralContext({
     ? Number((attainments.reduce((acc, v) => acc + v, 0) / attainments.length).toFixed(4))
     : 0;
 
+  // Backward-compatible scalar over all active days (retained so production/shadow gates stay invariant)
   const meanTaskCompletion7d = activeStats7d.length
     ? Number(
         (
@@ -159,6 +177,20 @@ export function buildBoundedBehavioralContext({
         ).toFixed(4)
       )
     : 0;
+
+  // Research-clean zero-commitment stratification fields (distinguishes "0 planned" vs "0 completed")
+  const plannedStats7d = activeStats7d.filter(hasPlannedCommitmentsOnDay);
+  const plannedDaysCount7d = plannedStats7d.length;
+  const zeroCommitmentDaysCount7d = Math.max(0, activeStats7d.length - plannedDaysCount7d);
+  const hasPlannedCommitments7d = plannedDaysCount7d > 0;
+  const meanPlannedTaskCompletion7d = hasPlannedCommitments7d
+    ? Number(
+        (
+          plannedStats7d.reduce((acc, s) => acc + Number(s.completionRate || 0), 0) /
+          plannedDaysCount7d
+        ).toFixed(4)
+      )
+    : null;
 
   const totalSessions7d = Number(sessionSummary7d.totalSessions || 0);
   const completedSessions7d = Number(sessionSummary7d.completedSessions || 0);
@@ -204,6 +236,10 @@ export function buildBoundedBehavioralContext({
     averageFocusMinutes: Number(evidence.averageFocusMinutes ?? 0),
     meanAttainment7d,
     meanTaskCompletion7d,
+    meanPlannedTaskCompletion7d,
+    plannedDaysCount7d,
+    zeroCommitmentDaysCount7d,
+    hasPlannedCommitments7d,
     totalSessions7d,
     completedSessions7d,
     sessionCompletionRate7d,
@@ -422,7 +458,7 @@ export function computeRecommendationMetrics({
     ? Number(sortedLatencies[Math.floor(sortedLatencies.length / 2)].toFixed(2))
     : null;
 
-  // Shadow agreement vs baseline by algorithm
+  // Shadow counterfactual comparison vs baseline by algorithm
   const recById = new Map(recommendations.map((r) => [r.id, r]));
   const shadowByAlgo = {};
   for (const s of shadowRecommendations) {
@@ -432,30 +468,60 @@ export function computeRecommendationMetrics({
         algorithmKey: s.algorithmKey,
         algorithmVersion: s.algorithmVersion,
         evaluatedDays: 0,
+        eligibleDays: 0,
+        cooldownBlockedDays: 0,
         nonHoldDays: 0,
         agreedWithBaselineCount: 0,
         pairedBaselineCount: 0,
+        pairedRecommendedDays: 0,
+        unpairedNonRecommendedDays: 0,
+        actionDistribution: {
+          hold: 0,
+          increase: 0,
+          decrease: 0,
+        },
       };
     }
     const bucket = shadowByAlgo[key];
     bucket.evaluatedDays += 1;
+    if (s.wasEligible !== false) bucket.eligibleDays += 1;
+    if (s.reasonCode === "cooldown_guard") bucket.cooldownBlockedDays += 1;
     if (s.direction !== "none") bucket.nonHoldDays += 1;
+    if (s.direction === "increase") bucket.actionDistribution.increase += 1;
+    else if (s.direction === "decrease") bucket.actionDistribution.decrease += 1;
+    else bucket.actionDistribution.hold += 1;
+
     if (s.baselineRecommendationId && recById.has(s.baselineRecommendationId)) {
       const parent = recById.get(s.baselineRecommendationId);
       bucket.pairedBaselineCount += 1;
+      bucket.pairedRecommendedDays += 1;
       if (parent.direction === s.direction) bucket.agreedWithBaselineCount += 1;
+    } else if (!s.baselineRecommendationId) {
+      bucket.unpairedNonRecommendedDays += 1;
     }
   }
 
   // Observational contextual productivity indicators (not causal estimates!)
   const activeStats = dailyStats.filter((s) => isActiveDay(s));
+  const plannedActiveStats = activeStats.filter(hasPlannedCommitmentsOnDay);
+  const zeroCommitmentDaysEvaluated = Math.max(0, activeStats.length - plannedActiveStats.length);
   const adherenceDays = activeStats.filter((s) => Number(s.focusMinutes || 0) >= Number(s.dailyTargetMinutes || 25)).length;
   const focusRatios = activeStats.map((s) =>
     Number(s.focusMinutes || 0) / Math.max(1, Number(s.dailyTargetMinutes || 25))
   );
+  const meanPlannedTaskCompletionRate =
+    plannedActiveStats.length > 0
+      ? Number(
+          (
+            plannedActiveStats.reduce((acc, s) => acc + Number(s.completionRate || 0), 0) /
+            plannedActiveStats.length
+          ).toFixed(4)
+        )
+      : null;
 
   return {
     directMeasurements: {
+      observationSource: "prod_target_engine_v1_observed",
       totalRecommendations: totalRecs,
       openCount: counts.generated + counts.presented,
       acceptedCount: counts.accepted,
@@ -478,7 +544,11 @@ export function computeRecommendationMetrics({
     },
     contextualIndicators: {
       note: "Observational execution indicators over the window; association only, not causal effect of target changes.",
+      causalInferenceAllowed: false,
       activeDaysEvaluated: activeStats.length,
+      plannedCommitmentDaysEvaluated: plannedActiveStats.length,
+      zeroCommitmentDaysEvaluated,
+      meanPlannedTaskCompletionRate,
       targetAdherenceRate:
         activeStats.length > 0 ? Number((adherenceDays / activeStats.length).toFixed(4)) : null,
       meanFocusToTargetRatio:
@@ -489,10 +559,17 @@ export function computeRecommendationMetrics({
     },
     shadowComparison: Object.values(shadowByAlgo).map((b) => ({
       ...b,
+      evaluationMode: "passive_shadow_counterfactual",
+      candidateAcceptanceRate: null,
       agreementRateOnPairedRecommendations:
         b.pairedBaselineCount > 0
           ? Number((b.agreedWithBaselineCount / b.pairedBaselineCount).toFixed(4))
           : null,
     })),
+    evaluationMethodology: {
+      observedBaselineOnly: true,
+      shadowCandidatesNeverShownToUsers: true,
+      independentStatisticalUnit: "user_not_day",
+    },
   };
 }

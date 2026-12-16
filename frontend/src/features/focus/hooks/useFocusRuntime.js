@@ -79,10 +79,10 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
         await sessionService.updateProgress({
           ...base,
           segment: {
-            segmentIndex: state.segmentIndex,
+            segmentIndex: payload?.segmentIndex ?? state.segmentIndex,
             duration: payload.elapsedSeconds,
           },
-          pauseEvents: state.pauseEvents,
+          pauseEvents: payload?.pauseEvents ?? state.pauseEvents,
         });
         break;
 
@@ -94,7 +94,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
         break;
 
       case 'segment_complete': {
-        const completedSeg = state.segments?.[payload.segmentIndex];
+        const completedSeg = payload?.segment || state.segments?.[payload.segmentIndex];
         await sessionService.updateProgress({
           ...base,
           segment: {
@@ -106,12 +106,13 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
         break;
       }
 
-      case 'complete':
+      case 'complete': {
+        const segmentsSnapshot = payload?.segments || state.segments || [];
         await sessionService.updateProgress({
           ...base,
           status: 'completed',
-          duration: state.segments.reduce((s, seg) => s + (seg.duration || 0), 0),
-          sessionSegments: (state.segments || []).map((seg, idx) => ({
+          duration: segmentsSnapshot.reduce((s, seg) => s + (seg.duration || 0), 0),
+          sessionSegments: segmentsSnapshot.map((seg, idx) => ({
             segmentIndex: idx,
             type: seg.type,
             duration: seg.duration || 0,
@@ -120,9 +121,10 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
             completedAt: seg.completedAt,
           })),
           sessionStats: payload?.sessionStats || state.sessionStats,
-          pauseEvents: state.pauseEvents,
+          pauseEvents: payload?.pauseEvents ?? state.pauseEvents,
         });
         break;
+      }
 
       case 'progress':
         await sessionService.checkpointProgress({
@@ -145,7 +147,8 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
         await sessionService.updateProgress({ ...base, todos: payload.todos });
         break;
 
-      case 'abandon':
+      case 'abandon': {
+        const segmentsSnapshot = payload?.segments || state.segments || [];
         await sessionService.updateProgress({
           ...base,
           status: 'abandoned',
@@ -153,7 +156,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
             segmentIndex: payload.segmentIndex,
             duration: payload.elapsedSeconds,
           } : undefined,
-          sessionSegments: (state.segments || []).map((seg, idx) => ({
+          sessionSegments: segmentsSnapshot.map((seg, idx) => ({
             segmentIndex: idx,
             type: seg.type,
             duration:
@@ -164,10 +167,11 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
             startedAt: seg.startedAt,
             completedAt: seg.completedAt,
           })),
-          pauseEvents: state.pauseEvents,
+          pauseEvents: payload?.pauseEvents ?? state.pauseEvents,
           sessionStats: payload?.sessionStats || state.sessionStats,
         });
         break;
+      }
 
       default:
         break;
@@ -457,7 +461,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
 
       case EFFECTS.PATCH_COMPLETE:
         queueRef.current?.enqueue('complete', payload);
-        queueRef.current?.flush().then(() => {
+        queueRef.current?.flush({ throwOnError: true }).then(() => {
           // After the write drains, confirm or fail
           const state = runtimeStateRef.current;
           if (state.phase === PHASES.COMPLETING) {
@@ -789,8 +793,13 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     retryComplete: useCallback(() => {
       if (runtimeStateRef.current.phase !== PHASES.COMPLETING) return;
       const state = runtimeStateRef.current;
-      queueRef.current?.enqueue('complete', { sessionStats: state.sessionStats });
-      queueRef.current?.flush().then(() => {
+      queueRef.current?.enqueue('complete', {
+        sessionId: state.sessionId,
+        segments: state.segments,
+        pauseEvents: state.pauseEvents,
+        sessionStats: state.sessionStats,
+      });
+      queueRef.current?.flush({ throwOnError: true }).then(() => {
         dispatch({ type: EVENTS.COMPLETE_CONFIRMED });
       }).catch((err) => {
         dispatch({ type: EVENTS.COMPLETE_FAILED, payload: { error: err } });

@@ -26,14 +26,19 @@ class SessionController {
       });
       if (transitionedToCompleted) {
         const focusSeconds = Number(session.totalFocusSeconds ?? 0);
-        const eventDate = session.endedAt || new Date();
+        // M1 session-day attribution policy: credit session focus minutes to the
+        // product date when the session started, matching session/today, analytics,
+        // and adaptive bounded execution summaries across midnight boundaries.
+        const sessionAttributionDate =
+          session.startedAt || session.createdAt || session.endedAt || new Date();
+        const streakProcessDate = session.endedAt || new Date();
         await StreakService.dailyStreakUpdate(
           userId,
           focusSeconds / 60,
-          eventDate,
+          sessionAttributionDate,
           req.timezone
         );
-        await StreakService.processDailyStreak(userId, eventDate, req.timezone);
+        await StreakService.processDailyStreak(userId, streakProcessDate, req.timezone);
       }
 
       res.json({ success: true, session });

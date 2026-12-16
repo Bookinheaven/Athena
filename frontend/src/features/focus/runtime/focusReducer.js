@@ -343,7 +343,16 @@ export function transition(state, event) {
         },
         effects: [
           { type: EFFECTS.STOP_TIMER },
-          { type: EFFECTS.PATCH_PAUSE, payload: { elapsedSeconds, pausedAtMs } },
+          {
+            type: EFFECTS.PATCH_PAUSE,
+            payload: {
+              sessionId: state.sessionId,
+              segmentIndex: state.segmentIndex,
+              elapsedSeconds,
+              pausedAtMs,
+              pauseEvents: [...state.pauseEvents, pauseEvent],
+            },
+          },
         ],
       };
     }
@@ -402,7 +411,15 @@ export function transition(state, event) {
       if (isLast) {
         return {
           state: { ...state, phase: PHASES.COMPLETING, segments },
-          effects: [{ type: EFFECTS.PATCH_COMPLETE }],
+          effects: [{
+            type: EFFECTS.PATCH_COMPLETE,
+            payload: {
+              sessionId: state.sessionId,
+              segments,
+              pauseEvents: state.pauseEvents,
+              sessionStats: state.sessionStats,
+            },
+          }],
         };
       }
 
@@ -414,7 +431,14 @@ export function transition(state, event) {
           segmentIndex: nextIndex,
         },
         effects: [
-          { type: EFFECTS.PATCH_SEGMENT_COMPLETE, payload: { segmentIndex: state.segmentIndex } },
+          {
+            type: EFFECTS.PATCH_SEGMENT_COMPLETE,
+            payload: {
+              sessionId: state.sessionId,
+              segmentIndex: state.segmentIndex,
+              segment: segments[state.segmentIndex],
+            },
+          },
         ],
       };
     }
@@ -446,8 +470,23 @@ export function transition(state, event) {
           },
           effects: [
             { type: EFFECTS.STOP_TIMER },
-            { type: EFFECTS.PATCH_SEGMENT_COMPLETE, payload: { segmentIndex: state.segmentIndex } },
-            { type: EFFECTS.PATCH_COMPLETE, payload: { sessionStats } },
+            {
+              type: EFFECTS.PATCH_SEGMENT_COMPLETE,
+              payload: {
+                sessionId: state.sessionId,
+                segmentIndex: state.segmentIndex,
+                segment: segments[state.segmentIndex],
+              },
+            },
+            {
+              type: EFFECTS.PATCH_COMPLETE,
+              payload: {
+                sessionId: state.sessionId,
+                segments,
+                pauseEvents: state.pauseEvents,
+                sessionStats,
+              },
+            },
             { type: EFFECTS.PLAY_SOUND, payload: { event: 'session_complete' } },
           ],
         };
@@ -466,7 +505,14 @@ export function transition(state, event) {
         },
         effects: [
           { type: EFFECTS.STOP_TIMER },
-          { type: EFFECTS.PATCH_SEGMENT_COMPLETE, payload: { segmentIndex: state.segmentIndex } },
+          {
+            type: EFFECTS.PATCH_SEGMENT_COMPLETE,
+            payload: {
+              sessionId: state.sessionId,
+              segmentIndex: state.segmentIndex,
+              segment: segments[state.segmentIndex],
+            },
+          },
           { type: EFFECTS.PLAY_SOUND, payload: { event: 'segment_complete', segType: currentSeg.type } },
         ],
       };
@@ -512,6 +558,8 @@ export function transition(state, event) {
             sessionId: state.sessionId,
             segmentIndex: state.segmentIndex,
             elapsedSeconds,
+            segments,
+            pauseEvents: state.pauseEvents,
             sessionStats: state.sessionStats,
           },
         });
@@ -530,10 +578,15 @@ export function transition(state, event) {
 
     case EVENTS.STOP: {
       const effects = [{ type: EFFECTS.STOP_TIMER }];
-      if (state.sessionId && state.backendCreated) {
+      if (state.sessionId && state.backendCreated && state.phase !== PHASES.COMPLETED) {
         effects.push({
           type: EFFECTS.PATCH_ABANDON,
-          payload: { sessionId: state.sessionId },
+          payload: {
+            sessionId: state.sessionId,
+            segments: state.segments,
+            pauseEvents: state.pauseEvents,
+            sessionStats: state.sessionStats,
+          },
         });
       }
       return {
@@ -547,7 +600,12 @@ export function transition(state, event) {
       if (state.sessionId && state.backendCreated) {
         effects.push({
           type: EFFECTS.PATCH_ABANDON,
-          payload: { sessionId: state.sessionId },
+          payload: {
+            sessionId: state.sessionId,
+            segments: state.segments,
+            pauseEvents: state.pauseEvents,
+            sessionStats: state.sessionStats,
+          },
         });
       }
       return {

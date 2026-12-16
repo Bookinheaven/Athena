@@ -10,6 +10,48 @@ import { SessionReview } from "../review/SessionReview.jsx";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { createSegments } from "../../runtime/segmentUtils.js";
 
+export function resolveFocusWorkspaceShortcutAction(
+  e,
+  { isCompleted = false, isCompleting = false, isIdle = false } = {}
+) {
+  if (!e || e.metaKey || e.ctrlKey || e.altKey) return null;
+
+  const target = e.target;
+  const tagName = target?.tagName || "";
+  const isTyping =
+    /^(input|textarea|select)$/i.test(tagName) ||
+    Boolean(target?.isContentEditable) ||
+    Boolean(target?.closest?.(".ProseMirror"));
+
+  if (isTyping) return null;
+
+  const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
+
+  if (e.code === "Space") {
+    if (isCompleted || isCompleting) return null;
+    if (target?.closest?.("button, a, [role='button'], [role='menuitem'], [role='option']")) {
+      return null;
+    }
+    return "toggle_play_pause";
+  }
+
+  if (key === "r" && !e.shiftKey) {
+    if (isIdle || isCompleted || isCompleting) return null;
+    return "reset";
+  }
+
+  if (key === "z" && !e.shiftKey) {
+    if (isCompleted || isCompleting) return null;
+    return "toggle_zen";
+  }
+
+  if (e.key === "F11") {
+    return "toggle_fullscreen";
+  }
+
+  return null;
+}
+
 export const FocusWorkspace = ({
   userId,
   runtime,
@@ -235,31 +277,36 @@ export const FocusWorkspace = ({
   // Global Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
-      const isTyping =
-        /^(input|textarea)$/i.test(e.target.tagName) ||
-        e.target.isContentEditable ||
-        e.target.closest(".ProseMirror");
+      const action = resolveFocusWorkspaceShortcutAction(e, {
+        isCompleted,
+        isCompleting,
+        isIdle,
+      });
+      if (!action) return;
 
-      if (isTyping) return;
-
-      if (e.code === "Space") {
-        e.preventDefault();
+      e.preventDefault();
+      if (action === "toggle_play_pause") {
         handleStartPause();
-      } else if (e.key.toLowerCase() === "r") {
-        e.preventDefault();
+      } else if (action === "reset") {
         handleReset();
-      } else if (e.key.toLowerCase() === "z") {
-        e.preventDefault();
+      } else if (action === "toggle_zen") {
         toggleZenMode();
-      } else if (e.key === "F11") {
-        e.preventDefault();
+      } else if (action === "toggle_fullscreen") {
         toggleDeepFocus();
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleStartPause, handleReset, toggleZenMode, toggleDeepFocus]);
+  }, [
+    isCompleted,
+    isCompleting,
+    isIdle,
+    handleStartPause,
+    handleReset,
+    toggleZenMode,
+    toggleDeepFocus,
+  ]);
 
   // Loading state
   if (phase === PHASES.LOADING) {
