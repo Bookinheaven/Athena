@@ -392,7 +392,7 @@ export const FocusWorkspace = ({
       <main className="flex-1 flex flex-col items-center justify-center px-2 sm:px-4 py-4 w-full relative z-10">
         {/* Completion review */}
         {isCompleted || isCompleting ? (
-          <div className="w-full max-w-xl mx-auto p-4 sm:p-6 md:p-8 rounded-3xl bg-card border border-border shadow-2xl animate-in zoom-in-95 duration-300 max-h-[92vh] overflow-y-auto custom-scrollbar">
+          <div className="w-full max-w-xl mx-auto p-4 sm:p-6 md:p-8 rounded-2xl bg-card border border-border shadow-lg motion-safe:animate-in motion-safe:zoom-in-95 motion-safe:duration-300 max-h-[92vh] overflow-y-auto custom-scrollbar">
             {isCompleting && completionError ? (
               <div className="flex flex-col items-center gap-4 py-8 text-center">
                 <AlertCircle className="text-destructive w-10 h-10" />

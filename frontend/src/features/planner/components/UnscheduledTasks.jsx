@@ -315,12 +315,12 @@ export default function UnscheduledTasks({
               ))}
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground px-0.5">
-              <span className="flex items-center gap-1 font-medium">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted-foreground px-0.5">
+              <span className="flex items-center gap-1 font-medium shrink-0">
                 <Clock className="w-3 h-3 text-primary" />
                 <span>Default:</span>
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {DURATION_OPTIONS.map((dur) => (
                   <Button
                     key={dur}
@@ -362,12 +362,12 @@ export default function UnscheduledTasks({
               ))}
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground px-0.5">
-              <span className="flex items-center gap-1 font-medium">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted-foreground px-0.5">
+              <span className="flex items-center gap-1 font-medium shrink-0">
                 <Clock className="w-3 h-3 text-info" />
                 <span>Default:</span>
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {DURATION_OPTIONS.map((dur) => (
                   <Button
                     key={dur}

@@ -73,17 +73,17 @@ export const FocusControls = ({
 
   return (
     <div className="flex flex-col items-center justify-center gap-4 mt-6 select-none w-full max-w-md mx-auto">
-      <div className="flex items-center gap-3 p-1.5 rounded-full bg-secondary/40 backdrop-blur-xl border border-border/50 shadow-lg">
+      <div className="flex items-center gap-3 p-1.5 rounded-full bg-card border border-border/80 shadow-md">
         {isCompleting ? (
-          <div className="flex items-center gap-2.5 px-8 py-3 rounded-full bg-primary/80 text-primary-foreground font-bold text-sm shadow-md cursor-wait">
-            <Loader2 size={18} className="animate-spin" />
+          <div className="flex items-center gap-2.5 px-8 py-3 rounded-full bg-primary/80 text-primary-foreground font-bold text-sm shadow-sm cursor-wait">
+            <Loader2 size={18} className="motion-safe:animate-spin" />
             <span>Completing...</span>
           </div>
         ) : isRunning ? (
           <button
             type="button"
             onClick={onPause}
-            className="flex items-center gap-2.5 px-9 py-3.5 rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-md hover:opacity-95 active:scale-95 transition-all"
+            className="flex items-center gap-2.5 px-9 py-3.5 rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:opacity-95 motion-safe:active:scale-95 motion-safe:transition-all"
           >
             <Pause size={18} fill="currentColor" />
             <span>Pause</span>
@@ -92,7 +92,7 @@ export const FocusControls = ({
           <button
             type="button"
             onClick={onResume}
-            className="flex items-center gap-2.5 px-9 py-3.5 rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-md hover:opacity-95 active:scale-95 transition-all"
+            className="flex items-center gap-2.5 px-9 py-3.5 rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:opacity-95 motion-safe:active:scale-95 motion-safe:transition-all"
           >
             <Play size={18} fill="currentColor" />
             <span>Resume</span>
@@ -101,9 +101,9 @@ export const FocusControls = ({
           <button
             type="button"
             onClick={onStart}
-            className={`flex items-center gap-2.5 px-9 py-3.5 rounded-full font-bold text-sm shadow-md hover:opacity-95 active:scale-95 transition-all ${
+            className={`flex items-center gap-2.5 px-9 py-3.5 rounded-full font-bold text-sm shadow-sm hover:opacity-95 motion-safe:active:scale-95 motion-safe:transition-all ${
               isBreak
-                ? "bg-emerald-500 text-white hover:bg-emerald-600"
+                ? "bg-success text-success-foreground hover:bg-success/90"
                 : "bg-primary text-primary-foreground"
             }`}
           >
@@ -155,14 +155,14 @@ export const FocusControls = ({
 
       {/* Transition / break ready cue */}
       {isBreakReady && (
-        <p className="text-xs font-medium text-emerald-500 text-center">
+        <p className="text-xs font-medium text-success text-center">
           Break ready — start when you are ready or skip to the next focus block.
         </p>
       )}
 
       {/* Pause reasons selector */}
       {isPaused && (
-        <div className="w-full flex flex-col items-center gap-2 pt-2 animate-in fade-in slide-in-from-top-2 duration-300">
+        <div className="w-full flex flex-col items-center gap-2 pt-2 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-2 motion-safe:duration-300">
           <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
             {activePauseReason
               ? `Paused · ${activePauseReason}`
@@ -180,10 +180,10 @@ export const FocusControls = ({
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => handleReasonClick(r.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold motion-safe:transition-colors border ${
                     isSelected
-                      ? "bg-primary text-primary-foreground border-primary shadow-sm scale-105"
-                      : "bg-secondary/60 text-muted-foreground border-border/40 hover:text-foreground hover:bg-secondary"
+                      ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                      : "bg-secondary/60 text-muted-foreground border-border/60 hover:text-foreground hover:bg-secondary"
                   }`}
                 >
                   <span>{r.icon}</span>

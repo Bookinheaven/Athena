@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
  *
  * NOT a KPI dashboard. NOT four giant number cards.
  */
-export function SelectedDaySummary({ productDate, stats, occurrenceCount, sessionCount }) {
+export const SelectedDaySummary = React.memo(function SelectedDaySummary({ productDate, stats, occurrenceCount, sessionCount }) {
   const routinesPlanned = stats?.routinesPlanned ?? 0;
   const routinesCompleted = stats?.routinesCompleted ?? 0;
   const routinesSkipped = stats?.routinesSkipped ?? 0;
@@ -26,10 +26,16 @@ export function SelectedDaySummary({ productDate, stats, occurrenceCount, sessio
 
   const effectivePlanned = stats?.effectivePlanned ?? (effectiveTasksPlanned + effectiveRoutinesPlanned);
   const hasEffectivePlan = effectivePlanned > 0;
-  const totalFocusMinutes = stats?.totalFocusMinutes ?? 0;
+  const planUnavailable = Boolean(stats?.planUnavailable);
+  const focusUnavailable = Boolean(stats?.focusUnavailable);
+  const rawFocus = stats?.totalFocusMinutes;
+  const totalFocusMinutes =
+    rawFocus === null || rawFocus === undefined ? null : Number(rawFocus);
 
   const focusDisplay =
-    totalFocusMinutes >= 60
+    totalFocusMinutes === null
+      ? null
+      : totalFocusMinutes >= 60
       ? `${Math.floor(totalFocusMinutes / 60)}h ${totalFocusMinutes % 60}m`
       : `${totalFocusMinutes}m`;
 
@@ -44,11 +50,11 @@ export function SelectedDaySummary({ productDate, stats, occurrenceCount, sessio
 
   const stateLabelColor =
     stats?.state === "successful" || stats?.state === "green"
-      ? "text-emerald-500"
+      ? "text-success"
       : stats?.state === "partial" || stats?.state === "yellow"
-      ? "text-amber-500"
+      ? "text-warning"
       : stats?.state === "failed" || stats?.state === "red"
-      ? "text-rose-500"
+      ? "text-destructive"
       : "text-muted-foreground";
 
   // Build the secondary line as dot-separated fragments
@@ -67,27 +73,29 @@ export function SelectedDaySummary({ productDate, stats, occurrenceCount, sessio
       }
     }
   } else {
-    fragments.push("No planned work");
+    fragments.push(planUnavailable ? "Plan status unavailable" : "No planned work");
   }
 
-  if (sessionCount > 0) {
+  if (sessionCount != null && sessionCount > 0) {
     fragments.push(`${sessionCount} ${sessionCount === 1 ? "session" : "sessions"}`);
   }
 
-  if (totalFocusMinutes > 0) {
+  if (focusUnavailable) {
+    fragments.push("focus total unavailable");
+  } else if (totalFocusMinutes !== null && totalFocusMinutes > 0) {
     fragments.push(`${focusDisplay} focused`);
   }
 
   const stateBadgeStyles = {
-    "All done": "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-    "Partial": "bg-amber-500/10 text-amber-500 border-amber-500/20",
-    "Missed": "bg-rose-500/10 text-rose-500 border-rose-500/20",
+    "All done": "bg-success/10 text-success border-success/25",
+    "Partial": "bg-warning/10 text-warning border-warning/30 border-dashed",
+    "Missed": "bg-destructive/10 text-destructive border-destructive/25 border-dotted",
   };
 
   return (
     <div className="pb-4 border-b border-border/60 space-y-3">
       {/* Primary: Date + state */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4">
         <h2 className="text-xl font-bold tracking-tight text-foreground leading-snug">
           {formatDisplayDate(productDate)}
         </h2>
@@ -110,19 +118,29 @@ export function SelectedDaySummary({ productDate, stats, occurrenceCount, sessio
 
       {/* Quick visual stat pills */}
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {totalFocusMinutes > 0 && (
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/10 border border-primary/20 text-xs font-medium text-primary">
-            <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-            <span className="font-mono font-semibold">{focusDisplay}</span> focused
+        {focusUnavailable ? (
+          <div
+            data-testid="day-focus-unavailable"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted/40 border border-border/60 text-xs font-medium text-muted-foreground"
+          >
+            <span className="font-mono font-semibold text-foreground">—</span> focus total unavailable
           </div>
+        ) : (
+          totalFocusMinutes !== null &&
+          totalFocusMinutes > 0 && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/10 border border-primary/20 text-xs font-medium text-primary">
+              <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+              <span className="font-mono font-semibold">{focusDisplay}</span> focused
+            </div>
+          )
         )}
         {hasEffectivePlan && effectivePlanned > 0 && (
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted/40 border border-border/60 text-xs font-medium text-foreground">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span className="font-mono font-semibold">{tasksCompleted + routinesCompleted}/{effectivePlanned}</span> commitments done
+            <span className="w-1.5 h-1.5 rounded-full bg-success shrink-0" aria-hidden="true" />
+            <span className="font-mono font-semibold tabular-nums">{tasksCompleted + routinesCompleted}/{effectivePlanned}</span> commitments done
           </div>
         )}
-        {sessionCount > 0 && (
+        {sessionCount != null && sessionCount > 0 && (
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted/40 border border-border/60 text-xs font-medium text-muted-foreground">
             <span className="font-mono font-semibold text-foreground">{sessionCount}</span> {sessionCount === 1 ? "session" : "sessions"}
           </div>
@@ -130,4 +148,4 @@ export function SelectedDaySummary({ productDate, stats, occurrenceCount, sessio
       </div>
     </div>
   );
-}
+});

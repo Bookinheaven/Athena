@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useContext } from "react";
+import { useState, useEffect, useCallback, useContext, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import scheduleService from "../../../../services/scheduleService.js";
 import routineService from "../../../../services/routineService.js";
@@ -20,12 +20,25 @@ export const useTimelineData = (selectedDate, setSelectedDate) => {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [routinesError, setRoutinesError] = useState(null);
+  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Reset timeline & advisory state whenever authenticated user changes
   useEffect(() => {
+    loadSeqRef.current += 1;
     setBlocks([]);
     setRoutineOccurrences([]);
     setCapacityAlert(null);
+    setError(null);
+    setRoutinesError(null);
   }, [currentUserId]);
 
   // Fetch adaptive capacity alert for selected date
@@ -33,7 +46,9 @@ export const useTimelineData = (selectedDate, setSelectedDate) => {
     if (!dateStr) return;
     try {
       const alert = await scheduleService.getCapacityAlert({ date: dateStr });
-      setCapacityAlert(alert || null);
+      if (mountedRef.current) {
+        setCapacityAlert(alert || null);
+      }
     } catch (err) {
       console.error("Failed to load capacity alert:", err);
     }
@@ -42,22 +57,48 @@ export const useTimelineData = (selectedDate, setSelectedDate) => {
   // Fetch blocks and routine occurrences for the selected calendar date
   const loadScheduleBlocks = useCallback(async (dateStr) => {
     if (!dateStr) return;
+    const reqId = ++loadSeqRef.current;
     setIsLoading(true);
     setError(null);
+    setRoutinesError(null);
     try {
-      const [data, occs] = await Promise.all([
+      const [blocksRes, occsRes] = await Promise.allSettled([
         scheduleService.getScheduleBlocks({ date: dateStr }),
-        routineService.getOccurrencesByDate(dateStr).catch(() => []),
+        routineService.getOccurrencesByDate(dateStr),
       ]);
+
+      if (!mountedRef.current || reqId !== loadSeqRef.current) return;
+
+      if (blocksRes.status === "rejected") {
+        throw blocksRes.reason || new Error("Failed to load timeline schedule");
+      }
+
+      const data = blocksRes.value;
       setBlocks(Array.isArray(data) ? data : []);
-      setRoutineOccurrences(Array.isArray(occs) ? occs : []);
+
+      if (occsRes.status === "fulfilled") {
+        setRoutineOccurrences(Array.isArray(occsRes.value) ? occsRes.value : []);
+        setRoutinesError(null);
+      } else {
+        console.error("Failed to load routine occurrences:", occsRes.reason);
+        setRoutineOccurrences([]);
+        setRoutinesError(
+          occsRes.reason?.message || "Could not load routine occurrences for this date."
+        );
+      }
+
       loadCapacityAlert(dateStr);
     } catch (err) {
+      if (!mountedRef.current || reqId !== loadSeqRef.current) return;
       console.error("Failed to load schedule blocks:", err);
-      setError(err.message || "Failed to load timeline schedule");
+      setBlocks([]);
+      setRoutineOccurrences([]);
+      setError(err?.message || "Failed to load timeline schedule");
       toast.error("Could not load timeline for selected date");
     } finally {
-      setIsLoading(false);
+      if (mountedRef.current && reqId === loadSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [loadCapacityAlert]);
 
@@ -97,7 +138,7 @@ export const useTimelineData = (selectedDate, setSelectedDate) => {
 
   // Create a new ScheduleBlock
   const handleCreateBlock = useCallback(
-    async ({ taskId, routineOccurrenceId, startTime, endTime, date }) => {
+    async ({ taskId, routineOccurrenceId, startTime, endTime, date }, options = {}) => {
       const targetDate = date || selectedDate;
       setIsSaving(true);
       try {
@@ -115,9 +156,14 @@ export const useTimelineData = (selectedDate, setSelectedDate) => {
           toast.success(routineOccurrenceId ? "Routine scheduled on timeline" : "Task scheduled on timeline");
           return created;
         }
+        return null;
       } catch (err) {
         console.error("Failed to create schedule block:", err);
-        toast.error(err.message || "Failed to schedule item");
+        toast.error(err?.message || "Failed to schedule item");
+        if (options?.rethrow) {
+          throw err;
+        }
+        return null;
       } finally {
         setIsSaving(false);
       }
@@ -296,6 +342,7 @@ export const useTimelineData = (selectedDate, setSelectedDate) => {
     isLoading,
     isSaving,
     error,
+    routinesError,
     refetch: () => loadScheduleBlocks(selectedDate),
     refreshCapacityAlert: () => loadCapacityAlert(selectedDate),
     dismissCapacityAlert: handleDismissCapacityAlert,

@@ -99,7 +99,7 @@ export const WIDGET_METADATA = {
 
 export const WidgetPalette = ({ layout, onToggleWidget, onClose }) => {
   return (
-    <div className="p-4 bg-background/95 backdrop-blur-xl border border-border/80 rounded-3xl shadow-2xl w-80 max-h-[80vh] overflow-y-auto custom-scrollbar select-none">
+    <div className="p-4 bg-popover border border-border rounded-2xl shadow-lg w-80 max-h-[80vh] overflow-y-auto custom-scrollbar select-none">
       <div className="flex items-center justify-between mb-3 pb-2 border-b border-border/40">
         <h4 className="text-xs font-black uppercase tracking-wider text-foreground">
           Widget Palette
@@ -150,7 +150,7 @@ export const WidgetPalette = ({ layout, onToggleWidget, onClose }) => {
 
               <div className="shrink-0 ml-2">
                 {isVisible ? (
-                  <span className="p-1 rounded-full bg-emerald-500/10 text-emerald-400 inline-flex">
+                  <span className="p-1 rounded-full bg-success/15 text-success inline-flex">
                     <Check size={12} />
                   </span>
                 ) : (

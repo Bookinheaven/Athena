@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useRef, useEffect } from "react";
 import {
+  Clock,
   Play,
   Trash2,
   CheckCircle2,
@@ -15,6 +16,7 @@ import { attachCompactDragPreview } from "../utils/dragPreview.js";
 export const MIN_BLOCK_DURATION_MINUTES = 15;
 export const MAX_BLOCK_DURATION_MINUTES = TOTAL_MINUTES;
 export const SNAP_INTERVAL_MINUTES = 15;
+const MIN_BLOCK_HEIGHT_PERCENT = (MIN_BLOCK_DURATION_MINUTES / TOTAL_MINUTES) * 100;
 
 export function computeResizedBlockRange({
   startTime,
@@ -25,6 +27,8 @@ export function computeResizedBlockRange({
   gridHeight,
   minDurationMinutes = MIN_BLOCK_DURATION_MINUTES,
   maxDurationMinutes = MAX_BLOCK_DURATION_MINUTES,
+  minBoundaryMinutes = START_HOUR * 60,
+  maxBoundaryMinutes = END_HOUR * 60,
 }) {
   const origStart = new Date(startTime);
   const origEnd = new Date(endTime);
@@ -53,14 +57,27 @@ export function computeResizedBlockRange({
   const origStartMins = Math.round((origStart.getTime() - dayBase.getTime()) / 60000);
   const origEndMins = Math.round((origEnd.getTime() - dayBase.getTime()) / 60000);
 
+  const effectiveMinBoundary = Math.max(
+    dayStartMinutes,
+    Number.isFinite(minBoundaryMinutes)
+      ? Math.min(origStartMins, minBoundaryMinutes)
+      : dayStartMinutes
+  );
+  const effectiveMaxBoundary = Math.min(
+    dayEndMinutes,
+    Number.isFinite(maxBoundaryMinutes)
+      ? Math.max(origEndMins, maxBoundaryMinutes)
+      : dayEndMinutes
+  );
+
   const offsetY = clientY - gridTop;
   const ratio = Math.max(0, Math.min(1, offsetY / gridHeight));
   const rawGridMinutes = Math.round(ratio * TOTAL_MINUTES);
   const snappedGridMinutes =
     Math.round(rawGridMinutes / SNAP_INTERVAL_MINUTES) * SNAP_INTERVAL_MINUTES;
   const targetMinutes = Math.max(
-    dayStartMinutes,
-    Math.min(dayEndMinutes, dayStartMinutes + snappedGridMinutes)
+    effectiveMinBoundary,
+    Math.min(effectiveMaxBoundary, dayStartMinutes + snappedGridMinutes)
   );
 
   let nextStartMins = origStartMins;
@@ -68,10 +85,10 @@ export function computeResizedBlockRange({
 
   if (direction === "bottom") {
     const minEnd = origStartMins + minDurationMinutes;
-    const maxEnd = Math.min(dayEndMinutes, origStartMins + maxDurationMinutes);
+    const maxEnd = Math.min(effectiveMaxBoundary, origStartMins + maxDurationMinutes);
     nextEndMins = Math.max(minEnd, Math.min(maxEnd, targetMinutes));
   } else if (direction === "top") {
-    const minStart = Math.max(dayStartMinutes, origEndMins - maxDurationMinutes);
+    const minStart = Math.max(effectiveMinBoundary, origEndMins - maxDurationMinutes);
     const maxStart = origEndMins - minDurationMinutes;
     nextStartMins = Math.max(minStart, Math.min(maxStart, targetMinutes));
   }
@@ -90,9 +107,12 @@ export default React.memo(function ScheduleBlockItem({
   block,
   column = 0,
   totalColumns = 1,
+  minBoundaryMinutes = START_HOUR * 60,
+  maxBoundaryMinutes = END_HOUR * 60,
   onStartFocus,
   onUpdateBlock,
   onDeleteBlock,
+  onEditBlock,
 }) {
   const [isResizing, setIsResizing] = useState(null); // 'top' | 'bottom' | null
   const [previewRange, setPreviewRange] = useState(null); // { startTime, endTime, durationMinutes } | null
@@ -144,9 +164,12 @@ export default React.memo(function ScheduleBlockItem({
       Math.max(MIN_BLOCK_DURATION_MINUTES, Math.round((end - start) / (1000 * 60)));
 
     const top = Math.max(0, Math.min(100, (startMinutes / TOTAL_MINUTES) * 100));
-    // Visual height scales accurately with duration to prevent overlapping adjacent blocks
+    // Match exact 15m grid proportion so back-to-back 15m blocks sit flush without overlap
     const rawHeight = (duration / TOTAL_MINUTES) * 100;
-    const height = Math.max(1.8, Math.min(100 - top, rawHeight));
+    const height = Math.max(
+      MIN_BLOCK_HEIGHT_PERCENT,
+      Math.min(100 - top, rawHeight)
+    );
 
     const formatTime = (d) =>
       d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
@@ -239,6 +262,8 @@ export default React.memo(function ScheduleBlockItem({
         clientY: moveEvent.clientY,
         gridTop: gridRect.top,
         gridHeight: gridRect.height,
+        minBoundaryMinutes,
+        maxBoundaryMinutes,
       });
       latestPreview = next;
       if (isMountedRef.current) {
@@ -302,13 +327,17 @@ export default React.memo(function ScheduleBlockItem({
     window.addEventListener("keydown", handleKeyDown);
   };
 
-  const showResizeHandles = isScheduled && (!isCompact || Boolean(isResizing));
+  const showTopResizeHandle = isScheduled && (!isCompact || isResizing === "top");
+  const showBottomResizeHandle = isScheduled;
+  const blockStatus = isCompleted ? "completed" : isSkipped ? "skipped" : "scheduled";
 
   return (
     <div
       draggable={isScheduled && !isResizing}
       onDragStart={handleDragStart}
       onClick={(e) => e.stopPropagation()}
+      aria-label={`${title}, ${timeLabel}, ${blockStatus}`}
+      data-status={blockStatus}
       style={{
         top: `${topPercent}%`,
         height: `${heightPercent}%`,
@@ -326,16 +355,18 @@ export default React.memo(function ScheduleBlockItem({
             : "bg-card hover:bg-secondary border-border hover:border-primary/60 border-l-[3px] border-l-primary text-card-foreground shadow-2xs cursor-grab active:cursor-grabbing"
           : isCompleted
           ? "bg-card border-border/80 border-l-[3px] border-l-success/70 text-muted-foreground"
-          : "bg-card border-dashed border-border/80 text-muted-foreground"
+          : "bg-card border-dashed border-border border-l-[3px] border-l-warning/70 text-muted-foreground opacity-90"
       }`}
       data-testid={isRoutine ? `routine-block-${blockId}` : `task-block-${blockId}`}
     >
       {/* Top resize handle */}
-      {showResizeHandles && (
+      {showTopResizeHandle && (
         <div
+          data-testid="resize-top-handle"
           onPointerDown={(e) => handleResizeStart(e, "top")}
           className="absolute top-0 left-0 right-0 h-2 cursor-ns-resize touch-none hover:bg-primary/30 z-20"
           title="Resize start time"
+          aria-label="Resize start time"
         />
       )}
 
@@ -344,22 +375,34 @@ export default React.memo(function ScheduleBlockItem({
         <div className="flex items-center justify-between gap-1.5 min-w-0 w-full">
           <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
             {isScheduled && (
-              <GripVertical className="w-3 h-3 text-muted-foreground/60 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+              <GripVertical className="w-3 h-3 text-muted-foreground/60 opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity shrink-0" />
             )}
             {isCompleted && (
               <CheckCircle2 className="w-3 h-3 text-success shrink-0" />
             )}
             {isSkipped && (
-              <SkipForward className="w-3 h-3 text-muted-foreground shrink-0" />
+              <SkipForward className="w-3 h-3 text-warning shrink-0" />
             )}
             <span
-              className={`text-xs font-semibold leading-tight truncate ${
-                isCompleted ? "line-through text-muted-foreground" : "text-foreground"
+              className={`text-[11px] sm:text-xs font-semibold leading-none truncate ${
+                isCompleted
+                  ? "line-through text-muted-foreground"
+                  : isSkipped
+                  ? "line-through decoration-dashed text-muted-foreground"
+                  : "text-foreground"
               }`}
               title={title}
             >
               {title}
             </span>
+            {isSkipped && (
+              <span
+                data-testid="block-status-skipped"
+                className="inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.2 rounded bg-warning/15 text-warning border border-warning/25 shrink-0"
+              >
+                Skipped
+              </span>
+            )}
             {isRoutine && (
               <span
                 data-testid="routine-indicator"
@@ -379,13 +422,13 @@ export default React.memo(function ScheduleBlockItem({
                 {completedSteps} of {totalSteps} steps completed
               </span>
             )}
-            <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+            <span className="text-[10px] font-mono text-muted-foreground shrink-0 tabular-nums">
               {resolvedDuration}m
             </span>
           </div>
 
-          {/* Action buttons on hover */}
-          <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+          {/* Action buttons (touch-visible, hover-revealed on pointer devices) */}
+          <div className="flex items-center gap-1 shrink-0 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             {isScheduled && (
               <>
                 <Button
@@ -400,6 +443,20 @@ export default React.memo(function ScheduleBlockItem({
                 >
                   <Play className="w-2 h-2 fill-current" />
                 </Button>
+                {onEditBlock && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEditBlock(block);
+                    }}
+                    className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors"
+                    title="Reschedule block"
+                    aria-label="Reschedule block"
+                  >
+                    <Clock className="w-3 h-3" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -445,20 +502,28 @@ export default React.memo(function ScheduleBlockItem({
           <div className="flex items-center justify-between gap-1.5 min-w-0 shrink-0">
             <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
               {isScheduled && (
-                <GripVertical className="w-3 h-3 text-muted-foreground/60 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                <GripVertical className="w-3 h-3 text-muted-foreground/60 opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity shrink-0" />
               )}
               {isCompleted && (
                 <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
               )}
               {isSkipped && (
-                <SkipForward className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                <SkipForward className="w-3.5 h-3.5 text-warning shrink-0" />
               )}
               <span className="text-[11px] font-mono font-medium text-muted-foreground truncate">
                 {timeLabel}
               </span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-secondary text-foreground font-semibold shrink-0">
+              <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-secondary text-foreground font-semibold shrink-0 tabular-nums">
                 {resolvedDuration}m
               </span>
+              {isSkipped && (
+                <span
+                  data-testid="block-status-skipped"
+                  className="inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.2 rounded bg-warning/15 text-warning border border-warning/25 shrink-0"
+                >
+                  Skipped
+                </span>
+              )}
               {isRoutine && (
                 <span
                   data-testid="routine-indicator"
@@ -471,8 +536,8 @@ export default React.memo(function ScheduleBlockItem({
               )}
             </div>
 
-            {/* Action icons */}
-            <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+            {/* Action icons (touch-visible, hover-revealed on pointer devices) */}
+            <div className="flex items-center gap-1 shrink-0 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
               {isScheduled && (
                 <>
                   <Button
@@ -487,6 +552,20 @@ export default React.memo(function ScheduleBlockItem({
                   >
                     <Play className="w-2.5 h-2.5 fill-current" />
                   </Button>
+                  {onEditBlock && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditBlock(block);
+                      }}
+                      className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors"
+                      title="Reschedule block"
+                      aria-label="Reschedule block"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -531,7 +610,11 @@ export default React.memo(function ScheduleBlockItem({
           <div className="min-w-0 flex-1 flex flex-col justify-center">
             <p
               className={`text-xs font-semibold leading-tight truncate ${
-                isCompleted ? "line-through text-muted-foreground" : "text-foreground"
+                isCompleted
+                  ? "line-through text-muted-foreground"
+                  : isSkipped
+                  ? "line-through decoration-dashed text-muted-foreground"
+                  : "text-foreground"
               }`}
               title={title}
             >
@@ -557,13 +640,21 @@ export default React.memo(function ScheduleBlockItem({
         </>
       )}
 
-      {/* Bottom resize handle */}
-      {showResizeHandles && (
+      {/* Bottom resize handle (available even on <45m compact blocks without inflating visual height) */}
+      {showBottomResizeHandle && (
         <div
+          data-testid="resize-bottom-handle"
           onPointerDown={(e) => handleResizeStart(e, "bottom")}
-          className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize touch-none hover:bg-primary/30 z-20"
+          className={`group/resize absolute bottom-0 left-0 right-0 cursor-ns-resize touch-none hover:bg-primary/30 z-20 flex items-end justify-center ${
+            isCompact ? "h-1.5" : "h-2"
+          }`}
           title="Resize end time"
-        />
+          aria-label="Resize end time"
+        >
+          {isCompact && (
+            <span className="w-5 h-0.5 rounded-full bg-border/80 group-hover/resize:bg-primary [@media(hover:none)]:bg-primary/50 pointer-events-none" />
+          )}
+        </div>
       )}
     </div>
   );

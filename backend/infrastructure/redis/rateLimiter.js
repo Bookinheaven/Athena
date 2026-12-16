@@ -211,6 +211,7 @@ export function createAppLimiters(options = {}) {
     envObj: options.envObj || env,
     keyPrefix: options.keyPrefix || env.REDIS_KEY_PREFIX,
   };
+  const isDev = (shared.envObj?.NODE_ENV || "").toLowerCase() === "development";
 
   return {
     // Baseline /api/auth limiter (fail-closed)
@@ -300,7 +301,7 @@ export function createAppLimiters(options = {}) {
     apiLimiter: createDistributedRateLimiter({
       ...shared,
       name: "api",
-      max: 200,
+      max: isDev ? 5000 : 1000,
       window: "15 m",
       keyGenerator: limitIdentifiers.byUserOrIp,
       message: "Too many requests. Please slow down.",

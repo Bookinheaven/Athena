@@ -142,21 +142,21 @@ export const FocusHeader = React.memo(function FocusHeader({
   };
 
   return (
-    <header className="w-full flex items-center justify-between px-4 sm:px-8 py-3.5 border-b border-border/40 bg-background/60 backdrop-blur-md sticky top-0 z-30 transition-all select-none">
+    <header className="w-full flex items-center justify-between px-4 sm:px-8 py-3.5 border-b border-border/70 bg-background/95 sticky top-0 z-30 motion-safe:transition-colors select-none">
       <div className="flex items-center gap-2">
         <button
           onClick={handleBack}
-          className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors"
+          className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary/60 motion-safe:transition-colors"
           title="Exit Focus Workspace"
         >
           <ArrowLeft size={18} />
         </button>
 
         <div
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-500/10 border border-orange-500/20 text-orange-500 cursor-default"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-warning/10 border border-warning/25 text-warning cursor-default"
           title={`Current Streak: ${streakNo} days`}
         >
-          <Flame size={15} className="animate-flame" />
+          <Flame size={15} className="motion-safe:animate-flame" />
           <span className="text-xs font-black tabular-nums tracking-wide">
             {streakNo}d
           </span>
@@ -164,7 +164,7 @@ export const FocusHeader = React.memo(function FocusHeader({
 
         <button
           onClick={toggleDeepFocus}
-          className={`p-2 rounded-xl transition-all ${
+          className={`p-2 rounded-xl motion-safe:transition-colors ${
             isDeepFocus
               ? "text-primary bg-primary/15 hover:bg-primary/25"
               : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
@@ -180,11 +180,11 @@ export const FocusHeader = React.memo(function FocusHeader({
           {time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </div>
 
-        <div className="hidden sm:inline-block w-px h-4 bg-border/60" />
+        <div className="hidden sm:inline-block w-px h-4 bg-border/70" />
 
         <DropdownMenu>
           <DropdownMenuTrigger
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-secondary/50 hover:bg-secondary border border-border/50 text-xs font-bold text-foreground transition-all cursor-pointer outline-none focus-visible:ring-1.5 focus-visible:ring-primary shadow-2xs select-none"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-secondary/70 hover:bg-secondary border border-border/70 text-xs font-bold text-foreground motion-safe:transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring select-none"
             aria-label="Select Focus Mode"
           >
             {(() => {
@@ -204,7 +204,7 @@ export const FocusHeader = React.memo(function FocusHeader({
             container={portalContainer}
             align="center"
             sideOffset={8}
-            className="w-64 p-1.5 bg-popover/95 backdrop-blur-xl border border-border/80 shadow-2xl rounded-2xl select-none"
+            className="w-64 p-1.5 bg-popover border border-border shadow-lg rounded-xl select-none"
           >
             <div className="px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-muted-foreground select-none">
               Focus Workspace
@@ -258,13 +258,13 @@ export const FocusHeader = React.memo(function FocusHeader({
           <div
             className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border mr-1 ${
               saveStatus === "saving"
-                ? "bg-blue-500/10 border-blue-500/30 text-blue-400"
+                ? "bg-info/10 border-info/30 text-info"
                 : saveStatus === "error"
-                ? "bg-red-500/10 border-red-500/30 text-red-400"
-                : "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                ? "bg-destructive/10 border-destructive/30 text-destructive"
+                : "bg-success/10 border-success/30 text-success"
             }`}
           >
-            {saveStatus === "saving" && <Loader2 size={11} className="animate-spin" />}
+            {saveStatus === "saving" && <Loader2 size={11} className="motion-safe:animate-spin" />}
             {saveStatus === "saved" && <CheckCircle size={11} />}
             {saveStatus === "error" && <AlertTriangle size={11} />}
             <span>{saveStatus === "saving" ? "Syncing" : saveStatus === "error" ? "Sync Failed" : "Synced"}</span>
@@ -314,7 +314,7 @@ export const FocusHeader = React.memo(function FocusHeader({
 
         <button
           onClick={() => toggleDrawer("distraction")}
-          className="p-2 rounded-xl text-muted-foreground hover:text-amber-400 hover:bg-secondary/60 transition-all"
+          className="p-2 rounded-xl text-muted-foreground hover:text-warning hover:bg-secondary/60 motion-safe:transition-colors"
           title="Log Distraction"
         >
           <AlertCircle size={18} />

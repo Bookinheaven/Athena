@@ -957,9 +957,9 @@ export const CustomWorkspace = ({
           onClick={() => {
             if (isEditMode) setSelectedWidgetId(null);
           }}
-          className={`relative w-full rounded-3xl transition-colors duration-200 select-none ${
+          className={`relative w-full rounded-2xl motion-safe:transition-colors motion-safe:duration-200 select-none ${
             isEditMode
-              ? "bg-secondary/20 border-2 border-dashed border-primary/25"
+              ? "bg-secondary/20 border-2 border-dashed border-primary/30"
               : "bg-transparent border border-transparent"
           }`}
           style={{ minHeight: `${canvasHeight}px` }}
@@ -967,7 +967,7 @@ export const CustomWorkspace = ({
           {/* Subtle Grid Dots Guide (Edit Layout Mode Only) */}
           {isEditMode && (
             <div
-              className="absolute inset-0 pointer-events-none opacity-20 rounded-3xl"
+              className="absolute inset-0 pointer-events-none opacity-20 rounded-2xl"
               style={{
                 backgroundImage:
                   "radial-gradient(circle, currentColor 1px, transparent 1px)",
@@ -987,9 +987,9 @@ export const CustomWorkspace = ({
                 height: `${dragPreview.drop.height}px`,
                 zIndex: 4,
               }}
-              className="rounded-3xl border-2 border-dashed border-primary/70 bg-primary/10 shadow-inner pointer-events-none transition-all duration-75 flex items-center justify-center"
+              className="rounded-2xl border-2 border-dashed border-primary/70 bg-primary/10 shadow-inner pointer-events-none motion-safe:transition-all motion-safe:duration-75 flex items-center justify-center"
             >
-              <span className="text-[10px] font-bold text-primary px-2.5 py-0.5 rounded-full bg-background/90 shadow-2xs border border-primary/30">
+              <span className="text-[10px] font-bold text-primary px-2.5 py-0.5 rounded-full bg-popover border border-primary/30 shadow-xs">
                 Placement Area
               </span>
             </div>

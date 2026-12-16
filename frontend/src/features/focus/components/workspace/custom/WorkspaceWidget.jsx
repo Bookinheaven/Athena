@@ -20,7 +20,7 @@ export const WorkspaceWidget = React.memo(function WorkspaceWidget({
 
   if (isMobile) {
     return (
-      <div className="w-full rounded-3xl bg-card/85 border border-border/60 shadow-sm overflow-hidden flex flex-col mb-4">
+      <div className="w-full rounded-2xl bg-card border border-border/80 shadow-xs overflow-hidden flex flex-col mb-4">
         <div className="flex-1 overflow-y-auto min-h-0 custom-scrollbar p-1">
           {children}
         </div>
@@ -56,22 +56,22 @@ export const WorkspaceWidget = React.memo(function WorkspaceWidget({
         zIndex: isInteracting ? 50 : isSelected ? 30 : widget.zIndex || 1,
         opacity: isDragging ? 0.65 : 1,
       }}
-      className={`group rounded-3xl bg-card/85 border backdrop-blur-md overflow-hidden flex flex-col select-none ${
+      className={`group rounded-2xl bg-card border overflow-hidden flex flex-col select-none ${
         isInteracting
-          ? "transition-none shadow-2xl"
-          : "transition-[border-color,box-shadow,background-color,opacity] duration-150"
+          ? "transition-none shadow-lg"
+          : "motion-safe:transition-[border-color,box-shadow,background-color,opacity] motion-safe:duration-150"
       } ${isDragging ? "pointer-events-none" : ""} ${
         isEditMode
           ? isSelected
-            ? "border-primary ring-2 ring-primary/40 shadow-xl"
-            : "border-border/70 hover:border-primary/40 shadow-sm"
-          : "border-border/60 shadow-xs hover:border-border/80"
+            ? "border-primary ring-2 ring-primary/40 shadow-md"
+            : "border-border hover:border-primary/40 shadow-xs"
+          : "border-border/80 shadow-xs hover:border-border"
       }`}
     >
       {/* Floating controls in edit mode */}
       {isEditMode && (
         <div
-          className={`absolute top-2.5 right-2.5 z-40 flex items-center gap-1 px-1.5 py-1 rounded-xl bg-background/95 backdrop-blur-md border border-border/80 shadow-lg transition-opacity duration-150 ${
+          className={`absolute top-2.5 right-2.5 z-40 flex items-center gap-1 px-1.5 py-1 rounded-xl bg-popover border border-border shadow-md motion-safe:transition-opacity motion-safe:duration-150 ${
             isSelected || isHovered
               ? "opacity-100 pointer-events-auto"
               : "opacity-0 pointer-events-none"
