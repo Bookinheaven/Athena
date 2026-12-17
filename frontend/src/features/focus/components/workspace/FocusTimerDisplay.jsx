@@ -22,9 +22,46 @@ export const FocusTimerDisplay = ({
   completedFocusSegments,
   totalBreakSegments,
   completedBreakSegments,
+  config = {},
 }) => {
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [customMinutes, setCustomMinutes] = useState(25);
+
+  const dialSize = config?.dialSize || "standard";
+  const showRing = config?.showRing !== false;
+  const ringBehavior = config?.ringBehavior || (Object.prototype.hasOwnProperty.call(config || {}, "ringBehavior") ? "countdown" : "fill");
+  const ringThickness = config?.ringThickness || "standard";
+  const showRingGlow = config?.showRingGlow !== false;
+  const showPhaseBadge = config?.showPhaseBadge !== false;
+  const showDurationPresets = config?.showDurationPresets !== false;
+  const showSegmentCounters = config?.showSegmentCounters !== false;
+  const showAmbientGlow = config?.showAmbientGlow !== false;
+  const glowIntensity = config?.glowIntensity || "standard";
+  const glowSpread = config?.glowSpread || "standard";
+
+  const ringStrokeWidth =
+    ringThickness === "thin" ? 2.5 : ringThickness === "bold" ? 6 : 4;
+
+  const glowOpacityClass =
+    glowIntensity === "subtle"
+      ? "opacity-15"
+      : glowIntensity === "vivid"
+        ? "opacity-40"
+        : "opacity-25";
+
+  const glowSpreadClass =
+    glowSpread === "tight"
+      ? "inset-1 blur-2xl"
+      : glowSpread === "wide"
+        ? "-inset-12 blur-[96px]"
+        : "-inset-6 blur-[72px]";
+
+  const dialContainerClass =
+    dialSize === "compact"
+      ? "w-40 h-40 sm:w-48 sm:h-48"
+      : dialSize === "large"
+        ? "w-60 h-60 sm:w-72 sm:h-72 md:w-80 md:h-80"
+        : "w-52 h-52 sm:w-64 sm:h-64 md:w-72 md:h-72";
 
   const useInternalTimer = Boolean(runtime) && typeof elapsedProp !== "number";
   const liveTimer = useFocusTimer({
@@ -40,14 +77,28 @@ export const FocusTimerDisplay = ({
         ? plannedDuration
         : liveTimer.timeLeft;
 
+  const dialTimeClass =
+    dialSize === "compact"
+      ? timeLeft >= 3600
+        ? "text-2xl sm:text-3xl"
+        : "text-3xl sm:text-4xl"
+      : dialSize === "large"
+        ? timeLeft >= 3600
+          ? "text-4xl sm:text-5xl md:text-6xl"
+          : "text-5xl sm:text-6xl md:text-7xl"
+        : null;
+
   const total = currentSegment?.totalDuration || plannedDuration || 1500;
   const isBreak = currentSegment?.type === "break";
 
   // Calculate circular SVG progress stroke
   const strokeOffset = useMemo(() => {
     const remaining = Math.max(0, total - elapsed);
-    return CIRCUMFERENCE * (remaining / total);
-  }, [total, elapsed]);
+    const ratio = total > 0 ? remaining / total : 1;
+    return ringBehavior === "countdown"
+      ? CIRCUMFERENCE * (1 - ratio)
+      : CIRCUMFERENCE * ratio;
+  }, [total, elapsed, ringBehavior]);
 
   // Format time HH:MM:SS or MM:SS
   const formatTime = (totalSeconds) => {
@@ -75,84 +126,101 @@ export const FocusTimerDisplay = ({
   return (
     <div className="flex flex-col items-center justify-center relative w-full select-none">
       <div
-        className={`absolute -inset-10 rounded-full blur-[90px] opacity-25 pointer-events-none motion-safe:transition-colors motion-safe:duration-1000 ${
-          isBreak ? "bg-emerald-500" : "bg-primary"
-        }`}
-      />
-
-      <div className="relative w-52 h-52 sm:w-64 sm:h-64 md:w-72 md:h-72 flex items-center justify-center my-1 sm:my-2">
-        <svg
-          className="absolute inset-0 w-full h-full transform -rotate-90"
-          viewBox="0 0 100 100"
-        >
-          <circle
-            cx="50"
-            cy="50"
-            r={RADIUS}
-            className="stroke-muted/30"
-            strokeWidth="4"
-            fill="none"
+        className={`relative ${
+          showRing ? dialContainerClass : "py-2 px-4"
+        } flex items-center justify-center my-1 sm:my-2`}
+      >
+        {showAmbientGlow && (
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute rounded-full motion-safe:transition-all motion-safe:duration-1000 ${
+              showRing ? glowSpreadClass : "-inset-4 blur-[64px]"
+            } ${glowOpacityClass} ${
+              isBreak ? "bg-emerald-500" : "bg-primary"
+            }`}
           />
+        )}
 
-          <circle
-            cx="50"
-            cy="50"
-            r={RADIUS}
-            className={
-              isBreak
-                ? "stroke-emerald-500 drop-shadow-[0_0_12px_rgba(16,185,129,0.4)]"
-                : "stroke-primary drop-shadow-[0_0_15px_rgba(124,58,237,0.4)]"
-            }
-            strokeWidth="4"
-            fill="none"
-            strokeDasharray={CIRCUMFERENCE}
-            strokeDashoffset={strokeOffset}
-            strokeLinecap="round"
-            style={{
-              transition:
-                isRunning && elapsed > 0
-                  ? "stroke-dashoffset 1s linear, stroke 0.3s ease"
-                  : "stroke 0.3s ease",
-            }}
-          />
-        </svg>
+        {showRing && (
+          <svg
+            className="absolute inset-0 w-full h-full transform -rotate-90 overflow-visible"
+            viewBox="0 0 100 100"
+          >
+            <circle
+              cx="50"
+              cy="50"
+              r={RADIUS}
+              className="stroke-border/60"
+              strokeWidth={ringStrokeWidth}
+              fill="none"
+            />
+
+            <circle
+              cx="50"
+              cy="50"
+              r={RADIUS}
+              className={isBreak ? "stroke-emerald-500" : "stroke-primary"}
+              strokeWidth={ringStrokeWidth}
+              fill="none"
+              strokeDasharray={CIRCUMFERENCE}
+              strokeDashoffset={strokeOffset}
+              strokeLinecap="round"
+              style={{
+                filter: showRingGlow
+                  ? isBreak
+                    ? "drop-shadow(0 0 10px color-mix(in srgb, var(--success, #10b981) 40%, transparent))"
+                    : "drop-shadow(0 0 12px color-mix(in srgb, var(--primary) 38%, transparent))"
+                  : undefined,
+                transition:
+                  isRunning && elapsed > 0
+                    ? "stroke-dashoffset 1s linear, stroke 0.3s ease"
+                    : "stroke 0.3s ease",
+              }}
+            />
+          </svg>
+        )}
 
         <div className="relative z-10 flex flex-col items-center justify-center text-center">
-          <span
-            className={`text-[11px] font-bold uppercase tracking-widest px-3 py-0.5 rounded-full mb-1 border ${
-              isBreak
-                ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                : "bg-primary/10 text-primary border-primary/20"
-            }`}
-          >
-            {isBreak ? "Break Interval" : "Deep Focus"}
-          </span>
+          {showPhaseBadge && (
+            <span
+              className={`text-[11px] font-bold uppercase tracking-widest px-3 py-0.5 rounded-full mb-1 border ${
+                isBreak
+                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                  : "bg-primary/10 text-primary border-primary/20"
+              }`}
+            >
+              {isBreak ? "Break Interval" : "Deep Focus"}
+            </span>
+          )}
 
           <div
             className={`font-black tracking-tight tabular-nums drop-shadow-sm select-none ${
-              timeLeft >= 3600 ? "text-3xl sm:text-4xl md:text-5xl" : "text-4xl sm:text-5xl md:text-6xl"
+              dialTimeClass ||
+              (timeLeft >= 3600 ? "text-3xl sm:text-4xl md:text-5xl" : "text-4xl sm:text-5xl md:text-6xl")
             } ${isBreak ? "text-emerald-400" : "text-foreground"}`}
           >
             {formatTime(timeLeft)}
           </div>
 
-          <div className="flex items-center gap-3 mt-2 text-xs font-semibold text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <Target size={12} className={isBreak ? "text-muted-foreground" : "text-primary"} />
-              {completedFocusSegments} / {totalFocusSegments}
-            </span>
-            {totalBreakSegments > 0 && (
+          {showSegmentCounters && (
+            <div className="flex items-center gap-3 mt-2 text-xs font-semibold text-muted-foreground">
               <span className="flex items-center gap-1">
-                <Coffee size={12} className={isBreak ? "text-emerald-400" : "text-muted-foreground"} />
-                {completedBreakSegments} / {totalBreakSegments}
+                <Target size={12} className={isBreak ? "text-muted-foreground" : "text-primary"} />
+                {completedFocusSegments} / {totalFocusSegments}
               </span>
-            )}
-          </div>
+              {totalBreakSegments > 0 && (
+                <span className="flex items-center gap-1">
+                  <Coffee size={12} className={isBreak ? "text-emerald-400" : "text-muted-foreground"} />
+                  {completedBreakSegments} / {totalBreakSegments}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
       {/* Duration picker before start */}
-      {isIdle && elapsed === 0 && (
+      {showDurationPresets && isIdle && elapsed === 0 && (
         <div className="mt-2 sm:mt-4 flex flex-col items-center gap-2.5 sm:gap-3">
           <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
             {presetDurations.map((p) => {

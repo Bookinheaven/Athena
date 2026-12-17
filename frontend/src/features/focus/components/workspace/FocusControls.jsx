@@ -38,9 +38,28 @@ export const FocusControls = ({
   onSkipBreak,
   onSelectPauseReason,
   isZenMode = false,
+  config = {},
 }) => {
   const [isCustomOpen, setIsCustomOpen] = useState(false);
   const [customReason, setCustomReason] = useState("");
+  const compactLayout = Boolean(config?.compactLayout);
+  const showBreakReadyHint = config?.showBreakReadyHint !== false;
+  const showShortcutHints = config?.showShortcutHints !== false;
+  const showPauseReasons = config?.showPauseReasons !== false;
+  const dockStyle = config?.dockStyle || "pill";
+  const alignment = config?.alignment || "center";
+  const alignItemsClass =
+    alignment === "left"
+      ? "items-start"
+      : alignment === "right"
+        ? "items-end"
+        : "items-center";
+  const dockSurfaceClass =
+    dockStyle === "minimal"
+      ? "bg-transparent border border-transparent shadow-none"
+      : dockStyle === "soft"
+        ? "bg-secondary/45 border border-border/40 shadow-none"
+        : "bg-card border border-border/80 shadow-md";
   const isBreak = currentSegment?.type === "break";
   const canSkipBreak = Boolean(
     isBreak &&
@@ -82,8 +101,18 @@ export const FocusControls = ({
   };
 
   return (
-    <div className="flex flex-col items-center justify-center gap-3 sm:gap-4 mt-3 sm:mt-6 select-none w-full max-w-md mx-auto">
-      <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 p-1.5 rounded-3xl sm:rounded-full bg-card border border-border/80 shadow-md max-w-full">
+    <div
+      className={`flex flex-col ${alignItemsClass} justify-center select-none w-full max-w-md mx-auto ${
+        compactLayout ? "gap-2 mt-1 sm:mt-2" : "gap-3 sm:gap-4 mt-2 sm:mt-4"
+      }`}
+    >
+      <div
+        className={`flex flex-wrap items-center justify-center ${dockSurfaceClass} max-w-full ${
+          compactLayout
+            ? "gap-1.5 p-1 rounded-2xl sm:rounded-full"
+            : "gap-2 sm:gap-3 p-1.5 rounded-3xl sm:rounded-full"
+        }`}
+      >
         {isCompleting ? (
           <div className="flex items-center gap-2.5 px-8 py-3 rounded-full bg-primary/80 text-primary-foreground font-bold text-sm shadow-sm cursor-wait">
             <Loader2 size={18} className="motion-safe:animate-spin" />
@@ -166,14 +195,14 @@ export const FocusControls = ({
       </div>
 
       {/* Transition / break ready cue */}
-      {isBreakReady && (
+      {showBreakReadyHint && isBreakReady && (
         <p className="text-xs font-medium text-success text-center">
           Break ready — start when you are ready or skip to the next focus block.
         </p>
       )}
 
       {/* Pause reasons selector */}
-      {isPaused && (
+      {showPauseReasons && isPaused && (
         <div className="w-full flex flex-col items-center gap-2 pt-2 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-2 motion-safe:duration-300">
           <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
             {activePauseReason
@@ -236,28 +265,30 @@ export const FocusControls = ({
       )}
 
       {/* Keyboard shortcuts reminder */}
-      <div className="text-[11px] text-muted-foreground/70 text-center tracking-wide mt-1 sm:mt-2 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
-        <span>
-          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
-            Space
-          </kbd>{" "}
-          Start/Pause
-        </span>
-        <span aria-hidden="true">•</span>
-        <span>
-          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
-            R
-          </kbd>{" "}
-          Reset
-        </span>
-        <span aria-hidden="true">•</span>
-        <span>
-          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
-            Z
-          </kbd>{" "}
-          {isZenMode ? "Exit Zen" : "Zen"}
-        </span>
-      </div>
+      {showShortcutHints && (
+        <div className="text-[11px] text-muted-foreground/70 text-center tracking-wide mt-1 sm:mt-2 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+          <span>
+            <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
+              Space
+            </kbd>{" "}
+            Start/Pause
+          </span>
+          <span aria-hidden="true">•</span>
+          <span>
+            <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
+              R
+            </kbd>{" "}
+            Reset
+          </span>
+          <span aria-hidden="true">•</span>
+          <span>
+            <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
+              Z
+            </kbd>{" "}
+            {isZenMode ? "Exit Zen" : "Zen"}
+          </span>
+        </div>
+      )}
     </div>
   );
 };

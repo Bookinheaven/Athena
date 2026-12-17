@@ -132,9 +132,26 @@ export const Notes = ({
   createNote,
   updateNote,
   deleteNote,
+  config = {},
 }) => {
-  const [selectedTaskId, setSelectedTaskId] = useState("all");
+  const defaultScope = config?.defaultScope === "general" ? "general" : "all";
+  const showTaskSelector = config?.showTaskSelector !== false;
+  const showSearch = config?.showSearch !== false;
+  const showFormattingBar = config?.showFormattingBar !== false;
+  const showTimestamps = config?.showTimestamps !== false;
+  const showNotePreview = config?.showNotePreview !== false;
+  const compactEditor = Boolean(config?.compactEditor);
+
+  const [selectedTaskId, setSelectedTaskId] = useState(defaultScope);
+  const prevDefaultScopeRef = useRef(defaultScope);
   const [editingId, setEditingId] = useState(null);
+
+  useEffect(() => {
+    if (prevDefaultScopeRef.current !== defaultScope) {
+      prevDefaultScopeRef.current = defaultScope;
+      setSelectedTaskId(defaultScope);
+    }
+  }, [defaultScope]);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const debounceRef = useRef(null);
@@ -563,7 +580,7 @@ export const Notes = ({
   if (!show) return null;
 
   return (
-    <div className="flex flex-col h-full w-full bg-card">
+    <div className={`flex flex-col h-full w-full ${hideHeader ? "bg-transparent" : "bg-card"}`}>
       {!hideHeader && (
         <div className="flex justify-between items-center px-5 py-4 border-b border-border bg-card/80 backdrop-blur-md shrink-0 z-20">
           <h3 className="text-sm font-black tracking-wide text-foreground flex items-center gap-2">
@@ -585,7 +602,8 @@ export const Notes = ({
         </div>
       )}
 
-      <div className="px-5 py-3 border-b border-border shrink-0 bg-muted/20 z-10">
+      {showTaskSelector && (
+      <div className={`${hideHeader ? "px-1 py-2.5 bg-transparent" : "px-5 py-3 bg-muted/20"} border-b border-border/50 shrink-0 z-10`}>
         <div className="flex justify-between items-center text-xs mb-3">
           <span className="flex items-center gap-1.5 font-bold text-muted-foreground uppercase tracking-wider">
             <Link size={12} strokeWidth={2.5} /> Link Context
@@ -764,19 +782,28 @@ export const Notes = ({
           )}
         </div>
       </div>
+      )}
 
       <div className="flex-1 flex flex-col min-h-0 relative">
-        <div className="flex justify-between items-center p-3 px-5 border-b border-border bg-muted/20 shrink-0 gap-2">
-          <div className="relative flex-1">
-            <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="text"
-              placeholder={PLACEHOLDERS.notes.searchContext}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-7 pr-3 py-1.5 bg-background border border-border rounded-lg text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors"
-            />
-          </div>
+        <div
+          className={`flex items-center border-b border-border/50 shrink-0 gap-2 ${
+            hideHeader ? "bg-transparent" : "bg-muted/20"
+          } ${
+            compactEditor ? "p-2 px-3" : hideHeader ? "py-2.5 px-1" : "p-3 px-5"
+          } ${showSearch ? "justify-between" : "justify-end"}`}
+        >
+          {showSearch && (
+            <div className="relative flex-1">
+              <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="text"
+                placeholder={PLACEHOLDERS.notes.searchContext}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-7 pr-3 py-1.5 bg-background border border-border rounded-lg text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors"
+              />
+            </div>
+          )}
 
           <button
             type="button"
@@ -789,7 +816,13 @@ export const Notes = ({
 
         <div className="flex-1 flex flex-col min-h-0">
           {editingId && currentNote ? (
-            <div className="flex-1 flex flex-col p-4 sm:p-5 overflow-y-auto custom-scrollbar relative" onPaste={handlePaste} onDrop={handleDrop}>
+            <div
+              className={`flex-1 flex flex-col overflow-y-auto custom-scrollbar relative ${
+                compactEditor ? "p-3" : "p-4 sm:p-5"
+              }`}
+              onPaste={handlePaste}
+              onDrop={handleDrop}
+            >
               <div className="flex items-center justify-between gap-2 mb-3 pb-2.5 border-b border-border">
                 <button
                   type="button"
@@ -824,7 +857,7 @@ export const Notes = ({
                 className="w-full bg-transparent border-0 p-0 text-base sm:text-lg font-bold text-foreground placeholder:text-muted-foreground/50 resize-none overflow-hidden focus:outline-none focus-visible:outline-none mb-3"
               />
 
-              <MenuBar editor={editor} />
+              {showFormattingBar && <MenuBar editor={editor} />}
 
               <div
                 onClick={() => editor?.chain().focus().run()}
@@ -834,7 +867,13 @@ export const Notes = ({
               </div>
             </div>
           ) : (
-            <div className="flex-1 flex flex-col overflow-y-auto custom-scrollbar p-3 space-y-2 bg-muted/10">
+            <div
+              className={`flex-1 flex flex-col overflow-y-auto custom-scrollbar ${
+                hideHeader ? "bg-transparent" : "bg-muted/10"
+              } ${
+                compactEditor ? "p-2 space-y-1.5" : hideHeader ? "py-2.5 px-1 space-y-2" : "p-3 space-y-2"
+              }`}
+            >
               {filteredNotes.length === 0 ? (
                 <div className="p-8 text-center text-muted-foreground text-xs flex flex-col items-center justify-center flex-1 my-auto">
                   <NotebookPen size={28} className="mb-3 opacity-40 text-primary" />
@@ -901,33 +940,37 @@ export const Notes = ({
                           aria-label={`Open note ${note.title?.trim() || "Untitled Note"}`}
                           className="w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md block"
                         >
-                          <div className="text-[11px] text-muted-foreground line-clamp-2 opacity-80 mb-2 leading-relaxed">
-                            {notePreview || "Empty note content..."}
-                          </div>
-
-                          <div className="flex items-center justify-between text-[10px] text-muted-foreground opacity-70">
-                            <div className="flex items-center gap-2">
-                              {dateStr && (
-                                <div className="flex items-center gap-1">
-                                  <Clock size={10} />
-                                  <span>{dateStr}</span>
-                                </div>
-                              )}
-                              {selectedTaskId === "all" && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium truncate max-w-[120px] ${linkedTask
-                                      ? "bg-primary/10 text-primary"
-                                      : "bg-muted text-muted-foreground"
-                                    }`}
-                                >
-                                  {linkedTask ? linkedTask.title : "General"}
-                                </span>
-                              )}
+                          {showNotePreview && (
+                            <div className="text-[11px] text-muted-foreground line-clamp-2 opacity-80 mb-2 leading-relaxed">
+                              {notePreview || "Empty note content..."}
                             </div>
-                            <span className="text-primary font-medium opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-0.5">
-                              Edit note →
-                            </span>
-                          </div>
+                          )}
+
+                          {showTimestamps && (
+                            <div className="flex items-center justify-between text-[10px] text-muted-foreground opacity-70">
+                              <div className="flex items-center gap-2">
+                                {dateStr && (
+                                  <div className="flex items-center gap-1">
+                                    <Clock size={10} />
+                                    <span>{dateStr}</span>
+                                  </div>
+                                )}
+                                {selectedTaskId === "all" && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium truncate max-w-[120px] ${linkedTask
+                                        ? "bg-primary/10 text-primary"
+                                        : "bg-muted text-muted-foreground"
+                                      }`}
+                                  >
+                                    {linkedTask ? linkedTask.title : "General"}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-primary font-medium opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-0.5">
+                                Edit note →
+                              </span>
+                            </div>
+                          )}
                         </button>
                       </div>
                     );

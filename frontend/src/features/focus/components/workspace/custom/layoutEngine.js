@@ -1,23 +1,33 @@
 export const SNAP_GRID = 16;
 export const WIDGET_GAP = 12;
 
+export function getRect(item) {
+  if (!item || typeof item !== "object") {
+    return { x: SNAP_GRID, y: SNAP_GRID, width: 280, height: 120, zIndex: 1 };
+  }
+  return item.layout && typeof item.layout === "object" ? item.layout : item;
+}
+
 export function rectsOverlap(r1, r2, gap = WIDGET_GAP) {
+  const a = getRect(r1);
+  const b = getRect(r2);
   return (
-    r1.x < r2.x + r2.width + gap &&
-    r1.x + r1.width + gap > r2.x &&
-    r1.y < r2.y + r2.height + gap &&
-    r1.y + r1.height + gap > r2.y
+    a.x < b.x + b.width + gap &&
+    a.x + a.width + gap > b.x &&
+    a.y < b.y + b.height + gap &&
+    a.y + a.height + gap > b.y
   );
 }
 
 export function isPositionFree(candidate, otherWidgets, containerWidth, gap = WIDGET_GAP) {
-  if (candidate.x < SNAP_GRID) return false;
-  if (candidate.x + candidate.width > containerWidth - SNAP_GRID) return false;
-  if (candidate.y < SNAP_GRID) return false;
+  const c = getRect(candidate);
+  if (c.x < SNAP_GRID) return false;
+  if (c.x + c.width > containerWidth - SNAP_GRID) return false;
+  if (c.y < SNAP_GRID) return false;
 
   for (const w of otherWidgets) {
     if (!w.visible) continue;
-    if (rectsOverlap(candidate, w, gap)) {
+    if (rectsOverlap(c, w, gap)) {
       return false;
     }
   }
@@ -26,6 +36,10 @@ export function isPositionFree(candidate, otherWidgets, containerWidth, gap = WI
 
 export function snapToGrid(val, grid = SNAP_GRID) {
   return Math.round(val / grid) * grid;
+}
+
+export function floorToGrid(val, grid = SNAP_GRID) {
+  return Math.floor(val / grid) * grid;
 }
 
 export function findNearestFreePosition({
@@ -47,8 +61,9 @@ export function findNearestFreePosition({
   for (let i = 0; i < otherWidgets.length; i++) {
     const w = otherWidgets[i];
     if (!w || !w.visible) continue;
-    obstacles.push(w);
-    const bottom = w.y + w.height;
+    const r = getRect(w);
+    obstacles.push(r);
+    const bottom = r.y + r.height;
     if (bottom > maxBottom) maxBottom = bottom;
   }
 
@@ -148,96 +163,174 @@ export function constrainResize({
   otherWidgets,
   containerWidth,
   minWidth = 280,
+  maxWidth = 1168,
   minHeight = 120,
+  maxHeight = 900,
   grid = SNAP_GRID,
   gap = WIDGET_GAP,
 }) {
-  let boundedW = Math.max(
-    minWidth,
-    Math.min(containerWidth - targetWidget.x - SNAP_GRID, snapToGrid(intendedWidth, grid))
-  );
-  let boundedH = Math.max(minHeight, snapToGrid(intendedHeight, grid));
+  const base = getRect(targetWidget);
+  const canvasMaxW = Math.max(minWidth, floorToGrid(containerWidth - base.x - SNAP_GRID, grid));
+  const upperW = Math.max(minWidth, Math.min(maxWidth, canvasMaxW));
+  const upperH = Math.max(minHeight, maxHeight);
 
-  for (const w of otherWidgets) {
-    if (!w.visible || w.id === targetWidget.id) continue;
+  let boundedW = Math.max(minWidth, Math.min(upperW, snapToGrid(intendedWidth, grid)));
+  let boundedH = Math.max(minHeight, Math.min(upperH, snapToGrid(intendedHeight, grid)));
 
-    const testRect = {
-      x: targetWidget.x,
-      y: targetWidget.y,
-      width: boundedW,
-      height: boundedH,
-    };
+  const obstacles = [];
+  for (const w of otherWidgets || []) {
+    if (!w || !w.visible || w.id === targetWidget.id) continue;
+    obstacles.push(getRect(w));
+  }
 
-    if (rectsOverlap(testRect, w, gap)) {
-      if (w.x >= targetWidget.x + minWidth) {
-        boundedW = Math.min(boundedW, Math.max(minWidth, snapToGrid(w.x - targetWidget.x - gap, grid)));
-      }
-      if (w.y >= targetWidget.y + minHeight) {
-        boundedH = Math.min(boundedH, Math.max(minHeight, snapToGrid(w.y - targetWidget.y - gap, grid)));
+  // Up to two convergence passes ensure clamping one axis never leaves a collision with another neighbor
+  for (let pass = 0; pass < 2; pass++) {
+    let changed = false;
+
+    for (const o of obstacles) {
+      const testRect = {
+        x: base.x,
+        y: base.y,
+        width: boundedW,
+        height: boundedH,
+      };
+      if (!rectsOverlap(testRect, o, gap)) continue;
+
+      const horizontalOnlyOverlaps = rectsOverlap(
+        { x: base.x, y: base.y, width: boundedW, height: Math.min(base.height, boundedH) },
+        o,
+        gap
+      );
+      const verticalOnlyOverlaps = rectsOverlap(
+        { x: base.x, y: base.y, width: Math.min(base.width, boundedW), height: boundedH },
+        o,
+        gap
+      );
+
+      const maxClearW = floorToGrid(o.x - base.x - gap, grid);
+      const maxClearH = floorToGrid(o.y - base.y - gap, grid);
+      const canClampW = o.x >= base.x + minWidth && maxClearW >= minWidth;
+      const canClampH = o.y >= base.y + minHeight && maxClearH >= minHeight;
+
+      if (verticalOnlyOverlaps && !horizontalOnlyOverlaps && canClampH) {
+        if (maxClearH < boundedH) {
+          boundedH = maxClearH;
+          changed = true;
+        }
+      } else if (horizontalOnlyOverlaps && !verticalOnlyOverlaps && canClampW) {
+        if (maxClearW < boundedW) {
+          boundedW = maxClearW;
+          changed = true;
+        }
+      } else if (canClampW && canClampH) {
+        // Both axes or diagonal corner overlap: trim the axis that expanded past the boundary or yields smaller loss
+        const deltaW = Math.max(0, boundedW - base.width);
+        const deltaH = Math.max(0, boundedH - base.height);
+        if (deltaH >= deltaW) {
+          if (maxClearH < boundedH) {
+            boundedH = maxClearH;
+            changed = true;
+          }
+        } else if (maxClearW < boundedW) {
+          boundedW = maxClearW;
+          changed = true;
+        }
+      } else if (canClampW && maxClearW < boundedW) {
+        boundedW = maxClearW;
+        changed = true;
+      } else if (canClampH && maxClearH < boundedH) {
+        boundedH = maxClearH;
+        changed = true;
       }
     }
+
+    if (!changed) break;
   }
 
   return { width: boundedW, height: boundedH };
 }
 
 /**
+ * Deterministic tablet/mobile reading order: top-to-bottom (`y`), left-to-right (`x`),
+ * then `zIndex` and `id` tie-breaking without mutating the source array.
+ */
+export function sortInstancesForResponsiveView(instances) {
+  if (!Array.isArray(instances)) return [];
+  return [...instances].sort((a, b) => {
+    const ra = getRect(a);
+    const rb = getRect(b);
+    if (ra.y !== rb.y) return ra.y - rb.y;
+    if (ra.x !== rb.x) return ra.x - rb.x;
+    const za = ra.zIndex || 1;
+    const zb = rb.zIndex || 1;
+    if (za !== zb) return za - zb;
+    return String(a?.id || "").localeCompare(String(b?.id || ""));
+  });
+}
+
+/**
  * Compute a non-mutating display layout that fits inside constrained desktop/tablet
- * canvas widths (`containerWidth`) without overwriting the user's saved wide-canvas coords.
- * Returns the original `layout` reference unchanged when every visible widget already fits.
+ * canvas widths (`containerWidth`) without overwriting saved wide-canvas coordinates.
+ * Supports both versioned instances (`{ layout }`) and flat legacy rects.
  */
 export function fitLayoutToContainer(
-  layout,
+  items,
   containerWidth,
-  widgetMeta = {},
+  registryOrMeta = {},
   { grid = SNAP_GRID, gap = WIDGET_GAP } = {}
 ) {
-  if (!Array.isArray(layout) || layout.length === 0) return layout;
-  if (typeof containerWidth !== "number" || containerWidth <= grid * 2) return layout;
+  if (!Array.isArray(items) || items.length === 0) return items;
+  if (typeof containerWidth !== "number" || containerWidth <= grid * 2) return items;
 
   const rightBound = containerWidth - grid;
-  const visible = layout.filter((w) => w?.visible);
-  if (visible.length === 0) return layout;
+  const visible = items.filter((w) => w?.visible);
+  if (visible.length === 0) return items;
 
   let maxRight = 0;
   let needsFit = false;
   for (let i = 0; i < visible.length; i++) {
-    const w = visible[i];
-    const r = (w.x || 0) + (w.width || 0);
-    if (r > maxRight) maxRight = r;
-    if ((w.x || 0) < grid || r > rightBound) {
+    const r = getRect(visible[i]);
+    const right = (r.x || 0) + (r.width || 0);
+    if (right > maxRight) maxRight = right;
+    if ((r.x || 0) < grid || right > rightBound) {
       needsFit = true;
     }
   }
 
-  if (!needsFit) return layout;
+  if (!needsFit) return items;
 
   const availableSpan = Math.max(240, rightBound - grid);
   const originalSpan = Math.max(1, maxRight - grid);
   const scale = Math.min(1, availableSpan / originalSpan);
 
   const placed = [];
-  return layout.map((widget) => {
-    if (!widget.visible) return widget;
+  return items.map((item) => {
+    if (!item.visible) return item;
 
-    const meta = widgetMeta[widget.id] || {};
-    const minW = Math.min(meta.minWidth || 240, availableSpan);
-    const scaledWidth = Math.max(minW, Math.round(widget.width * scale));
+    const r = getRect(item);
+    const metaKey = item.type || item.id;
+    const meta = registryOrMeta[metaKey] || {};
+    const rawMinW = meta.limits?.minWidth ?? meta.minWidth ?? 240;
+    const rawMaxW = meta.limits?.maxWidth ?? meta.maxWidth ?? availableSpan;
+    const minW = Math.min(rawMinW, availableSpan);
+    const maxW = Math.min(rawMaxW, availableSpan);
+
+    const scaledWidth = Math.max(minW, Math.min(maxW, Math.round(r.width * scale)));
     const width = Math.min(availableSpan, scaledWidth);
-    let x = grid + Math.round(Math.max(0, (widget.x || grid) - grid) * scale);
+    let x = grid + Math.round(Math.max(0, (r.x || grid) - grid) * scale);
     if (x + width > rightBound) {
       x = Math.max(grid, rightBound - width);
     }
 
-    let y = Math.max(grid, widget.y || grid);
-    const candidate = { x, y, width, height: widget.height };
+    let y = Math.max(grid, r.y || grid);
+    const candidate = { x, y, width, height: r.height };
 
     if (placed.some((other) => rectsOverlap(candidate, other, gap))) {
       const resolved = findNearestFreePosition({
         targetX: x,
         targetY: y,
         width,
-        height: widget.height,
+        height: r.height,
         otherWidgets: placed,
         containerWidth,
         grid,
@@ -247,8 +340,12 @@ export function fitLayoutToContainer(
       y = resolved.y;
     }
 
-    const fitted = { ...widget, x, y, width };
-    placed.push(fitted);
-    return fitted;
+    const fittedRect = { ...r, x, y, width };
+    placed.push(fittedRect);
+
+    if (item.layout && typeof item.layout === "object") {
+      return { ...item, layout: fittedRect };
+    }
+    return { ...item, ...fittedRect };
   });
 }

@@ -25,6 +25,9 @@ export const EditableTitle = ({
   setTitle,
   className = "",
   titleSet,
+  editable = true,
+  sizeScale = "md",
+  align = "center",
 }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(title || "");
@@ -104,7 +107,7 @@ export const EditableTitle = ({
     <div
       className={`w-full flex items-center justify-center relative min-h-[3rem] ${className}`}
     >
-      {isEditing ? (
+      {isEditing && editable ? (
         <div className="w-full max-w-2xl mx-auto flex flex-col items-center gap-2 p-3 sm:p-4 rounded-2xl border border-primary/40 bg-card/95 shadow-xl backdrop-blur-md ring-2 ring-primary/20 transition-all animate-in fade-in zoom-in-95">
           <div className="w-full relative flex items-center">
             <textarea
@@ -153,7 +156,7 @@ export const EditableTitle = ({
             </div>
           </div>
         </div>
-      ) : (
+      ) : editable ? (
         <div
           onClick={() => setIsEditing(true)}
           role="button"
@@ -164,12 +167,22 @@ export const EditableTitle = ({
               setIsEditing(true);
             }
           }}
-          className="group inline-flex items-center justify-center gap-2.5 px-4 py-2 rounded-2xl transition-all duration-200 cursor-pointer hover:bg-muted/40 hover:ring-1 hover:ring-border/60 max-w-2xl select-text"
+          className={`group inline-flex items-center justify-center gap-2.5 px-3 py-1.5 rounded-2xl transition-all duration-200 cursor-pointer hover:bg-muted/40 hover:ring-1 hover:ring-border/60 max-w-full select-text`}
           title="Click to rename timer title"
         >
-          <div className="flex flex-col items-center max-w-full">
+          <div className={`flex flex-col max-w-full ${align === "left" ? "items-start" : align === "right" ? "items-end" : "items-center"}`}>
             <h1
-              className={`${typographyClass} text-foreground text-center line-clamp-2 leading-snug break-words transition-colors group-hover:text-primary`}
+              className={`${
+                sizeScale === "sm"
+                  ? "text-lg sm:text-xl font-semibold tracking-tight"
+                  : sizeScale === "lg"
+                    ? "text-3xl sm:text-4xl font-bold tracking-tight"
+                    : sizeScale === "xl"
+                      ? "text-3xl sm:text-4xl md:text-5xl font-black tracking-tight"
+                      : typographyClass
+              } text-foreground ${
+                align === "left" ? "text-left" : align === "right" ? "text-right" : "text-center"
+              } line-clamp-2 leading-snug break-words transition-colors group-hover:text-primary`}
             >
               {displayTitle}
             </h1>
@@ -179,12 +192,24 @@ export const EditableTitle = ({
               </span>
             )}
           </div>
-          {/* <div
-            className="w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground/40 group-hover:text-primary group-hover:bg-primary/10 transition-all shrink-0"
-            aria-hidden="true"
+        </div>
+      ) : (
+        <div className="inline-flex items-center justify-center px-3 py-1.5 max-w-full select-text">
+          <h1
+            className={`${
+              sizeScale === "sm"
+                ? "text-lg sm:text-xl font-semibold tracking-tight"
+                : sizeScale === "lg"
+                  ? "text-3xl sm:text-4xl font-bold tracking-tight"
+                  : sizeScale === "xl"
+                    ? "text-3xl sm:text-4xl md:text-5xl font-black tracking-tight"
+                    : typographyClass
+            } text-foreground ${
+              align === "left" ? "text-left" : align === "right" ? "text-right" : "text-center"
+            } line-clamp-2 leading-snug break-words`}
           >
-            <Pencil className="w-3.5 h-3.5" />
-          </div> */}
+            {displayTitle}
+          </h1>
         </div>
       )}
     </div>

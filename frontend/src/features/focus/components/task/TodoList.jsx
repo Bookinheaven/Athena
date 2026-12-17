@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useMemo } from "react";
 import {
   X,
   Plus,
@@ -41,7 +41,13 @@ const STATUS_CONFIG = {
   },
 };
 
-const TodoItem = ({ todo, onUpdateStatus, onDelete }) => {
+const TodoItem = ({
+  todo,
+  onUpdateStatus,
+  onDelete,
+  showStatusBadge = true,
+  compact = false,
+}) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const statusConfig = STATUS_CONFIG[todo.status] || STATUS_CONFIG["Not Started"];
   if (!statusConfig) return null;
@@ -49,7 +55,9 @@ const TodoItem = ({ todo, onUpdateStatus, onDelete }) => {
 
   return (
     <div
-      className={`group relative p-3 rounded-xl border motion-safe:transition-all motion-safe:duration-300 ${
+      className={`group relative rounded-xl border motion-safe:transition-all motion-safe:duration-300 ${
+        compact ? "p-2" : "p-3"
+      } ${
         isExpanded ? "shadow-md sm:scale-[1.01]" : "hover:border-border"
       } ${statusConfig.bg} ${statusConfig.border}`}
     >
@@ -73,11 +81,13 @@ const TodoItem = ({ todo, onUpdateStatus, onDelete }) => {
         </button>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <span
-            className={`hidden sm:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusConfig.color} bg-background/60`}
-          >
-            {statusConfig.label}
-          </span>
+          {showStatusBadge && (
+            <span
+              className={`hidden sm:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusConfig.color} bg-background/60`}
+            >
+              {statusConfig.label}
+            </span>
+          )}
 
           <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-within:opacity-100 motion-safe:transition-opacity">
             <button
@@ -152,18 +162,53 @@ export const TodoList = ({
   onClose,
   hideHeader = false,
   todos = [],
-  newTodo,
-  setNewTodo,
   onAddTodo,
   onUpdateStatus,
   onDeleteTodo,
+  config = {},
 }) => {
+  const [draftTodo, setDraftTodo] = useState("");
+  const draftEditSeqRef = useRef(0);
+
+  const statusFilter = config?.statusFilter || "all";
+  const hideCompleted = Boolean(config?.hideCompleted);
+  const showQuickAdd = config?.showQuickAdd !== false;
+  const showStatusBadge = config?.showStatusBadge !== false;
+  const compactItems = Boolean(config?.compactItems);
+
+  const displayedTodos = useMemo(() => {
+    return (todos || []).filter((todo) => {
+      if (hideCompleted && todo.status === "Completed") return false;
+      if (statusFilter === "active") {
+        return todo.status !== "Completed" && todo.status !== "Cancelled";
+      }
+      if (statusFilter === "in_progress") {
+        return todo.status === "In Progress";
+      }
+      if (statusFilter === "completed") {
+        return todo.status === "Completed";
+      }
+      return true;
+    });
+  }, [todos, statusFilter, hideCompleted]);
+
   if (!show) return null;
 
-  const handleAddTodo = () => {
-    if (!newTodo.trim()) return;
-    onAddTodo();
-    setNewTodo("");
+  const handleAddTodo = async () => {
+    const trimmed = draftTodo.trim();
+    if (!trimmed) return;
+    const seqAtSubmit = draftEditSeqRef.current;
+    setDraftTodo("");
+    try {
+      const res = await onAddTodo?.(trimmed);
+      if (res && res.success === false && draftEditSeqRef.current === seqAtSubmit) {
+        setDraftTodo(trimmed);
+      }
+    } catch {
+      if (draftEditSeqRef.current === seqAtSubmit) {
+        setDraftTodo(trimmed);
+      }
+    }
   };
 
   const stats = {
@@ -210,21 +255,31 @@ export const TodoList = ({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4 custom-scrollbar min-h-0">
-        <div className="space-y-2.5">
-          {todos.length === 0 ? (
+      <div className={`flex-1 overflow-y-auto custom-scrollbar min-h-0 ${hideHeader ? (compactItems ? "p-1" : "p-1.5") : "p-4"}`}>
+        <div className={compactItems ? "space-y-1.5" : "space-y-2.5"}>
+          {displayedTodos.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-10 text-muted-foreground opacity-60">
               <CheckCircle2 className="w-12 h-12 mb-3 stroke-[1.5]" />
-              <p className="text-sm font-medium">You're all caught up!</p>
-              <p className="text-xs mt-1">Add a task below to begin.</p>
+              <p className="text-sm font-medium">
+                {todos.length > 0 ? "No tasks match this filter" : "You're all caught up!"}
+              </p>
+              <p className="text-xs mt-1">
+                {todos.length > 0
+                  ? "Adjust this checklist filter or add a new task."
+                  : showQuickAdd
+                    ? "Add a task below to begin."
+                    : "Tasks added to this session will appear here."}
+              </p>
             </div>
           ) : (
-            todos.map((todo, idx) => {
+            displayedTodos.map((todo, idx) => {
               const todoId = todo.id || todo._id || `todo-${idx}`;
               return (
                 <TodoItem
                   key={todoId}
                   todo={{ ...todo, id: todoId }}
+                  showStatusBadge={showStatusBadge}
+                  compact={compactItems}
                   onUpdateStatus={(status) => onUpdateStatus(todoId, status)}
                   onDelete={() => onDeleteTodo(todoId)}
                 />
@@ -234,30 +289,35 @@ export const TodoList = ({
         </div>
       </div>
 
-      <div className="p-4 border-t border-border/40 bg-card/60 shrink-0">
-        <div className="relative group">
-          <input
-            type="text"
-            value={newTodo}
-            onChange={(e) => setNewTodo(e.target.value)}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Enter") handleAddTodo();
-            }}
-            placeholder={PLACEHOLDERS.tasks.todoItem}
-            className="w-full pl-4 pr-12 py-3 rounded-xl bg-background border border-border text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all shadow-xs"
-          />
-          <button
-            type="button"
-            onClick={handleAddTodo}
-            disabled={!newTodo.trim()}
-            className="absolute right-1.5 top-1.5 bottom-1.5 aspect-square flex items-center justify-center rounded-lg bg-primary text-primary-foreground transition-all duration-300 hover:bg-primary/90 disabled:opacity-0 disabled:scale-90"
-            title="Add task"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
+      {showQuickAdd && (
+        <div className={`${hideHeader ? "pt-2.5 px-1 pb-1 bg-transparent" : "p-4 bg-card/60"} border-t border-border/40 shrink-0`}>
+          <div className="relative group">
+            <input
+              type="text"
+              value={draftTodo}
+              onChange={(e) => {
+                draftEditSeqRef.current += 1;
+                setDraftTodo(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") handleAddTodo();
+              }}
+              placeholder={PLACEHOLDERS.tasks.todoItem}
+              className="w-full pl-4 pr-12 py-3 rounded-xl bg-background border border-border text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all shadow-xs"
+            />
+            <button
+              type="button"
+              onClick={handleAddTodo}
+              disabled={!draftTodo.trim()}
+              className="absolute right-1.5 top-1.5 bottom-1.5 aspect-square flex items-center justify-center rounded-lg bg-primary text-primary-foreground transition-all duration-300 hover:bg-primary/90 disabled:opacity-0 disabled:scale-90"
+              title="Add task"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

@@ -52,52 +52,54 @@ Available both as a **Native Desktop Application** (built with Electron) and a *
 
 ## Key Features
 
-### 1. Recurring Routines V1 & Step-Level Execution
-* **Structured Multi-Step Routines:** Define recurring routines (e.g., Morning Kickoff, Deep Work Prep, Evening Wind Down) composed of ordered, timed steps.
+### 1. Today Dashboard & Daily Loop
+* **Day at a Glance & Next Action:** Surfaces the next incomplete priority with inline **Start Focus** and **Mark Done** actions, active-first task grouping with collapsible completed items, and hierarchical parent/subtask confirmation.
+* **Daily Closeout & Wrap Up:** End-of-day review modal to carry over, defer, or complete remaining planned commitments.
+* **Compact Adaptive Recommendations:** Inline expandable daily target adjustments with quick presets and custom steppers.
+
+### 2. Recurring Routines & Step-Level Execution
+* **Structured Multi-Step Routines:** Define recurring routines (e.g., Morning Kickoff, Deep Work Prep, Evening Wind Down) composed of ordered, timed steps with stable drag/keyboard reordering and step-duration totals.
 * **Flexible Recurrence Scheduling:** Schedule routines daily, on weekdays, or on specific days of the week with strict start-date boundaries.
 * **Direct Step-Level Focus Launch:** Launch a dedicated Focus session directly from any individual routine step on the Today dashboard with full context tracking (`routineOccurrenceId` & `routineStepOccurrenceId`).
 * **Planner Timeline Integration:** Schedule routine occurrences directly into the Planner timeline alongside tasks with collision avoidance, duration adjustments, and drag-and-drop support.
 * **Routine-Aware Session Review:** Post-session review automatically updates step progress atomically (`pending` → `in_progress` → `completed`), handles skips/unskips, and evaluates overall routine completion.
 * **Unified Commitment Tracking:** Daily streaks and evaluation models cleanly combine task commitments and routine commitments with denominator safety on skipped routines.
 
-### 2. Focus Workspaces & Execution Engine
-* **Pure Drift-Free Clock (`WallClockTimer`):** Hardware-accurate wall clock timing that eliminates background tab throttling and frame loss.
-* **Three Workspace Modes:**
-  * **Standard Workspace:** Full ambient control, segment indicators, and task context.
-  * **Zen Workspace:** Zero-distraction minimalist mode focusing purely on the work in front of you.
-  * **Custom Workspace:** Configurable layout tailored to personal preferences.
-* **Ambient Soundscapes:** Integrated audio environments (Rain, White Noise, Cafe, Forest) to maintain flow state.
-* **Distraction Logging & Pause Accounting:** Log interruptions on the fly with categorized reasons to build awareness of focus leaks.
-* **Session Continuity & Recovery:** Seamlessly recover active sessions across browser tabs, reloads, or different devices.
-* **Empathetic Session Review:** Post-session reflections capturing mood ratings, focus depth, and qualitative notes.
+### 3. Focus Workspaces & Execution Engine
+* **Drift-Corrected Wall-Clock Timing:** Synchronized via authoritative timestamps across `visibilitychange`, `focus`, and `pageshow` events without continuous `requestAnimationFrame` polling, keeping timer re-renders isolated from sibling panels.
+* **Three Workspace Modes (with Fullscreen Portal Safety):**
+  * **Standard Workspace:** Balanced focus timer, task card, transport controls, and collapsible drawers (`Tasks`, `Notes`, `Distractions`, `Settings`).
+  * **Zen Workspace:** Zero-distraction minimalist mode focusing purely on the active countdown and primary work.
+  * **Custom Workspace Builder (`CW-1` & `CW-2`):** Full-width, registry-driven multi-instance workspace (`Checklist` and `Focus Notes` up to 4 instances; dedicated single-instance blocks for `Current Task`, `Timer Countdown`, `Session Controls`, `Active Focus`, `Distraction Logger`, `Daily Inspiration`, and `Session Metrics`). Locked components sit seamlessly on the canvas without heavy card borders (`transparent` / `none` defaults) and edit-mode-only chrome (`Add Widget`, `Editing Mode`, `Reset`, `Lock Layout`), dynamic screen-fit canvas height, RAF-coalesced desktop drag/resize snapping, and responsive stacked/2-column tablet & mobile grids.
+* **Per-Instance Customization (`WidgetConfigDialog`):** Fullscreen-safe configuration dialog grouped into **Content & Behavior** and **Look & Feel**—letting users toggle headers, customize surface/border/corner/spacing styles, switch timer rings between countdown-drain and clockwise-fill modes, tune ring/ambient glow intensity and spread, filter checklists, isolate scratchpad scopes, and customize metric grids.
+* **Transition Sound Cues & Notifications:** Autoplay-safe segment completion sounds (`/focus_ended.wav`, `/break_ended.wav`) and permission-aware browser notifications gated by user preferences.
+* **Distraction Logging & Pause Accounting:** Log interruptions and pause reasons (`Meeting`, `Phone Call`, `Emergency`, `Lunch`, `Break`, or custom) on the fly with idempotent pause-event reconciliation.
+* **Session Continuity & Recovery:** Sequential `PersistenceQueue` persistence with reload/tab recovery for active and recovered-paused sessions.
+* **Empathetic Session Review:** Post-session reflections capturing ratings, distractions, and qualitative notes without losing input on transient save failures.
 
-### 3. Interactive Planner & Timeline
-* **Time-Blocked Scheduling:** Drag-and-drop schedule blocks onto a visual day timeline with collision detection and duration snapping.
-* **Task & Schedule Binding:** Schedule blocks maintain immutable snapshots of linked tasks or routines (`snapshotTaskTitle`, priority, and planned duration).
-* **Backlog Triage & Prioritization:** Easily categorize incoming work into Priority tiers (P1 to P4), estimate durations, and allocate to specific calendar dates.
-* **Strategic Goals:** Group related tasks into high-level Goal containers with target milestones and progress tracking.
+### 4. Interactive Planner & Timeline
+* **Contextual Timeline Scheduling:** Clicking an empty slot opens a compact scheduling popover to assign an existing task, create a new task, or place a schedule block with day-boundary validation.
+* **Smooth Pointer-Event Resizing:** Local resize previews with collision clamping and single-commit persistence on release.
+* **Backlog, Goals & Deep Links:** Priority tiers (`P1`–`P4`), decomposed subtask hierarchies, strategic goals, URL-synced tabs/selections (`/planner?tab=...`), and confirmation guards before permanent deletions.
 
-### 4. History V2 & Journal Records
-* **Deterministic Calendar Grid:** Monday-first calendar operating on canonical product dates (`YYYY-MM-DD`) without browser timezone boundary shifts.
-* **Day State Evaluation:** Automatically classifies days into **All done** (green), **Partial** (amber), **Missed** (rose), or **Neutral** (rest days) based on planned vs. executed work.
-* **Interactive Day Tooltips & Ambient Tints:** Visual status indicators with hover tooltips detailing completed tasks, routines, and focus minutes.
-* **Monthly Overview KPI Banner:** Live aggregate statistics tracking total focus time, tasks completed, sessions executed, and active days.
-* **Human-Centric Session Breakdown:** Clean, readable format displaying actual vs. planned duration, interval counts, pause records, and qualitative reflection notes without developer jargon or raw timestamps.
-* **Zero-Jitter In-Memory Caching:** Built-in client-side request deduplication and debounce mechanisms that prevent 429/4xx retry storms during fast date navigation.
-* **Compact Pagination:** Clean 5-item pagination without awkward inner scrollbars.
+### 5. History V2 & Journal Records
+* **Deterministic Calendar Grid:** Monday-first calendar operating on canonical product dates (`YYYY-MM-DD`) without browser timezone boundary shifts, keyboard-navigable date cells, and future-day empty states.
+* **Day State & Routine Outcome Integration:** Evaluates **All done**, **Partial**, **Missed**, or **Neutral** days while integrating daily `Routine Outcomes` alongside `Planned Tasks` and `Focus Sessions`.
+* **Resilient Partial-Error Handling:** Independent per-resource caches and error/retry states for task occurrences, routine occurrences, session history, and monthly KPIs so one failing request never masks healthy sections or fakes a neutral/empty day.
+* **Human-Centric Session Breakdown:** Clean, readable expandable rows displaying actual vs. planned duration, interval counts, pause reasons, distraction tags, and reflection notes with themed filters and pagination.
 
-### 5. Adaptive Intelligence & Capacity Engines
+### 6. Adaptive Intelligence & Capacity Engines
 * **Adaptive Daily Focus Target Engine:** Analyzes a rolling 7-day window (`TARGET_WINDOW_DAYS = 7`, requiring at least 5 active days) to suggest calibrated daily focus target adjustments (`+5m` or `-5m`, clamped to `[minTargetMinutes, maxTargetMinutes]`) while recording shadow candidate evaluations (`adaptive_shadow_recommendations`).
 * **Capacity & Overload Engine:** Computes a 14-day rolling median focus capacity ($C_{14}$) and warns when scheduled work exceeds 130% (`OVERLOAD_THRESHOLD = 1.30`) of typical capacity.
 * **Task Friction Detection:** Identifies unfinished tasks with repeated deferrals (`>= 3` reschedules and `< 10m` focus invested) via `GET /api/task/:id/friction`.
 * **Audit & Simulation Suite:** Built-in developer dataset generator and validation suite for historical telemetry consistency checks.
 
-### 6. Streaks & Habit Resilience
+### 7. Streaks & Habit Resilience
 * **Meaningful Streak Tracking:** Evaluates streaks against daily focus targets and behavior metrics rather than mere binary logins.
 * **Freeze Credit Protection:** Automatically uses freeze balances on designated rest days or off-days to preserve hard-earned momentum.
 * **Risk Detection:** Alerts users when streaks are at risk so they can take action before losing momentum.
 
-### 7. 14 Curated Workspace Themes
+### 8. 14 Theme Options (13 CSS Themes + System Default)
 * **Standard Collection:**
   * *System Default* (Adaptive split preview syncing with OS light/dark mode)
   * *Light Mode* (Clean slate aesthetic)
@@ -114,17 +116,17 @@ Available both as a **Native Desktop Application** (built with Electron) and a *
   * *Monokai Matrix* (Forest charcoal with neon lime)
   * *Galactic Amethyst* (Cosmic ultramarine with vivid purple)
   * *Mocha Espresso* (Roasted dark brown with caramel highlights)
-* **Instant Switching:** Zero-FOUC (Flash of Unstyled Content) styling with real-time CSS variable injection and user-scoped account persistence.
+* **Zero-FOUC & Accessibility:** Pre-paint theme initialization with `color-scheme` support, semantic tokens across auth screens and Electron titlebars, and system reduced-motion support (`MotionConfig reducedMotion="user"`).
 
-### 8. Rich Notes & Scratchpad
-* **Tiptap Rich-Text Editor:** Interactive editing with task checklists, blockquotes, code blocks, and embedded images.
+### 9. Rich Notes & Scratchpad
+* **Tiptap Rich-Text Editor:** Interactive editing with task checklists, blockquotes, code blocks, and embedded images (`max-height` scrollable notes lists and autosave-safe delete guards).
 * **Contextual Linking:** Link notes directly to tasks, goals, or individual focus sessions.
 * **Focus Scratchpad:** Jot down thoughts during a focus session without breaking concentration.
 
-### 9. Desktop Native & Multi-Account Switcher
-* **Electron Desktop Application:** Native desktop performance, window controls, and OS tray support.
-* **Multi-Account Switching:** Instantly switch between personal, work, and student profiles without logging out.
-* **Global Command Palette:** Keyboard-driven navigation (⌘K / Ctrl+K) for rapid action execution.
+### 10. Desktop Native & Multi-Account Switcher
+* **Electron Desktop Application:** Native desktop performance, themed window controls, and OS tray support.
+* **Multi-Account Switching:** Instantly switch between personal, work, and student profiles without logging out or leaking transient UI/workspace caches.
+* **Global Command Palette & Shortcuts:** Keyboard-driven navigation (`⌘K` / `Ctrl+K`) and workspace shortcuts across routes.
 
 ---
 
@@ -211,6 +213,16 @@ Or start the desktop Electron application:
 ```bash
 npm run dev:desktop
 ```
+
+---
+
+## Project Documentation
+
+* [Documentation Overview](Documentation/00%20-%20Platform%20MOC.md)
+* [Frontend Architecture](Documentation/02%20-%20Architecture/Frontend%20Architecture.md)
+* [Backend Architecture](Documentation/02%20-%20Architecture/Backend%20Architecture.md)
+* [Focus Runtime](Documentation/03%20-%20Features/Focus%20Runtime.md) & [Persistence and Recovery](Documentation/05%20-%20Engineering/Persistence%20and%20Recovery.md)
+* [Today](Documentation/03%20-%20Features/Today.md), [Planner](Documentation/03%20-%20Features/Planner.md), and [History](Documentation/03%20-%20Features/History.md)
 
 ---
 

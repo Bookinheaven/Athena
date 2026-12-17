@@ -184,6 +184,24 @@ export const FocusWorkspace = ({
   const lastNonZenModeRef = useRef(
     workspaceMode === "zen" ? "standard" : workspaceMode
   );
+  const mountedModeKeyRef = useRef(modeKey);
+
+  // Sync workspaceMode cleanly on account switch without leaking previous user's mode
+  useEffect(() => {
+    if (mountedModeKeyRef.current === modeKey) return;
+    mountedModeKeyRef.current = modeKey;
+    let next = "standard";
+    try {
+      const saved = localStorage.getItem(modeKey);
+      if (saved === "standard" || saved === "zen" || saved === "custom") {
+        next = saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    lastNonZenModeRef.current = next === "zen" ? "standard" : next;
+    setWorkspaceModeState(next);
+  }, [modeKey]);
 
   const setWorkspaceMode = useCallback(
     (newMode) => {
@@ -451,7 +469,13 @@ export const FocusWorkspace = ({
         />
       )}
 
-      <main className="flex-1 flex flex-col items-center justify-center px-2 sm:px-4 py-4 w-full relative z-10">
+      <main
+        className={
+          workspaceMode === "custom"
+            ? "flex-1 flex flex-col items-stretch justify-start w-full relative z-10"
+            : "flex-1 flex flex-col items-center justify-center px-2 sm:px-4 py-4 w-full relative z-10"
+        }
+      >
         {/* Completion review */}
         {isCompleted || isCompleting ? (
           <div className="w-full max-w-xl mx-auto p-4 sm:p-6 md:p-8 rounded-2xl bg-card border border-border shadow-lg motion-safe:animate-in motion-safe:zoom-in-95 motion-safe:duration-300 max-h-[92vh] overflow-y-auto custom-scrollbar">

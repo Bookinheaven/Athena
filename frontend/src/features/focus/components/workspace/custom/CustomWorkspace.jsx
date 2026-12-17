@@ -1,14 +1,28 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { getUserScopedKey } from "@services/userStateService";
 import { WorkspaceToolbar } from "./WorkspaceToolbar.jsx";
 import { WorkspaceWidget } from "./WorkspaceWidget.jsx";
-import { WIDGET_METADATA } from "./WidgetPalette.jsx";
+import { WidgetInstanceRenderer } from "./WidgetInstanceRenderer.jsx";
+import { WidgetConfigDialog } from "./WidgetConfigDialog.jsx";
+import {
+  COMPONENT_REGISTRY,
+  getComponentLimits,
+} from "./componentRegistry.js";
+import {
+  createDefaultWorkspace,
+  createComponentInstance,
+  getMaxZIndex,
+  getWorkspaceStorageKeys,
+  loadWorkspaceForUser,
+  normalizeInstanceConfig,
+} from "./workspaceSchema.js";
 import {
   SNAP_GRID,
   snapToGrid,
+  getRect,
   findNearestFreePosition,
   constrainResize,
   fitLayoutToContainer,
+  sortInstancesForResponsiveView,
 } from "./layoutEngine.js";
 import {
   Dialog,
@@ -19,87 +33,35 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { FocusTaskCard } from "../../task/FocusTaskCard.jsx";
-import { FocusTimerDisplay } from "../FocusTimerDisplay.jsx";
-import { FocusControls } from "../FocusControls.jsx";
-import { TodoList } from "../../task/TodoList.jsx";
-import { CurrentProgress } from "../../progress/CurrentProgress.jsx";
-import { Notes } from "../../notes/Notes.jsx";
-import { DistractionsWidget } from "./widgets/DistractionsWidget.jsx";
-import { SessionStatsWidget } from "./widgets/SessionStatsWidget.jsx";
-import { MotivationalBanner } from "../../shared/MotivationalBanner.jsx";
 import toast from "react-hot-toast";
 import {
   resolveFocusTaskTitle,
   getActivePauseReason,
 } from "../../../utils/sessionContext.js";
 
-export const DEFAULT_CUSTOM_LAYOUT = [
-  { id: "task", visible: true, x: 16, y: 16, width: 720, height: 176, zIndex: 1 },
-  { id: "stats", visible: false, x: 752, y: 16, width: 432, height: 176, zIndex: 1 },
-  { id: "timer", visible: true, x: 16, y: 208, width: 352, height: 416, zIndex: 2 },
-  { id: "controls", visible: true, x: 384, y: 208, width: 352, height: 192, zIndex: 2 },
-  { id: "checklist", visible: true, x: 384, y: 416, width: 352, height: 384, zIndex: 2 },
-  { id: "notes", visible: true, x: 752, y: 208, width: 432, height: 416, zIndex: 2 },
-  { id: "progress", visible: false, x: 16, y: 640, width: 352, height: 256, zIndex: 1 },
-  { id: "distractions", visible: false, x: 752, y: 640, width: 432, height: 256, zIndex: 1 },
-  { id: "motivation", visible: false, x: 16, y: 816, width: 1168, height: 96, zIndex: 1 },
-];
-
 const NOOP = () => {};
 
-function getMaxZIndex(items) {
-  let max = 1;
-  for (let i = 0; i < items.length; i++) {
-    const z = items[i]?.zIndex || 1;
-    if (z > max) max = z;
-  }
-  return max;
-}
-
-function isAlreadyUniquelyOnTop(items, widgetId) {
-  const maxZ = getMaxZIndex(items);
+function isAlreadyUniquelyOnTop(instances, instanceId) {
+  const maxZ = getMaxZIndex(instances);
   let targetZ = 0;
   let countAtMax = 0;
-  for (let i = 0; i < items.length; i++) {
-    const w = items[i];
-    const z = w?.zIndex || 1;
+  for (let i = 0; i < instances.length; i++) {
+    const inst = instances[i];
+    const z = inst?.layout?.zIndex ?? inst?.zIndex ?? 1;
     if (z === maxZ) countAtMax += 1;
-    if (w?.id === widgetId) targetZ = z;
+    if (inst?.id === instanceId) targetZ = z;
   }
   return targetZ === maxZ && countAtMax === 1;
-}
-
-function sanitizeLayout(rawLayout) {
-  if (!Array.isArray(rawLayout) || rawLayout.length === 0) return DEFAULT_CUSTOM_LAYOUT;
-  return DEFAULT_CUSTOM_LAYOUT.map((defaultWidget) => {
-    const existing = rawLayout.find((w) => w.id === defaultWidget.id);
-    if (!existing) return defaultWidget;
-    return {
-      ...defaultWidget,
-      ...existing,
-      x: typeof existing.x === "number" ? existing.x : defaultWidget.x,
-      y: typeof existing.y === "number" ? existing.y : defaultWidget.y,
-      width: typeof existing.width === "number" ? existing.width : defaultWidget.width,
-      height: typeof existing.height === "number" ? existing.height : defaultWidget.height,
-      visible: typeof existing.visible === "boolean" ? existing.visible : defaultWidget.visible,
-      zIndex: typeof existing.zIndex === "number" ? existing.zIndex : defaultWidget.zIndex,
-    };
-  });
 }
 
 export const CustomWorkspace = ({
   userId,
   runtime,
   timerData,
-  settings,
   notesProps,
   todos,
-  newTodo,
-  setNewTodo,
   onAddTodo,
   onUpdateTodoStatus,
-  onUpdateTodoTitle,
   onDeleteTodo,
   sessionReview,
   onDistractionToggle,
@@ -115,10 +77,12 @@ export const CustomWorkspace = ({
   const [containerWidth, setContainerWidth] = useState(1200);
   const [isEditMode, setIsEditMode] = useState(false);
   const [selectedWidgetId, setSelectedWidgetId] = useState(null);
+  const [configuringInstanceId, setConfiguringInstanceId] = useState(null);
+  const [previewConfig, setPreviewConfig] = useState(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [layoutSaveStatus, setLayoutSaveStatus] = useState("idle");
 
-  // Transient drag & resize previews separated from committed layout state
+  // Transient drag & resize previews separated from committed workspace state
   const [dragPreview, setDragPreview] = useState(null);
   const [resizePreview, setResizePreview] = useState(null);
 
@@ -127,6 +91,12 @@ export const CustomWorkspace = ({
       ? window.innerWidth
       : 1280
   );
+  const [viewportHeight, setViewportHeight] = useState(() =>
+    typeof window !== "undefined" && typeof window.innerHeight === "number"
+      ? window.innerHeight
+      : 900
+  );
+  const [canvasTopOffset, setCanvasTopOffset] = useState(140);
 
   const isMobile = viewportWidth < 768;
   const isTablet = !isMobile && (viewportWidth < 1024 || containerWidth < 1024);
@@ -137,29 +107,42 @@ export const CustomWorkspace = ({
       if (typeof window?.innerWidth === "number") {
         setViewportWidth(window.innerWidth);
       }
+      if (typeof window?.innerHeight === "number") {
+        setViewportHeight(window.innerHeight);
+      }
+      if (typeof containerRef.current?.getBoundingClientRect === "function") {
+        const rectTop = containerRef.current.getBoundingClientRect().top;
+        if (rectTop > 0) {
+          setCanvasTopOffset(Math.round(rectTop));
+        }
+      }
     };
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
   useEffect(() => {
-    if (!isFreeform && isEditMode) {
+    if (!isFreeform) {
       activeInteractionCleanupRef.current?.({ cancel: true });
-      setIsEditMode(false);
       setSelectedWidgetId(null);
     }
-  }, [isFreeform, isEditMode]);
+  }, [isFreeform]);
 
-  // Measure container dimensions
+  // Measure container width & viewport top offset
   useEffect(() => {
     if (!containerRef.current) return;
-    const updateWidth = () => {
-      if (containerRef.current) {
-        const w = containerRef.current.clientWidth;
-        if (w > 0) setContainerWidth(w);
+    const updateBounds = () => {
+      if (!containerRef.current) return;
+      const w = containerRef.current.clientWidth;
+      if (w > 0) setContainerWidth(w);
+      if (typeof containerRef.current.getBoundingClientRect === "function") {
+        const rectTop = containerRef.current.getBoundingClientRect().top;
+        if (rectTop > 0) {
+          setCanvasTopOffset(Math.round(rectTop));
+        }
       }
     };
-    updateWidth();
+    updateBounds();
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.contentRect.width > 0) {
@@ -169,52 +152,43 @@ export const CustomWorkspace = ({
     });
     ro.observe(containerRef.current);
     return () => ro.disconnect();
-  }, []);
+  }, [isEditMode, isFreeform]);
 
-  // User-scoped layout persistence key
   const storageKey = useMemo(
-    () => getUserScopedKey("focus_custom_layout_v3", userId),
+    () => getWorkspaceStorageKeys(userId).v4Key,
     [userId]
   );
 
-  // Initial load
-  const [layout, setLayout] = useState(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return sanitizeLayout(parsed);
-      }
-    } catch {}
-    return DEFAULT_CUSTOM_LAYOUT;
-  });
+  // Initial load with automatic v3 -> v4 migration
+  const [workspace, setWorkspace] = useState(() => loadWorkspaceForUser(userId).workspace);
 
-  const layoutRef = useRef(layout);
-  layoutRef.current = layout;
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
 
   const containerWidthRef = useRef(containerWidth);
   containerWidthRef.current = containerWidth;
 
   const activeInteractionCleanupRef = useRef(null);
   const debounceTimerRef = useRef(null);
-  const pendingSaveLayoutRef = useRef(null);
+  const pendingSaveWorkspaceRef = useRef(null);
+  const mountedUserKeyRef = useRef(storageKey);
 
   // Pure storage write helper (never invoked inside a React state updater)
-  const persistLayoutNow = useCallback(
-    (newLayout, { announceSaved = false } = {}) => {
+  const persistWorkspaceNow = useCallback(
+    (nextWorkspace, { announceSaved = false } = {}) => {
       if (debounceTimerRef.current !== null) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
-      pendingSaveLayoutRef.current = null;
+      pendingSaveWorkspaceRef.current = null;
       try {
-        localStorage.setItem(storageKey, JSON.stringify(newLayout));
+        localStorage.setItem(storageKey, JSON.stringify(nextWorkspace));
         if (announceSaved) {
           setLayoutSaveStatus("saved");
         }
         return true;
       } catch (err) {
-        console.error("Failed to save custom layout:", err);
+        console.error("Failed to save custom workspace:", err);
         setLayoutSaveStatus("error");
         toast.error("Could not save workspace layout locally.");
         return false;
@@ -224,20 +198,20 @@ export const CustomWorkspace = ({
   );
 
   const scheduleDebouncedSave = useCallback(
-    (newLayout) => {
-      pendingSaveLayoutRef.current = newLayout;
+    (nextWorkspace) => {
+      pendingSaveWorkspaceRef.current = nextWorkspace;
       if (debounceTimerRef.current !== null) {
         clearTimeout(debounceTimerRef.current);
       }
       debounceTimerRef.current = setTimeout(() => {
         debounceTimerRef.current = null;
-        const toSave = pendingSaveLayoutRef.current;
-        pendingSaveLayoutRef.current = null;
+        const toSave = pendingSaveWorkspaceRef.current;
+        pendingSaveWorkspaceRef.current = null;
         if (!toSave) return;
         try {
           localStorage.setItem(storageKey, JSON.stringify(toSave));
         } catch (err) {
-          console.error("Failed to save custom layout:", err);
+          console.error("Failed to save custom workspace:", err);
           setLayoutSaveStatus("error");
           toast.error("Could not save workspace layout locally.");
         }
@@ -246,26 +220,28 @@ export const CustomWorkspace = ({
     [storageKey]
   );
 
-  // Re-read if user changes
+  // Reload workspace cleanly whenever authenticated user changes
   useEffect(() => {
+    if (mountedUserKeyRef.current === storageKey) return;
+    mountedUserKeyRef.current = storageKey;
+
     activeInteractionCleanupRef.current?.({ cancel: true });
     if (debounceTimerRef.current !== null) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-    pendingSaveLayoutRef.current = null;
+    pendingSaveWorkspaceRef.current = null;
 
-    let next = DEFAULT_CUSTOM_LAYOUT;
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        next = sanitizeLayout(parsed);
-      }
-    } catch {}
-    layoutRef.current = next;
-    setLayout(next);
-  }, [storageKey]);
+    const { workspace: loaded } = loadWorkspaceForUser(userId);
+    instanceElementCacheRef.current = { deps: null, entries: new Map() };
+    workspaceRef.current = loaded;
+    setWorkspace(loaded);
+    setSelectedWidgetId(null);
+    setConfiguringInstanceId(null);
+    setPreviewConfig(null);
+    setIsEditMode(false);
+    setLayoutSaveStatus("idle");
+  }, [storageKey, userId]);
 
   // Cancel active drag/resize listeners & flush pending debounced writes on unmount
   useEffect(() => {
@@ -275,9 +251,9 @@ export const CustomWorkspace = ({
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
-      if (pendingSaveLayoutRef.current) {
-        const latest = pendingSaveLayoutRef.current;
-        pendingSaveLayoutRef.current = null;
+      if (pendingSaveWorkspaceRef.current) {
+        const latest = pendingSaveWorkspaceRef.current;
+        pendingSaveWorkspaceRef.current = null;
         try {
           localStorage.setItem(storageKey, JSON.stringify(latest));
         } catch {
@@ -287,161 +263,291 @@ export const CustomWorkspace = ({
     };
   }, [storageKey]);
 
-  // Bring selected widget to front (pure state update + debounced persistence)
   const bringToFront = useCallback(
-    (widgetId) => {
-      const prev = layoutRef.current;
-      if (isAlreadyUniquelyOnTop(prev, widgetId)) return;
+    (instanceId) => {
+      const prevWorkspace = workspaceRef.current;
+      const prev = prevWorkspace.instances;
+      if (isAlreadyUniquelyOnTop(prev, instanceId)) return;
       const maxZ = getMaxZIndex(prev);
-      const updated = prev.map((w) =>
-        w.id === widgetId ? { ...w, zIndex: maxZ + 1 } : w
-      );
-      layoutRef.current = updated;
-      setLayout(updated);
-      scheduleDebouncedSave(updated);
+      const nextWorkspace = {
+        ...prevWorkspace,
+        instances: prev.map((inst) =>
+          inst.id === instanceId
+            ? { ...inst, layout: { ...inst.layout, zIndex: maxZ + 1 } }
+            : inst
+        ),
+      };
+      workspaceRef.current = nextWorkspace;
+      setWorkspace(nextWorkspace);
+      scheduleDebouncedSave(nextWorkspace);
     },
     [scheduleDebouncedSave]
   );
 
-  // Toggle widget visibility with automatic collision-free placement
-  const handleToggleWidget = useCallback(
-    (widgetId) => {
-      const prev = layoutRef.current;
-      const target = prev.find((w) => w.id === widgetId);
+  // Create a brand new component instance of `type` (supports multiple instances up to `maxInstances`)
+  const handleAddInstance = useCallback(
+    (type) => {
+      const prevWorkspace = workspaceRef.current;
+      const created = createComponentInstance(type, {
+        existingInstances: prevWorkspace.instances,
+        containerWidth: containerWidthRef.current,
+      });
+      if (!created) return null;
+
+      const nextWorkspace = {
+        ...prevWorkspace,
+        instances: [...prevWorkspace.instances, created],
+      };
+      workspaceRef.current = nextWorkspace;
+      setWorkspace(nextWorkspace);
+      setSelectedWidgetId(created.id);
+      persistWorkspaceNow(nextWorkspace);
+      return created;
+    },
+    [persistWorkspaceNow]
+  );
+
+  // Hide or reveal an existing instance without deleting it
+  const handleToggleVisibility = useCallback(
+    (instanceId) => {
+      const prevWorkspace = workspaceRef.current;
+      const prev = prevWorkspace.instances;
+      const target = prev.find((inst) => inst.id === instanceId);
       if (!target) return;
 
       const willBeVisible = !target.visible;
-      let nextPos = { x: target.x, y: target.y };
+      const targetRect = getRect(target);
+      let nextPos = { x: targetRect.x, y: targetRect.y };
 
       if (willBeVisible) {
-        const otherVisible = prev.filter((w) => w.visible && w.id !== widgetId);
+        const otherVisible = prev.filter((inst) => inst.visible && inst.id !== instanceId);
         nextPos = findNearestFreePosition({
-          targetX: target.x || SNAP_GRID,
-          targetY: target.y || SNAP_GRID,
-          width: target.width,
-          height: target.height,
+          targetX: targetRect.x || SNAP_GRID,
+          targetY: targetRect.y || SNAP_GRID,
+          width: targetRect.width,
+          height: targetRect.height,
           otherWidgets: otherVisible,
           containerWidth: containerWidthRef.current,
         });
       }
 
-      const updated = prev.map((w) =>
-        w.id === widgetId
-          ? { ...w, visible: willBeVisible, x: nextPos.x, y: nextPos.y }
-          : w
-      );
-      layoutRef.current = updated;
-      setLayout(updated);
-      persistLayoutNow(updated);
+      const nextWorkspace = {
+        ...prevWorkspace,
+        instances: prev.map((inst) =>
+          inst.id === instanceId
+            ? {
+                ...inst,
+                visible: willBeVisible,
+                layout: { ...inst.layout, x: nextPos.x, y: nextPos.y },
+              }
+            : inst
+        ),
+      };
+      workspaceRef.current = nextWorkspace;
+      setWorkspace(nextWorkspace);
+      persistWorkspaceNow(nextWorkspace);
     },
-    [persistLayoutNow]
+    [persistWorkspaceNow]
   );
 
-  // Fit layout non-destructively when container width is narrower than saved wide coords
-  const effectiveLayout = useMemo(
-    () =>
-      isFreeform
-        ? fitLayoutToContainer(layout, containerWidth, WIDGET_METADATA)
-        : layout,
-    [isFreeform, layout, containerWidth]
-  );
-  const effectiveLayoutRef = useRef(effectiveLayout);
-  effectiveLayoutRef.current = effectiveLayout;
+  // Permanently remove an individual instance by ID
+  const handleDeleteInstance = useCallback(
+    (instanceId) => {
+      activeInteractionCleanupRef.current?.({ cancel: true });
+      const prevWorkspace = workspaceRef.current;
+      const nextInstances = prevWorkspace.instances.filter((inst) => inst.id !== instanceId);
+      if (nextInstances.length === prevWorkspace.instances.length) return;
 
-  // Reset to default layout (opens fullscreen-safe confirmation modal)
+      const nextWorkspace = {
+        ...prevWorkspace,
+        instances: nextInstances,
+      };
+      workspaceRef.current = nextWorkspace;
+      setWorkspace(nextWorkspace);
+      setSelectedWidgetId((curr) => (curr === instanceId ? null : curr));
+      setConfiguringInstanceId((curr) => (curr === instanceId ? null : curr));
+      setPreviewConfig((curr) => (curr?.instanceId === instanceId ? null : curr));
+      persistWorkspaceNow(nextWorkspace);
+    },
+    [persistWorkspaceNow]
+  );
+
+  const handleOpenConfigure = useCallback((instanceId) => {
+    setConfiguringInstanceId(instanceId);
+    setPreviewConfig(null);
+  }, []);
+
+  const handleCloseConfigure = useCallback(() => {
+    setConfiguringInstanceId(null);
+    setPreviewConfig(null);
+  }, []);
+
+  const handlePreviewConfig = useCallback((instanceId, nextConfig) => {
+    setPreviewConfig({ instanceId, config: nextConfig });
+  }, []);
+
+  const handleSaveInstanceConfig = useCallback(
+    (instanceId, nextConfig) => {
+      const prevWorkspace = workspaceRef.current;
+      let didUpdate = false;
+      const nextWorkspace = {
+        ...prevWorkspace,
+        instances: prevWorkspace.instances.map((inst) => {
+          if (inst.id !== instanceId) return inst;
+          didUpdate = true;
+          const mergedNormalized = normalizeInstanceConfig(inst.type, {
+            ...(inst.config || {}),
+            ...(nextConfig || {}),
+          });
+          return {
+            ...inst,
+            config: mergedNormalized,
+          };
+        }),
+      };
+
+      setConfiguringInstanceId(null);
+      setPreviewConfig(null);
+      if (!didUpdate) return;
+
+      workspaceRef.current = nextWorkspace;
+      setWorkspace(nextWorkspace);
+      persistWorkspaceNow(nextWorkspace);
+      toast.success("Widget configuration saved");
+    },
+    [persistWorkspaceNow]
+  );
+
   const handleResetLayout = useCallback(() => {
     setShowResetConfirm(true);
   }, []);
 
   const confirmResetLayout = useCallback(() => {
     activeInteractionCleanupRef.current?.({ cancel: true });
-    layoutRef.current = DEFAULT_CUSTOM_LAYOUT;
-    setLayout(DEFAULT_CUSTOM_LAYOUT);
-    persistLayoutNow(DEFAULT_CUSTOM_LAYOUT, { announceSaved: true });
+    const nextWorkspace = createDefaultWorkspace();
+    workspaceRef.current = nextWorkspace;
+    setWorkspace(nextWorkspace);
+    setSelectedWidgetId(null);
+    setConfiguringInstanceId(null);
+    setPreviewConfig(null);
+    persistWorkspaceNow(nextWorkspace, { announceSaved: true });
     setShowResetConfirm(false);
     toast.success("Workspace reset to default layout");
-  }, [persistLayoutNow]);
+  }, [persistWorkspaceNow]);
+
+  // Fit or sort instances cleanly for active viewport without mutating saved wide coords
+  const effectiveInstances = useMemo(() => {
+    if (isFreeform) {
+      return fitLayoutToContainer(
+        workspace.instances,
+        containerWidth,
+        COMPONENT_REGISTRY
+      );
+    }
+    return sortInstancesForResponsiveView(workspace.instances);
+  }, [isFreeform, workspace.instances, containerWidth]);
+
+  const effectiveInstancesRef = useRef(effectiveInstances);
+  effectiveInstancesRef.current = effectiveInstances;
 
   const handleKeyboardAdjustWidget = useCallback(
-    (widgetId, { type, dx = 0, dy = 0, dw = 0, dh = 0 }) => {
+    (instanceId, { type, dx = 0, dy = 0, dw = 0, dh = 0 }) => {
       if (!isEditMode || !isFreeform) return;
-      const baseLayout = effectiveLayoutRef.current;
-      const targetWidget = baseLayout.find((w) => w.id === widgetId);
+      const baseInstances = effectiveInstancesRef.current;
+      const targetWidget = baseInstances.find((inst) => inst.id === instanceId);
       if (!targetWidget) return;
 
-      const otherVisible = baseLayout.filter((w) => w.visible && w.id !== widgetId);
+      const rect = getRect(targetWidget);
+      const otherVisible = baseInstances.filter(
+        (inst) => inst.visible && inst.id !== instanceId
+      );
       const widthLimit = containerWidthRef.current;
-      const meta = WIDGET_METADATA[widgetId] || {};
-      let updated;
+      const limits = getComponentLimits(targetWidget.type);
+      let nextInstances;
 
       if (type === "move") {
         const nextPos = findNearestFreePosition({
-          targetX: Math.max(SNAP_GRID, targetWidget.x + dx),
-          targetY: Math.max(SNAP_GRID, targetWidget.y + dy),
-          width: targetWidget.width,
-          height: targetWidget.height,
+          targetX: Math.max(SNAP_GRID, rect.x + dx),
+          targetY: Math.max(SNAP_GRID, rect.y + dy),
+          width: rect.width,
+          height: rect.height,
           otherWidgets: otherVisible,
           containerWidth: widthLimit,
         });
-        updated = baseLayout.map((w) =>
-          w.id === widgetId ? { ...w, x: nextPos.x, y: nextPos.y } : w
+        nextInstances = baseInstances.map((inst) =>
+          inst.id === instanceId
+            ? { ...inst, layout: { ...rect, x: nextPos.x, y: nextPos.y } }
+            : inst
         );
       } else {
         const constrained = constrainResize({
           targetWidget,
-          intendedWidth: targetWidget.width + dw,
-          intendedHeight: targetWidget.height + dh,
+          intendedWidth: rect.width + dw,
+          intendedHeight: rect.height + dh,
           otherWidgets: otherVisible,
           containerWidth: widthLimit,
-          minWidth: meta.minWidth || 280,
-          minHeight: meta.minHeight || 120,
+          minWidth: limits.minWidth,
+          maxWidth: limits.maxWidth,
+          minHeight: limits.minHeight,
+          maxHeight: limits.maxHeight,
         });
-        updated = baseLayout.map((w) =>
-          w.id === widgetId
-            ? { ...w, width: constrained.width, height: constrained.height }
-            : w
+        nextInstances = baseInstances.map((inst) =>
+          inst.id === instanceId
+            ? {
+                ...inst,
+                layout: {
+                  ...rect,
+                  width: constrained.width,
+                  height: constrained.height,
+                },
+              }
+            : inst
         );
       }
 
-      layoutRef.current = updated;
-      setLayout(updated);
-      scheduleDebouncedSave(updated);
+      const nextWorkspace = { ...workspaceRef.current, instances: nextInstances };
+      workspaceRef.current = nextWorkspace;
+      setWorkspace(nextWorkspace);
+      scheduleDebouncedSave(nextWorkspace);
     },
     [isEditMode, isFreeform, scheduleDebouncedSave]
   );
 
   const handleSelectWidget = useCallback(
-    (widgetId) => {
-      setSelectedWidgetId(widgetId);
-      bringToFront(widgetId);
+    (instanceId) => {
+      setSelectedWidgetId(instanceId);
+      bringToFront(instanceId);
     },
     [bringToFront]
   );
 
   // RAF-coalesced drag and drop with snapped-cell collision deduplication
   const handleDragStart = useCallback(
-    (widgetId, e) => {
-      if (!isEditMode) return;
+    (instanceId, e) => {
+      if (!isEditMode || !isFreeform) return;
       e.preventDefault();
       e.stopPropagation();
 
       activeInteractionCleanupRef.current?.({ cancel: true });
 
-      const currentLayout = effectiveLayoutRef.current;
-      const targetWidget = currentLayout.find((w) => w.id === widgetId);
+      const currentInstances = effectiveInstancesRef.current;
+      const targetWidget = currentInstances.find((inst) => inst.id === instanceId);
       if (!targetWidget) return;
 
-      setSelectedWidgetId(widgetId);
+      setSelectedWidgetId(instanceId);
 
+      const startRect = getRect(targetWidget);
       const startPointerX = e.clientX;
       const startPointerY = e.clientY;
-      const initialX = targetWidget.x;
-      const initialY = targetWidget.y;
-      const widgetW = targetWidget.width;
-      const widgetH = targetWidget.height;
+      const initialX = startRect.x;
+      const initialY = startRect.y;
+      const widgetW = startRect.width;
+      const widgetH = startRect.height;
       const widthLimit = containerWidthRef.current;
       const maxVisualX = Math.max(SNAP_GRID, widthLimit - widgetW - SNAP_GRID);
-      const otherVisible = currentLayout.filter((w) => w.visible && w.id !== widgetId);
+      const otherVisible = currentInstances.filter(
+        (inst) => inst.visible && inst.id !== instanceId
+      );
 
       let latestPointerX = startPointerX;
       let latestPointerY = startPointerY;
@@ -454,7 +560,7 @@ export const CustomWorkspace = ({
       let finished = false;
 
       setDragPreview({
-        widgetId,
+        widgetId: instanceId,
         offset: { x: 0, y: 0 },
         drop: {
           x: initialX,
@@ -494,7 +600,7 @@ export const CustomWorkspace = ({
         }
 
         setDragPreview({
-          widgetId,
+          widgetId: instanceId,
           offset: {
             x: boundedVisualX - initialX,
             y: boundedVisualY - initialY,
@@ -510,9 +616,7 @@ export const CustomWorkspace = ({
 
       const flushFrame = () => {
         rafId = null;
-        if (!finished) {
-          computeFrame();
-        }
+        if (!finished) computeFrame();
       };
 
       const handlePointerMove = (moveEvent) => {
@@ -546,9 +650,7 @@ export const CustomWorkspace = ({
       };
 
       const handleEscape = (keyEvent) => {
-        if (keyEvent.key === "Escape") {
-          handleCancel();
-        }
+        if (keyEvent.key === "Escape") handleCancel();
       };
 
       const handlePointerUp = (upEvent) => {
@@ -562,30 +664,35 @@ export const CustomWorkspace = ({
         detach();
         setDragPreview(null);
 
-        const latest = layoutRef.current;
-        const maxZ = getMaxZIndex(latest);
-        const alreadyTop = isAlreadyUniquelyOnTop(latest, widgetId);
-        const updated = latest.map((w) =>
-          w.id === widgetId
-            ? {
-                ...w,
-                x: currentBestFreePos.x,
-                y: currentBestFreePos.y,
-                zIndex: alreadyTop ? w.zIndex : maxZ + 1,
-              }
-            : w
-        );
-        layoutRef.current = updated;
-        setLayout(updated);
-        persistLayoutNow(updated);
+        const latestWorkspace = workspaceRef.current;
+        const latestInstances = latestWorkspace.instances;
+        const maxZ = getMaxZIndex(latestInstances);
+        const alreadyTop = isAlreadyUniquelyOnTop(latestInstances, instanceId);
+
+        const nextWorkspace = {
+          ...latestWorkspace,
+          instances: latestInstances.map((inst) =>
+            inst.id === instanceId
+              ? {
+                  ...inst,
+                  layout: {
+                    ...inst.layout,
+                    x: currentBestFreePos.x,
+                    y: currentBestFreePos.y,
+                    zIndex: alreadyTop ? inst.layout.zIndex : maxZ + 1,
+                  },
+                }
+              : inst
+          ),
+        };
+        workspaceRef.current = nextWorkspace;
+        setWorkspace(nextWorkspace);
+        persistWorkspaceNow(nextWorkspace);
       };
 
       const cleanup = ({ cancel = false } = {}) => {
-        if (cancel) {
-          handleCancel();
-        } else {
-          detach();
-        }
+        if (cancel) handleCancel();
+        else detach();
       };
 
       activeInteractionCleanupRef.current = cleanup;
@@ -594,33 +701,34 @@ export const CustomWorkspace = ({
       window.addEventListener("pointercancel", handleCancel);
       window.addEventListener("keydown", handleEscape);
     },
-    [isEditMode, persistLayoutNow]
+    [isEditMode, isFreeform, persistWorkspaceNow]
   );
 
-  // RAF-coalesced resize with snapped constraint deduplication
+  // RAF-coalesced widget resize with registry max/min bounds and directional collisions
   const handleResizeStart = useCallback(
-    (widgetId, e) => {
-      if (!isEditMode) return;
+    (instanceId, e) => {
+      if (!isEditMode || !isFreeform) return;
       e.preventDefault();
       e.stopPropagation();
 
       activeInteractionCleanupRef.current?.({ cancel: true });
 
-      const currentResizeLayout = effectiveLayoutRef.current;
-      const targetWidget = currentResizeLayout.find((w) => w.id === widgetId);
+      const currentInstances = effectiveInstancesRef.current;
+      const targetWidget = currentInstances.find((inst) => inst.id === instanceId);
       if (!targetWidget) return;
 
-      setSelectedWidgetId(widgetId);
+      setSelectedWidgetId(instanceId);
 
+      const startRect = getRect(targetWidget);
       const startPointerX = e.clientX;
       const startPointerY = e.clientY;
-      const initialW = targetWidget.width;
-      const initialH = targetWidget.height;
-      const meta = WIDGET_METADATA[widgetId] || {};
-      const minW = meta.minWidth || 280;
-      const minH = meta.minHeight || 120;
+      const initialW = startRect.width;
+      const initialH = startRect.height;
+      const limits = getComponentLimits(targetWidget.type);
       const widthLimit = containerWidthRef.current;
-      const otherVisible = currentResizeLayout.filter((w) => w.visible && w.id !== widgetId);
+      const otherVisible = currentInstances.filter(
+        (inst) => inst.visible && inst.id !== instanceId
+      );
 
       let latestPointerX = startPointerX;
       let latestPointerY = startPointerY;
@@ -630,7 +738,7 @@ export const CustomWorkspace = ({
       let finished = false;
 
       setResizePreview({
-        widgetId,
+        widgetId: instanceId,
         size: { width: initialW, height: initialH },
       });
 
@@ -644,8 +752,10 @@ export const CustomWorkspace = ({
           intendedHeight: initialH + dy,
           otherWidgets: otherVisible,
           containerWidth: widthLimit,
-          minWidth: minW,
-          minHeight: minH,
+          minWidth: limits.minWidth,
+          maxWidth: limits.maxWidth,
+          minHeight: limits.minHeight,
+          maxHeight: limits.maxHeight,
         });
 
         if (constrained.width === lastW && constrained.height === lastH) {
@@ -655,16 +765,14 @@ export const CustomWorkspace = ({
         lastH = constrained.height;
 
         setResizePreview({
-          widgetId,
+          widgetId: instanceId,
           size: { width: constrained.width, height: constrained.height },
         });
       };
 
       const flushFrame = () => {
         rafId = null;
-        if (!finished) {
-          computeFrame();
-        }
+        if (!finished) computeFrame();
       };
 
       const handlePointerMove = (moveEvent) => {
@@ -698,9 +806,7 @@ export const CustomWorkspace = ({
       };
 
       const handleEscape = (keyEvent) => {
-        if (keyEvent.key === "Escape") {
-          handleCancel();
-        }
+        if (keyEvent.key === "Escape") handleCancel();
       };
 
       const handlePointerUp = (upEvent) => {
@@ -714,30 +820,35 @@ export const CustomWorkspace = ({
         detach();
         setResizePreview(null);
 
-        const latest = layoutRef.current;
-        const maxZ = getMaxZIndex(latest);
-        const alreadyTop = isAlreadyUniquelyOnTop(latest, widgetId);
-        const updated = latest.map((w) =>
-          w.id === widgetId
-            ? {
-                ...w,
-                width: lastW,
-                height: lastH,
-                zIndex: alreadyTop ? w.zIndex : maxZ + 1,
-              }
-            : w
-        );
-        layoutRef.current = updated;
-        setLayout(updated);
-        persistLayoutNow(updated);
+        const latestWorkspace = workspaceRef.current;
+        const latestInstances = latestWorkspace.instances;
+        const maxZ = getMaxZIndex(latestInstances);
+        const alreadyTop = isAlreadyUniquelyOnTop(latestInstances, instanceId);
+
+        const nextWorkspace = {
+          ...latestWorkspace,
+          instances: latestInstances.map((inst) =>
+            inst.id === instanceId
+              ? {
+                  ...inst,
+                  layout: {
+                    ...inst.layout,
+                    width: lastW,
+                    height: lastH,
+                    zIndex: alreadyTop ? inst.layout.zIndex : maxZ + 1,
+                  },
+                }
+              : inst
+          ),
+        };
+        workspaceRef.current = nextWorkspace;
+        setWorkspace(nextWorkspace);
+        persistWorkspaceNow(nextWorkspace);
       };
 
       const cleanup = ({ cancel = false } = {}) => {
-        if (cancel) {
-          handleCancel();
-        } else {
-          detach();
-        }
+        if (cancel) handleCancel();
+        else detach();
       };
 
       activeInteractionCleanupRef.current = cleanup;
@@ -746,32 +857,55 @@ export const CustomWorkspace = ({
       window.addEventListener("pointercancel", handleCancel);
       window.addEventListener("keydown", handleEscape);
     },
-    [isEditMode, persistLayoutNow]
+    [isEditMode, isFreeform, persistWorkspaceNow]
   );
 
-  // Dynamic canvas height to ensure all widgets have full breathing room
+  // Dynamic canvas height: fits available viewport initially when editing, expands automatically for lower widgets/drag/resize
+  const initialScreenCanvasHeight = Math.max(360, viewportHeight - canvasTopOffset - 24);
   const canvasHeight = useMemo(() => {
-    const visible = effectiveLayout.filter((w) => w.visible);
-    if (visible.length === 0) return 600;
-    const maxY = Math.max(
-      ...visible.map((w) => (w.y || 0) + (w.height || 200))
-    );
-    return Math.max(880, maxY + 80);
-  }, [effectiveLayout]);
+    const visible = effectiveInstances.filter((inst) => inst.visible);
+    let maxY = 0;
+    for (const inst of visible) {
+      const r = getRect(inst);
+      const bottom = (r.y || 0) + (r.height || 200);
+      if (bottom > maxY) maxY = bottom;
+    }
+
+    if (dragPreview?.drop) {
+      const dropBottom = (dragPreview.drop.y || 0) + (dragPreview.drop.height || 0);
+      if (dropBottom > maxY) maxY = dropBottom;
+      const draggedInst = visible.find((i) => i.id === dragPreview.widgetId);
+      if (draggedInst && dragPreview.offset) {
+        const dr = getRect(draggedInst);
+        const visualBottom = (dr.y || 0) + (dragPreview.offset.y || 0) + (dr.height || 0);
+        if (visualBottom > maxY) maxY = visualBottom;
+      }
+    }
+
+    if (resizePreview?.size) {
+      const resizedInst = visible.find((i) => i.id === resizePreview.widgetId);
+      if (resizedInst) {
+        const rr = getRect(resizedInst);
+        const resizeBottom = (rr.y || 0) + (resizePreview.size.height || 0);
+        if (resizeBottom > maxY) maxY = resizeBottom;
+      }
+    }
+
+    if (isEditMode) {
+      if (maxY === 0) return initialScreenCanvasHeight;
+      const expansionPad = dragPreview || resizePreview ? 96 : 64;
+      return Math.max(initialScreenCanvasHeight, maxY + expansionPad);
+    }
+
+    return maxY > 0 ? Math.max(240, maxY + 16) : 240;
+  }, [effectiveInstances, dragPreview, resizePreview, isEditMode, initialScreenCanvasHeight]);
 
   const {
-    phase,
     sessionTitle,
-    currentSegment,
-    segmentIndex,
     segments,
-    isRunning,
-    isPaused,
-    isIdle,
-    isCompleted,
-    isCompleting,
     commands,
     state,
+    isPaused,
   } = runtime;
 
   const totalFocusSegments = segments.filter((s) => s.type === "focus").length || 1;
@@ -795,248 +929,175 @@ export const CustomWorkspace = ({
     [state.pauseEvents, isPaused]
   );
 
-  const handleUpdateTitle = (newTitle) => {
-    const trimmed = newTitle?.trim();
-    if (!trimmed) return;
-    commands.setTitle(trimmed);
-    const linkedTaskId = state.taskIds?.[0];
-    if (linkedTaskId && onUpdateTodoTitle) {
-      onUpdateTodoTitle(linkedTaskId, trimmed);
-    }
-  };
-
-  // Render individual widget contents directly as clean content surfaces
-  const renderWidgetContent = (widgetId) => {
-    switch (widgetId) {
-      case "task":
-        return (
-          <div className="p-3 sm:p-5 h-full flex flex-col justify-center">
-            <FocusTaskCard
-              taskTitle={activeTaskTitle}
-              setTaskTitle={handleUpdateTitle}
-              navContext={navContext}
-              runtimeState={state}
-              isScheduled={state.isScheduled}
-              scheduleBlock={state.scheduleBlockId}
-              currentSegment={currentSegment}
-              segmentIndex={segmentIndex}
-              totalSegments={segments.length}
-              totalFocusSegments={totalFocusSegments}
-              totalBreakSegments={totalBreakSegments}
-              plannedDuration={state.plannedDuration}
-              todos={todos}
-            />
-          </div>
-        );
-
-      case "timer":
-        return (
-          <div className="p-3 sm:p-4 flex items-center justify-center h-full">
-            <FocusTimerDisplay
-              runtime={runtime}
-              timeLeft={
-                timerData
-                  ? isIdle && timerData.elapsed === 0
-                    ? selectedDuration
-                    : timerData.timeLeft
-                  : undefined
-              }
-              elapsed={timerData?.elapsed}
-              currentSegment={currentSegment}
-              isIdle={isIdle}
-              isRunning={isRunning}
-              plannedDuration={selectedDuration}
-              onSelectDuration={setSelectedDuration}
-              totalFocusSegments={totalFocusSegments}
-              completedFocusSegments={completedFocusSegments}
-              totalBreakSegments={totalBreakSegments}
-              completedBreakSegments={completedBreakSegments}
-            />
-          </div>
-        );
-
-      case "controls":
-        return (
-          <div className="p-3 sm:p-4 flex items-center justify-center h-full">
-            <FocusControls
-              phase={phase}
-              isRunning={isRunning}
-              isPaused={isPaused}
-              isCompleting={isCompleting}
-              currentSegment={currentSegment}
-              onStart={handleStart}
-              onPause={() => commands.pause()}
-              onResume={() => commands.resume()}
-              onStop={handleStop}
-              onReset={handleReset}
-              onSkipBreak={() => commands.skipBreak()}
-              activePauseReason={activePauseReason}
-              onSelectPauseReason={(reason) => commands.setPauseReason(reason)}
-            />
-          </div>
-        );
-
-      case "checklist":
-        return (
-          <div className="p-3 sm:p-4 flex flex-col h-full">
-            <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-border/40 shrink-0">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Task Checklist
-              </span>
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-secondary text-foreground">
-                {todos.filter((t) => t.status === "Completed").length} / {todos.length}
-              </span>
-            </div>
-            <div className="flex-1 overflow-y-auto min-h-0 custom-scrollbar">
-              <TodoList
-                todos={todos}
-                newTodo={newTodo}
-                setNewTodo={setNewTodo}
-                onAddTodo={onAddTodo}
-                onUpdateStatus={onUpdateTodoStatus}
-                onDeleteTodo={onDeleteTodo}
-                show={true}
-                hideHeader={true}
-              />
-            </div>
-          </div>
-        );
-
-      case "notes":
-        return (
-          <div className="p-3 sm:p-4 flex flex-col h-full">
-            <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-border/40 shrink-0">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Focus Scratchpad
-              </span>
-            </div>
-            <div className="flex-1 overflow-y-auto min-h-0 custom-scrollbar">
-              {notesProps && (
-                <Notes
-                  notes={notesProps.notes}
-                  todos={todos}
-                  tasks={notesProps.tasks}
-                  createNote={notesProps.createNote}
-                  updateNote={notesProps.updateNote}
-                  deleteNote={notesProps.deleteNote}
-                  show={true}
-                  hideHeader={true}
-                />
-              )}
-            </div>
-          </div>
-        );
-
-      case "progress":
-        return (
-          <div className="p-3 sm:p-4 flex flex-col h-full">
-            <CurrentProgress
-              todos={todos}
-              runtime={runtime}
-              show={true}
-              hideHeader={true}
-            />
-          </div>
-        );
-
-      case "distractions":
-        return (
-          <div className="p-2 sm:p-3 h-full">
-            <DistractionsWidget
-              sessionReview={sessionReview}
-              onDistractionToggle={onDistractionToggle}
-            />
-          </div>
-        );
-
-      case "motivation":
-        return (
-          <div className="p-2 sm:p-3 h-full flex items-center justify-center">
-            <MotivationalBanner show={true} />
-          </div>
-        );
-
-      case "stats":
-        return (
-          <div className="p-2 sm:p-3 h-full">
-            <SessionStatsWidget
-              runtime={runtime}
-              timerData={timerData}
-              totalFocusSegments={totalFocusSegments}
-              completedFocusSegments={completedFocusSegments}
-              totalBreakSegments={totalBreakSegments}
-              completedBreakSegments={completedBreakSegments}
-            />
-          </div>
-        );
-
-      default:
-        return null;
-    }
-  };
-
-  const visibleWidgets = useMemo(
-    () => effectiveLayout.filter((w) => w.visible),
-    [effectiveLayout]
+  const handleUpdateTitle = useCallback(
+    (newTitle) => {
+      const trimmed = newTitle?.trim();
+      if (!trimmed) return;
+      commands.setTitle(trimmed);
+    },
+    [commands]
   );
 
-  const visibleIdsKey = visibleWidgets.map((w) => w.id).join("|");
+  const visibleInstances = useMemo(
+    () => effectiveInstances.filter((inst) => inst.visible),
+    [effectiveInstances]
+  );
+
+  const visibleInstanceSignature = visibleInstances
+    .map((inst) => {
+      const activeCfg =
+        previewConfig && previewConfig.instanceId === inst.id
+          ? previewConfig.config
+          : inst.config || {};
+      return `${inst.id}:${inst.type}:${JSON.stringify(activeCfg)}`;
+    })
+    .join("|");
+
+  const configuringInstance = useMemo(
+    () =>
+      configuringInstanceId
+        ? workspace.instances.find((inst) => inst.id === configuringInstanceId) || null
+        : null,
+    [configuringInstanceId, workspace.instances]
+  );
+
   const handleSaveManual = useCallback(
-    () => persistLayoutNow(layoutRef.current, { announceSaved: true }),
-    [persistLayoutNow]
+    () => persistWorkspaceNow(workspaceRef.current, { announceSaved: true }),
+    [persistWorkspaceNow]
   );
+
   const handleSetEditMode = useCallback((nextVal) => {
     setLayoutSaveStatus("idle");
     setIsEditMode(nextVal);
   }, []);
 
-  const widgetContentById = useMemo(
-    () => ({
-      task: renderWidgetContent("task"),
-      stats: renderWidgetContent("stats"),
-      timer: renderWidgetContent("timer"),
-      controls: renderWidgetContent("controls"),
-      checklist: renderWidgetContent("checklist"),
-      notes: renderWidgetContent("notes"),
-      progress: renderWidgetContent("progress"),
-      distractions: renderWidgetContent("distractions"),
-      motivation: renderWidgetContent("motivation"),
-    }),
-    // Only recompute widget content elements when data props or visible widget set changes,
-    // never during active drag/resize preview updates.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      visibleIdsKey,
+  // Cache per-instance React elements so adding, hiding, deleting, dragging, or resizing
+  // one instance keeps sibling WorkspaceWidget `children` props referentially identical.
+  const instanceElementCacheRef = useRef({ deps: null, entries: new Map() });
+
+  const widgetContentById = useMemo(() => {
+    const sharedDeps = [
       runtime,
+      timerData,
       todos,
-      newTodo,
+      onAddTodo,
+      onUpdateTodoStatus,
+      onDeleteTodo,
       notesProps,
       sessionReview,
+      onDistractionToggle,
+      navContext,
+      handleStart,
+      handleStop,
+      handleReset,
       selectedDuration,
+      setSelectedDuration,
       activeTaskTitle,
       activePauseReason,
       totalFocusSegments,
       completedFocusSegments,
       totalBreakSegments,
       completedBreakSegments,
-    ]
-  );
+      handleUpdateTitle,
+    ];
+    const prevCache = instanceElementCacheRef.current;
+    const sharedUnchanged =
+      Array.isArray(prevCache.deps) &&
+      prevCache.deps.length === sharedDeps.length &&
+      sharedDeps.every((d, i) => Object.is(d, prevCache.deps[i]));
+
+    const nextEntries = new Map();
+    const map = {};
+
+    for (const inst of visibleInstances) {
+      const effectiveConfig =
+        previewConfig && previewConfig.instanceId === inst.id
+          ? previewConfig.config
+          : inst.config;
+      const cached = sharedUnchanged ? prevCache.entries.get(inst.id) : null;
+      if (
+        cached &&
+        cached.type === inst.type &&
+        Object.is(cached.config, effectiveConfig)
+      ) {
+        map[inst.id] = cached.element;
+        nextEntries.set(inst.id, cached);
+      } else {
+        const element = (
+          <WidgetInstanceRenderer
+            instance={inst}
+            configOverride={effectiveConfig}
+            runtime={runtime}
+            timerData={timerData}
+            todos={todos}
+            onAddTodo={onAddTodo}
+            onUpdateTodoStatus={onUpdateTodoStatus}
+            onDeleteTodo={onDeleteTodo}
+            notesProps={notesProps}
+            sessionReview={sessionReview}
+            onDistractionToggle={onDistractionToggle}
+            navContext={navContext}
+            handleStart={handleStart}
+            handleStop={handleStop}
+            handleReset={handleReset}
+            selectedDuration={selectedDuration}
+            setSelectedDuration={setSelectedDuration}
+            activeTaskTitle={activeTaskTitle}
+            activePauseReason={activePauseReason}
+            totalFocusSegments={totalFocusSegments}
+            completedFocusSegments={completedFocusSegments}
+            totalBreakSegments={totalBreakSegments}
+            completedBreakSegments={completedBreakSegments}
+            onUpdateTitle={handleUpdateTitle}
+          />
+        );
+        map[inst.id] = element;
+        nextEntries.set(inst.id, {
+          type: inst.type,
+          config: effectiveConfig,
+          element,
+        });
+      }
+    }
+
+    instanceElementCacheRef.current = { deps: sharedDeps, entries: nextEntries };
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    visibleInstanceSignature,
+    runtime,
+    timerData,
+    todos,
+    notesProps,
+    sessionReview,
+    selectedDuration,
+    activeTaskTitle,
+    activePauseReason,
+    totalFocusSegments,
+    completedFocusSegments,
+    totalBreakSegments,
+    completedBreakSegments,
+    handleUpdateTitle,
+  ]);
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-2 sm:px-6 py-4 flex flex-col motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
+    <div className="w-full px-3 sm:px-6 lg:px-8 py-4 flex flex-col motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
       {/* Workspace Toolbar */}
       <WorkspaceToolbar
         isEditMode={isEditMode}
         setIsEditMode={handleSetEditMode}
         isFreeform={isFreeform}
         saveStatus={layoutSaveStatus}
-        layout={layout}
-        onToggleWidget={handleToggleWidget}
+        instances={workspace.instances}
+        onAddInstance={handleAddInstance}
+        onToggleVisibility={handleToggleVisibility}
+        onDeleteInstance={handleDeleteInstance}
+        onConfigureInstance={handleOpenConfigure}
         onResetLayout={handleResetLayout}
         onSaveLayout={handleSaveManual}
       />
 
-      {/* Mobile stacked / Tablet 2-col responsive grid layout */}
+      {/* Mobile stacked / Tablet 2-col reading-order responsive grid */}
       {!isFreeform ? (
         <div
           ref={containerRef}
@@ -1046,11 +1107,16 @@ export const CustomWorkspace = ({
               : "grid grid-cols-1 md:grid-cols-2 gap-3 w-full"
           }
         >
-          {visibleWidgets.map((widget) => (
+          {visibleInstances.map((inst) => (
             <WorkspaceWidget
-              key={widget.id}
-              widget={widget}
-              isEditMode={false}
+              key={inst.id}
+              widget={inst}
+              configOverride={
+                previewConfig && previewConfig.instanceId === inst.id
+                  ? previewConfig.config
+                  : null
+              }
+              isEditMode={isEditMode}
               isSelected={false}
               isDragging={false}
               isMobile={isMobile}
@@ -1059,9 +1125,11 @@ export const CustomWorkspace = ({
               onDragStart={NOOP}
               onResizeStart={NOOP}
               onKeyboardAdjust={NOOP}
-              onHide={handleToggleWidget}
+              onHide={handleToggleVisibility}
+              onDelete={handleDeleteInstance}
+              onConfigure={handleOpenConfigure}
             >
-              {widgetContentById[widget.id]}
+              {widgetContentById[inst.id]}
             </WorkspaceWidget>
           ))}
         </div>
@@ -1110,16 +1178,21 @@ export const CustomWorkspace = ({
             </div>
           )}
 
-          {/* Render Active Widgets */}
-          {visibleWidgets.map((widget) => {
-            const isDragging = dragPreview?.widgetId === widget.id;
-            const isResizing = resizePreview?.widgetId === widget.id;
+          {/* Render Visible Component Instances */}
+          {visibleInstances.map((inst) => {
+            const isDragging = dragPreview?.widgetId === inst.id;
+            const isResizing = resizePreview?.widgetId === inst.id;
             return (
               <WorkspaceWidget
-                key={widget.id}
-                widget={widget}
+                key={inst.id}
+                widget={inst}
+                configOverride={
+                  previewConfig && previewConfig.instanceId === inst.id
+                    ? previewConfig.config
+                    : null
+                }
                 isEditMode={isEditMode}
-                isSelected={selectedWidgetId === widget.id}
+                isSelected={selectedWidgetId === inst.id}
                 isDragging={isDragging}
                 isResizing={isResizing}
                 dragOffset={isDragging ? dragPreview.offset : null}
@@ -1130,21 +1203,32 @@ export const CustomWorkspace = ({
                 onDragStart={handleDragStart}
                 onResizeStart={handleResizeStart}
                 onKeyboardAdjust={handleKeyboardAdjustWidget}
-                onHide={handleToggleWidget}
+                onHide={handleToggleVisibility}
+                onDelete={handleDeleteInstance}
+                onConfigure={handleOpenConfigure}
               >
-                {widgetContentById[widget.id]}
+                {widgetContentById[inst.id]}
               </WorkspaceWidget>
             );
           })}
         </div>
       )}
 
+      <WidgetConfigDialog
+        open={Boolean(configuringInstance)}
+        instance={configuringInstance}
+        portalContainer={portalContainer}
+        onPreviewChange={handlePreviewConfig}
+        onSave={handleSaveInstanceConfig}
+        onClose={handleCloseConfigure}
+      />
+
       <Dialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
         <DialogContent container={portalContainer} className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>Reset workspace layout?</DialogTitle>
             <DialogDescription>
-              Restore default widget sizes, visibility, and positions for Custom mode.
+              Restore default component instances, visibility, and positions for Custom mode.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-2">
