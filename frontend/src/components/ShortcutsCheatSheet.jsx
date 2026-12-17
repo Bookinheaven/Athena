@@ -1,6 +1,8 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Keyboard, X, Command, Navigation, Sparkles } from "lucide-react";
+import { Keyboard, X, Command, Navigation, Sparkles, Timer } from "lucide-react";
+import { useFullscreenElement } from "@/hooks/useFullscreenElement";
 
 const shortcutsList = [
   {
@@ -26,12 +28,23 @@ const shortcutsList = [
       { label: "Go to Settings", key: "G S", desc: "Press G then S sequentially" },
     ],
   },
+  {
+    category: "Focus Session",
+    icon: Timer,
+    items: [
+      { label: "Start / Pause / Resume Timer", key: "Space", desc: "Toggle active focus or break timer" },
+      { label: "Reset Session", key: "R", desc: "Reset timer to the current session start" },
+      { label: "Toggle Zen Mode", key: "Z", desc: "Switch between Zen view and your previous workspace" },
+      { label: "Toggle Fullscreen", key: "F11", desc: "Enter or exit deep fullscreen focus" },
+    ],
+  },
 ];
 
 const ShortcutsCheatSheet = ({ isOpen, onClose }) => {
+  const fullscreenEl = useFullscreenElement();
   if (!isOpen) return null;
 
-  return (
+  const modalNode = (
     <AnimatePresence>
       <div
         className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md select-none transition-opacity"
@@ -115,6 +128,8 @@ const ShortcutsCheatSheet = ({ isOpen, onClose }) => {
       </div>
     </AnimatePresence>
   );
+
+  return fullscreenEl ? createPortal(modalNode, fullscreenEl) : modalNode;
 };
 
 export default ShortcutsCheatSheet;

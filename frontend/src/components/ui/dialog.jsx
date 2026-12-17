@@ -1,6 +1,7 @@
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
+import { useFullscreenElement } from "@/hooks/useFullscreenElement"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
@@ -21,10 +22,8 @@ function DialogPortal({
   container,
   ...props
 }) {
-  const resolvedContainer =
-    container ??
-    (typeof document !== "undefined" ? document.fullscreenElement : undefined) ??
-    undefined;
+  const fullscreenEl = useFullscreenElement();
+  const resolvedContainer = container ?? fullscreenEl ?? undefined;
   return <DialogPrimitive.Portal data-slot="dialog-portal" container={resolvedContainer} {...props} />
 }
 

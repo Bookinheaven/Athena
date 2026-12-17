@@ -47,8 +47,8 @@ export const FocusTaskCard = ({
   const isBreak = currentSegment?.type === "break";
 
   return (
-    <div className="w-full flex flex-col items-center text-center max-w-xl mx-auto mb-6 px-4">
-      <div className="flex items-center gap-2 flex-wrap justify-center mb-3">
+    <div className="w-full flex flex-col items-center text-center max-w-xl mx-auto mb-3 sm:mb-6 px-3 sm:px-4">
+      <div className="flex items-center gap-2 flex-wrap justify-center mb-2 sm:mb-3">
         {isScheduled || authCtx.source === "timeline" ? (
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-400 text-xs font-bold tracking-wide">
             <Calendar size={13} />

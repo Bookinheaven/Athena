@@ -69,6 +69,7 @@ export const FocusHeader = React.memo(function FocusHeader({
   saveStatus,
   todoCount = { completed: 0, total: 0 },
   portalContainer,
+  onRequestExitConfirm,
 }) {
   const navigate = useNavigate();
   const [time, setTime] = useState(() => new Date());
@@ -134,6 +135,10 @@ export const FocusHeader = React.memo(function FocusHeader({
 
   const handleBack = () => {
     if (isRunning) {
+      if (typeof onRequestExitConfirm === "function") {
+        onRequestExitConfirm(() => navigate(-1));
+        return;
+      }
       if (!window.confirm("You have an active Focus session running. Leave page?")) {
         return;
       }
@@ -142,18 +147,20 @@ export const FocusHeader = React.memo(function FocusHeader({
   };
 
   return (
-    <header className="w-full flex items-center justify-between px-4 sm:px-8 py-3.5 border-b border-border/70 bg-background/95 sticky top-0 z-30 motion-safe:transition-colors select-none">
-      <div className="flex items-center gap-2">
+    <header className="w-full flex flex-wrap items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 border-b border-border/70 bg-background/95 sticky top-0 z-30 motion-safe:transition-colors select-none">
+      <div className="flex items-center gap-1.5 sm:gap-2">
         <button
+          type="button"
           onClick={handleBack}
-          className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary/60 motion-safe:transition-colors"
+          aria-label="Exit Focus Workspace"
+          className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary/60 motion-safe:transition-colors cursor-pointer"
           title="Exit Focus Workspace"
         >
           <ArrowLeft size={18} />
         </button>
 
         <div
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-warning/10 border border-warning/25 text-warning cursor-default"
+          className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-warning/10 border border-warning/25 text-warning cursor-default"
           title={`Current Streak: ${streakNo} days`}
         >
           <Flame size={15} className="motion-safe:animate-flame" />
@@ -163,8 +170,11 @@ export const FocusHeader = React.memo(function FocusHeader({
         </div>
 
         <button
+          type="button"
           onClick={toggleDeepFocus}
-          className={`p-2 rounded-xl motion-safe:transition-colors ${
+          aria-label={isDeepFocus ? "Exit Fullscreen" : "Enter Fullscreen"}
+          aria-pressed={isDeepFocus}
+          className={`p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
             isDeepFocus
               ? "text-primary bg-primary/15 hover:bg-primary/25"
               : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
@@ -175,8 +185,8 @@ export const FocusHeader = React.memo(function FocusHeader({
         </button>
       </div>
 
-      <div className="flex items-center gap-3">
-        <div className="text-base sm:text-lg font-black tracking-wider text-foreground tabular-nums select-none">
+      <div className="flex items-center gap-2 sm:gap-3">
+        <div className="text-sm sm:text-lg font-black tracking-wider text-foreground tabular-nums select-none">
           {time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </div>
 
@@ -184,7 +194,7 @@ export const FocusHeader = React.memo(function FocusHeader({
 
         <DropdownMenu>
           <DropdownMenuTrigger
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-secondary/70 hover:bg-secondary border border-border/70 text-xs font-bold text-foreground motion-safe:transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring select-none"
+            className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-secondary/70 hover:bg-secondary border border-border/70 text-xs font-bold text-foreground motion-safe:transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring select-none"
             aria-label="Select Focus Mode"
           >
             {(() => {
@@ -256,7 +266,9 @@ export const FocusHeader = React.memo(function FocusHeader({
       <div className="flex items-center gap-1 sm:gap-1.5">
         {saveStatus && saveStatus !== "idle" && (
           <div
-            className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border mr-1 ${
+            role="status"
+            aria-live="polite"
+            className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border mr-0.5 sm:mr-1 shrink-0 ${
               saveStatus === "saving"
                 ? "bg-info/10 border-info/30 text-info"
                 : saveStatus === "error"
@@ -272,8 +284,11 @@ export const FocusHeader = React.memo(function FocusHeader({
         )}
 
         <button
+          type="button"
           onClick={toggleQuotes}
-          className={`p-2 rounded-xl transition-all ${
+          aria-label="Toggle Inspiration Quote"
+          aria-pressed={showQuotes}
+          className={`p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
             showQuotes
               ? "bg-primary text-primary-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
@@ -284,8 +299,11 @@ export const FocusHeader = React.memo(function FocusHeader({
         </button>
 
         <button
+          type="button"
           onClick={() => toggleDrawer("todos")}
-          className={`relative p-2 rounded-xl transition-all ${
+          aria-label="Tasks & Checklist"
+          aria-pressed={Boolean(activeDrawers.todos)}
+          className={`relative p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
             activeDrawers.todos
               ? "bg-primary text-primary-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
@@ -301,8 +319,11 @@ export const FocusHeader = React.memo(function FocusHeader({
         </button>
 
         <button
+          type="button"
           onClick={() => toggleDrawer("notes")}
-          className={`p-2 rounded-xl transition-all ${
+          aria-label="Focus Notes"
+          aria-pressed={Boolean(activeDrawers.notes)}
+          className={`p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
             activeDrawers.notes
               ? "bg-primary text-primary-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
@@ -313,16 +334,22 @@ export const FocusHeader = React.memo(function FocusHeader({
         </button>
 
         <button
+          type="button"
           onClick={() => toggleDrawer("distraction")}
-          className="p-2 rounded-xl text-muted-foreground hover:text-warning hover:bg-secondary/60 motion-safe:transition-colors"
+          aria-label="Log Distraction"
+          aria-pressed={Boolean(activeDrawers.distraction)}
+          className="p-2 rounded-xl text-muted-foreground hover:text-warning hover:bg-secondary/60 motion-safe:transition-colors cursor-pointer"
           title="Log Distraction"
         >
           <AlertCircle size={18} />
         </button>
 
         <button
+          type="button"
           onClick={() => toggleDrawer("settings")}
-          className={`p-2 rounded-xl transition-all ${
+          aria-label="Focus Settings"
+          aria-pressed={Boolean(activeDrawers.settings)}
+          className={`p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
             activeDrawers.settings
               ? "bg-primary text-primary-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"

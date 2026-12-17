@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { GripVertical, X } from "lucide-react";
 
+const WIDE_MOBILE_GRID_IDS = new Set(["task", "motivation"]);
+
 export const WorkspaceWidget = React.memo(function WorkspaceWidget({
   widget,
   isEditMode,
@@ -10,18 +12,27 @@ export const WorkspaceWidget = React.memo(function WorkspaceWidget({
   dragOffset = null,
   resizePreview = null,
   isMobile,
+  isStackedGrid = false,
   onSelect,
   onDragStart,
   onResizeStart,
+  onKeyboardAdjust,
   onHide,
   children,
 }) {
   const [isHovered, setIsHovered] = useState(false);
 
-  if (isMobile) {
+  if (isMobile || isStackedGrid) {
+    const colSpanClass =
+      isStackedGrid && WIDE_MOBILE_GRID_IDS.has(widget.id)
+        ? "md:col-span-2"
+        : "";
     return (
-      <div className="w-full rounded-2xl bg-card border border-border/80 shadow-xs overflow-hidden flex flex-col mb-4">
-        <div className="flex-1 overflow-y-auto min-h-0 custom-scrollbar p-1">
+      <div
+        data-widget-id={widget.id}
+        className={`w-full rounded-2xl bg-card border border-border/80 shadow-xs overflow-hidden flex flex-col min-w-0 ${colSpanClass}`}
+      >
+        <div className="flex-1 overflow-y-auto min-h-0 max-h-[440px] custom-scrollbar p-1">
           {children}
         </div>
       </div>
@@ -38,8 +49,39 @@ export const WorkspaceWidget = React.memo(function WorkspaceWidget({
         ? "scale(1.01)"
         : undefined;
 
+  const handleMoveKeyDown = (e) => {
+    if (!isEditMode || !onKeyboardAdjust) return;
+    const step = e.shiftKey ? 32 : 16;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === "ArrowLeft") dx = -step;
+    else if (e.key === "ArrowRight") dx = step;
+    else if (e.key === "ArrowUp") dy = -step;
+    else if (e.key === "ArrowDown") dy = step;
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    onKeyboardAdjust(widget.id, { type: "move", dx, dy });
+  };
+
+  const handleResizeKeyDown = (e) => {
+    if (!isEditMode || !onKeyboardAdjust) return;
+    const step = e.shiftKey ? 32 : 16;
+    let dw = 0;
+    let dh = 0;
+    if (e.key === "ArrowLeft") dw = -step;
+    else if (e.key === "ArrowRight") dw = step;
+    else if (e.key === "ArrowUp") dh = -step;
+    else if (e.key === "ArrowDown") dh = step;
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    onKeyboardAdjust(widget.id, { type: "resize", dw, dh });
+  };
+
   return (
     <div
+      data-widget-id={widget.id}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onPointerDown={() => {
@@ -68,36 +110,40 @@ export const WorkspaceWidget = React.memo(function WorkspaceWidget({
           : "border-border/80 shadow-xs hover:border-border"
       }`}
     >
-      {/* Floating controls in edit mode */}
+      {/* Floating controls in edit mode — remain reachable on touch & keyboard focus */}
       {isEditMode && (
         <div
-          className={`absolute top-2.5 right-2.5 z-40 flex items-center gap-1 px-1.5 py-1 rounded-xl bg-popover border border-border shadow-md motion-safe:transition-opacity motion-safe:duration-150 ${
+          className={`absolute top-2 right-2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-xl bg-popover/95 border border-border shadow-md motion-safe:transition-opacity motion-safe:duration-150 pointer-events-auto ${
             isSelected || isHovered
-              ? "opacity-100 pointer-events-auto"
-              : "opacity-0 pointer-events-none"
+              ? "opacity-100"
+              : "opacity-85 sm:opacity-70 focus-within:opacity-100 hover:opacity-100"
           }`}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div
+          <button
+            type="button"
             onPointerDown={(e) => onDragStart?.(widget.id, e)}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-primary hover:bg-secondary cursor-grab active:cursor-grabbing transition-colors"
-            title="Drag to reposition widget"
+            onKeyDown={handleMoveKeyDown}
+            aria-label={`Move ${widget.id} widget (use arrow keys)`}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-primary hover:bg-secondary cursor-grab active:cursor-grabbing touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+            title="Drag or use arrow keys to reposition widget"
           >
             <GripVertical size={13} className="shrink-0" />
             <span className="text-[10px] font-bold uppercase tracking-wider select-none">
               Drag
             </span>
-          </div>
+          </button>
 
           <div className="w-px h-3 bg-border/50 mx-0.5" />
 
           <button
             type="button"
+            aria-label={`Hide ${widget.id} widget`}
             onClick={(e) => {
               e.stopPropagation();
               onHide?.(widget.id);
             }}
-            className="p-1 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors cursor-pointer"
             title="Hide widget from canvas"
           >
             <X size={13} />
@@ -116,19 +162,26 @@ export const WorkspaceWidget = React.memo(function WorkspaceWidget({
         {children}
       </div>
 
-      {/* Resize corner in edit mode */}
-      {isEditMode && (isSelected || isHovered) && (
-        <div
+      {/* Resize corner in edit mode — enlarged touch hit area + keyboard support */}
+      {isEditMode && (
+        <button
+          type="button"
+          aria-label={`Resize ${widget.id} widget (use arrow keys)`}
           onPointerDown={(e) => onResizeStart?.(widget.id, e)}
-          className="absolute bottom-1.5 right-1.5 w-5 h-5 cursor-se-resize flex items-center justify-center text-primary/70 hover:text-primary z-40 select-none p-1 transition-transform hover:scale-110"
-          title="Drag to resize widget"
+          onKeyDown={handleResizeKeyDown}
+          className={`absolute bottom-0.5 right-0.5 w-8 h-8 cursor-se-resize touch-none flex items-end justify-end p-2 text-primary/70 hover:text-primary z-40 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-br-xl motion-safe:transition-opacity ${
+            isSelected || isHovered
+              ? "opacity-100"
+              : "opacity-80 sm:opacity-60 focus-visible:opacity-100 hover:opacity-100"
+          }`}
+          title="Drag or use arrow keys to resize widget"
         >
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
+          <svg width="11" height="11" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
             <circle cx="8" cy="8" r="1.2" />
             <circle cx="4" cy="8" r="1.2" />
             <circle cx="8" cy="4" r="1.2" />
           </svg>
-        </div>
+        </button>
       )}
     </div>
   );

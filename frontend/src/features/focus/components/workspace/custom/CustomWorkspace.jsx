@@ -8,7 +8,17 @@ import {
   snapToGrid,
   findNearestFreePosition,
   constrainResize,
+  fitLayoutToContainer,
 } from "./layoutEngine.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { FocusTaskCard } from "../../task/FocusTaskCard.jsx";
 import { FocusTimerDisplay } from "../FocusTimerDisplay.jsx";
 import { FocusControls } from "../FocusControls.jsx";
@@ -99,27 +109,46 @@ export const CustomWorkspace = ({
   handleReset,
   selectedDuration,
   setSelectedDuration,
+  portalContainer,
 }) => {
   const containerRef = useRef(null);
   const [containerWidth, setContainerWidth] = useState(1200);
   const [isEditMode, setIsEditMode] = useState(false);
   const [selectedWidgetId, setSelectedWidgetId] = useState(null);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [layoutSaveStatus, setLayoutSaveStatus] = useState("idle");
 
   // Transient drag & resize previews separated from committed layout state
   const [dragPreview, setDragPreview] = useState(null);
   const [resizePreview, setResizePreview] = useState(null);
 
-  const [isMobile, setIsMobile] = useState(
-    typeof window !== "undefined" ? window.innerWidth < 768 : false
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== "undefined" && typeof window.innerWidth === "number"
+      ? window.innerWidth
+      : 1280
   );
+
+  const isMobile = viewportWidth < 768;
+  const isTablet = !isMobile && (viewportWidth < 1024 || containerWidth < 1024);
+  const isFreeform = !isMobile && !isTablet;
 
   useEffect(() => {
     const handleResize = () => {
-      setIsMobile(window.innerWidth < 768);
+      if (typeof window?.innerWidth === "number") {
+        setViewportWidth(window.innerWidth);
+      }
     };
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
+
+  useEffect(() => {
+    if (!isFreeform && isEditMode) {
+      activeInteractionCleanupRef.current?.({ cancel: true });
+      setIsEditMode(false);
+      setSelectedWidgetId(null);
+    }
+  }, [isFreeform, isEditMode]);
 
   // Measure container dimensions
   useEffect(() => {
@@ -172,7 +201,7 @@ export const CustomWorkspace = ({
 
   // Pure storage write helper (never invoked inside a React state updater)
   const persistLayoutNow = useCallback(
-    (newLayout) => {
+    (newLayout, { announceSaved = false } = {}) => {
       if (debounceTimerRef.current !== null) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -180,8 +209,15 @@ export const CustomWorkspace = ({
       pendingSaveLayoutRef.current = null;
       try {
         localStorage.setItem(storageKey, JSON.stringify(newLayout));
+        if (announceSaved) {
+          setLayoutSaveStatus("saved");
+        }
+        return true;
       } catch (err) {
         console.error("Failed to save custom layout:", err);
+        setLayoutSaveStatus("error");
+        toast.error("Could not save workspace layout locally.");
+        return false;
       }
     },
     [storageKey]
@@ -202,6 +238,8 @@ export const CustomWorkspace = ({
           localStorage.setItem(storageKey, JSON.stringify(toSave));
         } catch (err) {
           console.error("Failed to save custom layout:", err);
+          setLayoutSaveStatus("error");
+          toast.error("Could not save workspace layout locally.");
         }
       }, 250);
     },
@@ -299,16 +337,78 @@ export const CustomWorkspace = ({
     [persistLayoutNow]
   );
 
-  // Reset to default layout
+  // Fit layout non-destructively when container width is narrower than saved wide coords
+  const effectiveLayout = useMemo(
+    () =>
+      isFreeform
+        ? fitLayoutToContainer(layout, containerWidth, WIDGET_METADATA)
+        : layout,
+    [isFreeform, layout, containerWidth]
+  );
+  const effectiveLayoutRef = useRef(effectiveLayout);
+  effectiveLayoutRef.current = effectiveLayout;
+
+  // Reset to default layout (opens fullscreen-safe confirmation modal)
   const handleResetLayout = useCallback(() => {
-    if (window.confirm("Reset custom workspace back to default layout?")) {
-      activeInteractionCleanupRef.current?.({ cancel: true });
-      layoutRef.current = DEFAULT_CUSTOM_LAYOUT;
-      setLayout(DEFAULT_CUSTOM_LAYOUT);
-      persistLayoutNow(DEFAULT_CUSTOM_LAYOUT);
-      toast.success("Workspace reset to default layout");
-    }
+    setShowResetConfirm(true);
+  }, []);
+
+  const confirmResetLayout = useCallback(() => {
+    activeInteractionCleanupRef.current?.({ cancel: true });
+    layoutRef.current = DEFAULT_CUSTOM_LAYOUT;
+    setLayout(DEFAULT_CUSTOM_LAYOUT);
+    persistLayoutNow(DEFAULT_CUSTOM_LAYOUT, { announceSaved: true });
+    setShowResetConfirm(false);
+    toast.success("Workspace reset to default layout");
   }, [persistLayoutNow]);
+
+  const handleKeyboardAdjustWidget = useCallback(
+    (widgetId, { type, dx = 0, dy = 0, dw = 0, dh = 0 }) => {
+      if (!isEditMode || !isFreeform) return;
+      const baseLayout = effectiveLayoutRef.current;
+      const targetWidget = baseLayout.find((w) => w.id === widgetId);
+      if (!targetWidget) return;
+
+      const otherVisible = baseLayout.filter((w) => w.visible && w.id !== widgetId);
+      const widthLimit = containerWidthRef.current;
+      const meta = WIDGET_METADATA[widgetId] || {};
+      let updated;
+
+      if (type === "move") {
+        const nextPos = findNearestFreePosition({
+          targetX: Math.max(SNAP_GRID, targetWidget.x + dx),
+          targetY: Math.max(SNAP_GRID, targetWidget.y + dy),
+          width: targetWidget.width,
+          height: targetWidget.height,
+          otherWidgets: otherVisible,
+          containerWidth: widthLimit,
+        });
+        updated = baseLayout.map((w) =>
+          w.id === widgetId ? { ...w, x: nextPos.x, y: nextPos.y } : w
+        );
+      } else {
+        const constrained = constrainResize({
+          targetWidget,
+          intendedWidth: targetWidget.width + dw,
+          intendedHeight: targetWidget.height + dh,
+          otherWidgets: otherVisible,
+          containerWidth: widthLimit,
+          minWidth: meta.minWidth || 280,
+          minHeight: meta.minHeight || 120,
+        });
+        updated = baseLayout.map((w) =>
+          w.id === widgetId
+            ? { ...w, width: constrained.width, height: constrained.height }
+            : w
+        );
+      }
+
+      layoutRef.current = updated;
+      setLayout(updated);
+      scheduleDebouncedSave(updated);
+    },
+    [isEditMode, isFreeform, scheduleDebouncedSave]
+  );
 
   const handleSelectWidget = useCallback(
     (widgetId) => {
@@ -327,7 +427,7 @@ export const CustomWorkspace = ({
 
       activeInteractionCleanupRef.current?.({ cancel: true });
 
-      const currentLayout = layoutRef.current;
+      const currentLayout = effectiveLayoutRef.current;
       const targetWidget = currentLayout.find((w) => w.id === widgetId);
       if (!targetWidget) return;
 
@@ -506,8 +606,8 @@ export const CustomWorkspace = ({
 
       activeInteractionCleanupRef.current?.({ cancel: true });
 
-      const currentLayout = layoutRef.current;
-      const targetWidget = currentLayout.find((w) => w.id === widgetId);
+      const currentResizeLayout = effectiveLayoutRef.current;
+      const targetWidget = currentResizeLayout.find((w) => w.id === widgetId);
       if (!targetWidget) return;
 
       setSelectedWidgetId(widgetId);
@@ -520,7 +620,7 @@ export const CustomWorkspace = ({
       const minW = meta.minWidth || 280;
       const minH = meta.minHeight || 120;
       const widthLimit = containerWidthRef.current;
-      const otherVisible = currentLayout.filter((w) => w.visible && w.id !== widgetId);
+      const otherVisible = currentResizeLayout.filter((w) => w.visible && w.id !== widgetId);
 
       let latestPointerX = startPointerX;
       let latestPointerY = startPointerY;
@@ -651,13 +751,13 @@ export const CustomWorkspace = ({
 
   // Dynamic canvas height to ensure all widgets have full breathing room
   const canvasHeight = useMemo(() => {
-    const visibleWidgets = layout.filter((w) => w.visible);
-    if (visibleWidgets.length === 0) return 600;
+    const visible = effectiveLayout.filter((w) => w.visible);
+    if (visible.length === 0) return 600;
     const maxY = Math.max(
-      ...visibleWidgets.map((w) => (w.y || 0) + (w.height || 200))
+      ...visible.map((w) => (w.y || 0) + (w.height || 200))
     );
     return Math.max(880, maxY + 80);
-  }, [layout]);
+  }, [effectiveLayout]);
 
   const {
     phase,
@@ -876,15 +976,19 @@ export const CustomWorkspace = ({
   };
 
   const visibleWidgets = useMemo(
-    () => layout.filter((w) => w.visible),
-    [layout]
+    () => effectiveLayout.filter((w) => w.visible),
+    [effectiveLayout]
   );
 
   const visibleIdsKey = visibleWidgets.map((w) => w.id).join("|");
   const handleSaveManual = useCallback(
-    () => persistLayoutNow(layoutRef.current),
+    () => persistLayoutNow(layoutRef.current, { announceSaved: true }),
     [persistLayoutNow]
   );
+  const handleSetEditMode = useCallback((nextVal) => {
+    setLayoutSaveStatus("idle");
+    setIsEditMode(nextVal);
+  }, []);
 
   const widgetContentById = useMemo(
     () => ({
@@ -919,20 +1023,29 @@ export const CustomWorkspace = ({
   );
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-2 sm:px-6 py-4 flex flex-col animate-in fade-in duration-300">
+    <div className="w-full max-w-7xl mx-auto px-2 sm:px-6 py-4 flex flex-col motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
       {/* Workspace Toolbar */}
       <WorkspaceToolbar
         isEditMode={isEditMode}
-        setIsEditMode={setIsEditMode}
+        setIsEditMode={handleSetEditMode}
+        isFreeform={isFreeform}
+        saveStatus={layoutSaveStatus}
         layout={layout}
         onToggleWidget={handleToggleWidget}
         onResetLayout={handleResetLayout}
         onSaveLayout={handleSaveManual}
       />
 
-      {/* Mobile stacked layout */}
-      {isMobile ? (
-        <div className="flex flex-col gap-3 w-full">
+      {/* Mobile stacked / Tablet 2-col responsive grid layout */}
+      {!isFreeform ? (
+        <div
+          ref={containerRef}
+          className={
+            isMobile
+              ? "flex flex-col gap-3 w-full"
+              : "grid grid-cols-1 md:grid-cols-2 gap-3 w-full"
+          }
+        >
           {visibleWidgets.map((widget) => (
             <WorkspaceWidget
               key={widget.id}
@@ -940,10 +1053,12 @@ export const CustomWorkspace = ({
               isEditMode={false}
               isSelected={false}
               isDragging={false}
-              isMobile={true}
+              isMobile={isMobile}
+              isStackedGrid={!isMobile}
               onSelect={NOOP}
               onDragStart={NOOP}
               onResizeStart={NOOP}
+              onKeyboardAdjust={NOOP}
               onHide={handleToggleWidget}
             >
               {widgetContentById[widget.id]}
@@ -1010,9 +1125,11 @@ export const CustomWorkspace = ({
                 dragOffset={isDragging ? dragPreview.offset : null}
                 resizePreview={isResizing ? resizePreview.size : null}
                 isMobile={false}
+                isStackedGrid={false}
                 onSelect={handleSelectWidget}
                 onDragStart={handleDragStart}
                 onResizeStart={handleResizeStart}
+                onKeyboardAdjust={handleKeyboardAdjustWidget}
                 onHide={handleToggleWidget}
               >
                 {widgetContentById[widget.id]}
@@ -1021,6 +1138,29 @@ export const CustomWorkspace = ({
           })}
         </div>
       )}
+
+      <Dialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
+        <DialogContent container={portalContainer} className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Reset workspace layout?</DialogTitle>
+            <DialogDescription>
+              Restore default widget sizes, visibility, and positions for Custom mode.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowResetConfirm(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" onClick={confirmResetLayout}>
+              Reset Layout
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

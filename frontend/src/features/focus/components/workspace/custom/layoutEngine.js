@@ -180,3 +180,75 @@ export function constrainResize({
 
   return { width: boundedW, height: boundedH };
 }
+
+/**
+ * Compute a non-mutating display layout that fits inside constrained desktop/tablet
+ * canvas widths (`containerWidth`) without overwriting the user's saved wide-canvas coords.
+ * Returns the original `layout` reference unchanged when every visible widget already fits.
+ */
+export function fitLayoutToContainer(
+  layout,
+  containerWidth,
+  widgetMeta = {},
+  { grid = SNAP_GRID, gap = WIDGET_GAP } = {}
+) {
+  if (!Array.isArray(layout) || layout.length === 0) return layout;
+  if (typeof containerWidth !== "number" || containerWidth <= grid * 2) return layout;
+
+  const rightBound = containerWidth - grid;
+  const visible = layout.filter((w) => w?.visible);
+  if (visible.length === 0) return layout;
+
+  let maxRight = 0;
+  let needsFit = false;
+  for (let i = 0; i < visible.length; i++) {
+    const w = visible[i];
+    const r = (w.x || 0) + (w.width || 0);
+    if (r > maxRight) maxRight = r;
+    if ((w.x || 0) < grid || r > rightBound) {
+      needsFit = true;
+    }
+  }
+
+  if (!needsFit) return layout;
+
+  const availableSpan = Math.max(240, rightBound - grid);
+  const originalSpan = Math.max(1, maxRight - grid);
+  const scale = Math.min(1, availableSpan / originalSpan);
+
+  const placed = [];
+  return layout.map((widget) => {
+    if (!widget.visible) return widget;
+
+    const meta = widgetMeta[widget.id] || {};
+    const minW = Math.min(meta.minWidth || 240, availableSpan);
+    const scaledWidth = Math.max(minW, Math.round(widget.width * scale));
+    const width = Math.min(availableSpan, scaledWidth);
+    let x = grid + Math.round(Math.max(0, (widget.x || grid) - grid) * scale);
+    if (x + width > rightBound) {
+      x = Math.max(grid, rightBound - width);
+    }
+
+    let y = Math.max(grid, widget.y || grid);
+    const candidate = { x, y, width, height: widget.height };
+
+    if (placed.some((other) => rectsOverlap(candidate, other, gap))) {
+      const resolved = findNearestFreePosition({
+        targetX: x,
+        targetY: y,
+        width,
+        height: widget.height,
+        otherWidgets: placed,
+        containerWidth,
+        grid,
+        gap,
+      });
+      x = resolved.x;
+      y = resolved.y;
+    }
+
+    const fitted = { ...widget, x, y, width };
+    placed.push(fitted);
+    return fitted;
+  });
+}

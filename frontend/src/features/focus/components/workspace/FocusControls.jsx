@@ -8,6 +8,7 @@ import {
   Loader2,
   Coffee,
 } from "lucide-react";
+import { PHASES } from "../../runtime/constants.js";
 
 const PAUSE_REASONS = [
   { id: "Meeting", icon: "👥" },
@@ -36,10 +37,19 @@ export const FocusControls = ({
   onReset,
   onSkipBreak,
   onSelectPauseReason,
+  isZenMode = false,
 }) => {
   const [isCustomOpen, setIsCustomOpen] = useState(false);
   const [customReason, setCustomReason] = useState("");
   const isBreak = currentSegment?.type === "break";
+  const canSkipBreak = Boolean(
+    isBreak &&
+      !isCompleting &&
+      !currentSegment?.completedAt &&
+      (phase
+        ? phase === PHASES.READY || phase === PHASES.RUNNING || phase === PHASES.PAUSED
+        : true)
+  );
   const isBreakReady = isBreak && !isRunning && !isPaused && !isCompleting;
 
   useEffect(() => {
@@ -72,8 +82,8 @@ export const FocusControls = ({
   };
 
   return (
-    <div className="flex flex-col items-center justify-center gap-4 mt-6 select-none w-full max-w-md mx-auto">
-      <div className="flex items-center gap-3 p-1.5 rounded-full bg-card border border-border/80 shadow-md">
+    <div className="flex flex-col items-center justify-center gap-3 sm:gap-4 mt-3 sm:mt-6 select-none w-full max-w-md mx-auto">
+      <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 p-1.5 rounded-3xl sm:rounded-full bg-card border border-border/80 shadow-md max-w-full">
         {isCompleting ? (
           <div className="flex items-center gap-2.5 px-8 py-3 rounded-full bg-primary/80 text-primary-foreground font-bold text-sm shadow-sm cursor-wait">
             <Loader2 size={18} className="motion-safe:animate-spin" />
@@ -83,7 +93,7 @@ export const FocusControls = ({
           <button
             type="button"
             onClick={onPause}
-            className="flex items-center gap-2.5 px-9 py-3.5 rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:opacity-95 motion-safe:active:scale-95 motion-safe:transition-all"
+            className="flex items-center gap-2.5 px-7 sm:px-9 py-3 min-h-[44px] rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:opacity-95 motion-safe:active:scale-95 motion-safe:transition-all cursor-pointer"
           >
             <Pause size={18} fill="currentColor" />
             <span>Pause</span>
@@ -121,12 +131,14 @@ export const FocusControls = ({
           </button>
         )}
 
-        {isBreak && (
+        {canSkipBreak && (
           <button
             type="button"
             onClick={onSkipBreak}
-            className="flex items-center justify-center w-11 h-11 rounded-full bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground transition-all active:scale-95"
+            disabled={!canSkipBreak}
+            className="flex items-center justify-center w-11 h-11 rounded-full bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
             title="Skip Break"
+            aria-label="Skip Break"
           >
             <SkipForward size={17} />
           </button>
@@ -224,19 +236,27 @@ export const FocusControls = ({
       )}
 
       {/* Keyboard shortcuts reminder */}
-      <div className="text-[11px] text-muted-foreground/70 text-center tracking-wide mt-2">
-        <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
-          Space
-        </kbd>{" "}
-        Start/Pause •{" "}
-        <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
-          R
-        </kbd>{" "}
-        Reset •{" "}
-        <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
-          Z
-        </kbd>{" "}
-        Zen
+      <div className="text-[11px] text-muted-foreground/70 text-center tracking-wide mt-1 sm:mt-2 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+        <span>
+          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
+            Space
+          </kbd>{" "}
+          Start/Pause
+        </span>
+        <span aria-hidden="true">•</span>
+        <span>
+          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
+            R
+          </kbd>{" "}
+          Reset
+        </span>
+        <span aria-hidden="true">•</span>
+        <span>
+          <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
+            Z
+          </kbd>{" "}
+          {isZenMode ? "Exit Zen" : "Zen"}
+        </span>
       </div>
     </div>
   );

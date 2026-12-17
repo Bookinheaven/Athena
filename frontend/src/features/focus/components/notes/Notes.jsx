@@ -869,56 +869,66 @@ export const Notes = ({
                     return (
                       <div
                         key={note.id}
-                        onClick={() => setEditingId(note.id)}
-                        className={`group p-3 rounded-xl border text-left cursor-pointer transition-all duration-200 relative ${isSelected
+                        className={`group p-3 rounded-xl border text-left motion-safe:transition-all motion-safe:duration-200 relative ${isSelected
                             ? "bg-primary/10 border-primary/30 shadow-xs"
                             : "bg-card border-border/60 hover:border-border hover:bg-secondary/40"
                           }`}
                       >
-                        <div className="flex justify-between items-start mb-1.5">
-                          <span className="text-xs font-bold truncate block flex-1 text-foreground group-hover:text-primary transition-colors">
-                            {note.title?.trim() || "Untitled Note"}
-                          </span>
+                        <div className="flex justify-between items-start gap-2 mb-1.5">
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDelete(note.id);
-                            }}
-                            className="opacity-0 group-hover:opacity-100 p-1 hover:text-destructive text-muted-foreground rounded transition-opacity"
+                            onClick={() => setEditingId(note.id)}
+                            className="flex-1 min-w-0 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+                          >
+                            <span className="text-xs font-bold truncate block text-foreground group-hover:text-primary transition-colors">
+                              {note.title?.trim() || "Untitled Note"}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(note.id)}
+                            aria-label={`Delete note ${note.title?.trim() || "Untitled Note"}`}
+                            className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100 p-1 hover:text-destructive text-muted-foreground rounded motion-safe:transition-opacity cursor-pointer shrink-0"
                             title="Delete note"
                           >
                             <Trash2 size={12} />
                           </button>
                         </div>
 
-                        <div className="text-[11px] text-muted-foreground line-clamp-2 opacity-80 mb-2 leading-relaxed">
-                          {notePreview || "Empty note content..."}
-                        </div>
-
-                        <div className="flex items-center justify-between text-[10px] text-muted-foreground opacity-70">
-                          <div className="flex items-center gap-2">
-                            {dateStr && (
-                              <div className="flex items-center gap-1">
-                                <Clock size={10} />
-                                <span>{dateStr}</span>
-                              </div>
-                            )}
-                            {selectedTaskId === "all" && (
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-medium truncate max-w-[120px] ${linkedTask
-                                    ? "bg-primary/10 text-primary"
-                                    : "bg-muted text-muted-foreground"
-                                  }`}
-                              >
-                                {linkedTask ? linkedTask.title : "General"}
-                              </span>
-                            )}
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(note.id)}
+                          aria-label={`Open note ${note.title?.trim() || "Untitled Note"}`}
+                          className="w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md block"
+                        >
+                          <div className="text-[11px] text-muted-foreground line-clamp-2 opacity-80 mb-2 leading-relaxed">
+                            {notePreview || "Empty note content..."}
                           </div>
-                          <span className="text-primary font-medium opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5">
-                            Edit note →
-                          </span>
-                        </div>
+
+                          <div className="flex items-center justify-between text-[10px] text-muted-foreground opacity-70">
+                            <div className="flex items-center gap-2">
+                              {dateStr && (
+                                <div className="flex items-center gap-1">
+                                  <Clock size={10} />
+                                  <span>{dateStr}</span>
+                                </div>
+                              )}
+                              {selectedTaskId === "all" && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium truncate max-w-[120px] ${linkedTask
+                                      ? "bg-primary/10 text-primary"
+                                      : "bg-muted text-muted-foreground"
+                                    }`}
+                                >
+                                  {linkedTask ? linkedTask.title : "General"}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-primary font-medium opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center gap-0.5">
+                              Edit note →
+                            </span>
+                          </div>
+                        </button>
                       </div>
                     );
                   })}

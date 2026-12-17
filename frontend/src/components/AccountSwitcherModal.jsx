@@ -1,13 +1,16 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@contexts/AuthContext";
 import { useMultiAccount } from "@contexts/MultiAccountContext";
 import LoadingSpinner from "@/components/LoadingSpinner/LoadingSpinner";
+import { useFullscreenElement } from "@/hooks/useFullscreenElement";
 
 const AccountSwitcherModal = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const fullscreenEl = useFullscreenElement();
   const { savedAccounts, persistentStorageAvailable, switchAccount, removeAccount, switching } =
     useMultiAccount();
 
@@ -46,7 +49,7 @@ const AccountSwitcherModal = ({ isOpen, onClose }) => {
     });
   };
 
-  return (
+  const modalNode = (
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs select-none">
@@ -176,6 +179,8 @@ const AccountSwitcherModal = ({ isOpen, onClose }) => {
       )}
     </AnimatePresence>
   );
+
+  return fullscreenEl ? createPortal(modalNode, fullscreenEl) : modalNode;
 };
 
 export default AccountSwitcherModal;

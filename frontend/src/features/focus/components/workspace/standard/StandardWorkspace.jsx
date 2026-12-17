@@ -68,7 +68,7 @@ export const StandardWorkspace = ({
   };
 
   return (
-    <div className="w-full flex flex-col items-center max-w-3xl mx-auto px-4 py-4 animate-in fade-in duration-300">
+    <div className="w-full flex flex-col items-center max-w-3xl mx-auto px-3 sm:px-4 py-2 sm:py-4 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
       <FocusTaskCard
         taskTitle={activeTaskTitle}
         setTaskTitle={handleUpdateTitle}

@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@contexts/AuthContext";
+import { useFullscreenElement } from "@/hooks/useFullscreenElement";
 import {
   Search,
   LayoutDashboard,
@@ -43,6 +45,7 @@ const CommandPalette = ({
 }) => {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const fullscreenEl = useFullscreenElement();
   const [search, setSearch] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef(null);
@@ -239,7 +242,7 @@ const CommandPalette = ({
 
   let itemCounter = -1;
 
-  return (
+  const modalNode = (
     <AnimatePresence>
       <div
         className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] p-4 bg-black/60 backdrop-blur-md select-none transition-opacity"
@@ -394,6 +397,8 @@ const CommandPalette = ({
       </div>
     </AnimatePresence>
   );
+
+  return fullscreenEl ? createPortal(modalNode, fullscreenEl) : modalNode;
 };
 
 export default CommandPalette;

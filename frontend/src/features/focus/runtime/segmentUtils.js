@@ -1,7 +1,121 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// Segment Utilities
-// Pure functions — no React, no side effects, no imports from this project.
-// ─────────────────────────────────────────────────────────────────────────────
+function parseValidMs(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function clampSeconds(seconds, totalDuration) {
+  const num = Number(seconds);
+  if (!Number.isFinite(num)) return 0;
+  const nonNegative = Math.max(0, Math.floor(num));
+  const cap = Number(totalDuration);
+  if (Number.isFinite(cap) && cap > 0) {
+    return Math.min(nonNegative, Math.floor(cap));
+  }
+  return nonNegative;
+}
+
+/**
+ * Find the most recent open pause event (no endTime yet).
+ * Returns null if all pause events are closed, or an object describing validity.
+ */
+export function findOpenPauseEvent(pauseEvents) {
+  if (!Array.isArray(pauseEvents) || pauseEvents.length === 0) return null;
+  for (let i = pauseEvents.length - 1; i >= 0; i -= 1) {
+    const pe = pauseEvents[i];
+    if (pe && (pe.endTime === null || pe.endTime === undefined || pe.endTime === '')) {
+      return {
+        index: i,
+        event: pe,
+        startMs: parseValidMs(pe.startTime),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Sum merged closed pause intervals overlapping [windowStartMs, windowEndMs].
+ * Optionally merges recovery-induced closed gap intervals `[startMs, endMs]`
+ * (tracked separately from user pauseEvents so recovery never inflates pauseCount).
+ * Returns { pausedMs, valid } where valid=false indicates malformed pause data
+ * that cannot be trusted for wall-clock subtraction.
+ */
+function computeMergedPauseMs(pauseEvents, windowStartMs, windowEndMs, recoveryClosedGaps = []) {
+  const hasPauseEvents = Array.isArray(pauseEvents) && pauseEvents.length > 0;
+  const hasRecoveryGaps = Array.isArray(recoveryClosedGaps) && recoveryClosedGaps.length > 0;
+  if (!hasPauseEvents && !hasRecoveryGaps) {
+    return { pausedMs: 0, valid: true };
+  }
+
+  const intervals = [];
+  if (hasPauseEvents) {
+    for (const pe of pauseEvents) {
+      if (!pe) continue;
+      const isOpen = pe.endTime === null || pe.endTime === undefined || pe.endTime === '';
+      if (isOpen) continue;
+
+      const pStartMs = parseValidMs(pe.startTime);
+      let pEndMs = parseValidMs(pe.endTime);
+
+      if (pStartMs === null) {
+        return { pausedMs: 0, valid: false };
+      }
+      if (pEndMs === null || pEndMs < pStartMs) {
+        const durSec = Number(pe.duration);
+        if (Number.isFinite(durSec) && durSec >= 0) {
+          pEndMs = pStartMs + Math.floor(durSec) * 1000;
+        } else {
+          return { pausedMs: 0, valid: false };
+        }
+      }
+
+      const clampedStart = Math.max(windowStartMs, pStartMs);
+      const clampedEnd = Math.min(windowEndMs, pEndMs);
+      if (clampedEnd > clampedStart) {
+        intervals.push([clampedStart, clampedEnd]);
+      }
+    }
+  }
+
+  if (hasRecoveryGaps) {
+    for (const gap of recoveryClosedGaps) {
+      if (!Array.isArray(gap) || gap.length < 2) continue;
+      const gStartMs = parseValidMs(gap[0]);
+      const gEndMs = parseValidMs(gap[1]);
+      if (gStartMs === null || gEndMs === null || gEndMs <= gStartMs) continue;
+      const clampedStart = Math.max(windowStartMs, gStartMs);
+      const clampedEnd = Math.min(windowEndMs, gEndMs);
+      if (clampedEnd > clampedStart) {
+        intervals.push([clampedStart, clampedEnd]);
+      }
+    }
+  }
+
+  if (intervals.length === 0) {
+    return { pausedMs: 0, valid: true };
+  }
+
+  intervals.sort((a, b) => a[0] - b[0]);
+  let pausedMs = 0;
+  let [curStart, curEnd] = intervals[0];
+  for (let i = 1; i < intervals.length; i += 1) {
+    const [nextStart, nextEnd] = intervals[i];
+    if (nextStart <= curEnd) {
+      curEnd = Math.max(curEnd, nextEnd);
+    } else {
+      pausedMs += curEnd - curStart;
+      curStart = nextStart;
+      curEnd = nextEnd;
+    }
+  }
+  pausedMs += curEnd - curStart;
+
+  return { pausedMs, valid: true };
+}
 
 /**
  * Build the initial segment array for a new session.
@@ -59,74 +173,142 @@ export function createSegment(type, totalDuration) {
 }
 
 /**
- * Normalise segments coming from the backend.
+ * Compute authoritative elapsed seconds for a segment from persisted timestamps.
  *
- * The backend stores segments in the old format (startedAt cleared on pause,
- * no elapsedAtPause field).  This function maps them to the new canonical
- * shape so that recovery works correctly.
+ * Assumptions & Formula:
+ * - `segment.startedAt` is recorded once when the segment first starts and is never cleared.
+ * - `pauseEvents` contains closed `{ startTime, endTime }` intervals and at most one
+ *   open `{ startTime, endTime: null }` pause if the session is currently paused.
+ * - Completed segments return their recorded elapsed duration when available (preserving
+ *   skipped breaks and any partial completed segment durations), falling back to `totalDuration`
+ *   only when a completed focus segment lacks a recorded positive duration.
+ * - Running incomplete segments:
+ *     elapsed = floor((nowMs - startMs - sumMergedClosedPausesMs) / 1000),
+ *     floored by stored checkpoint duration and capped at `totalDuration`.
+ * - Paused incomplete segments (open user pause or open recovery-induced pause):
+ *     active window ends at the pause freeze timestamp so waiting time is never counted.
+ * - Missing, non-finite, or future-skewed timestamps fall back safely to clamped stored duration.
  *
- * Elapsed is recovered from:
- *   1. completedAt → totalDuration (segment is done)
- *   2. startedAt present → wall-clock delta + duration
- *   3. duration only → use it as elapsedAtPause
- *
- * @param {object[]} rawSegments – segments array from backend
- * @returns {Segment[]}
+ * @param {Segment}  segment
+ * @param {number}   [nowMs]         – override for testing; defaults to Date.now()
+ * @param {object[]} [pauseEvents]   – session pause history
+ * @param {object}   [recoveryPause] – optional { frozenAtMs, closedGaps } for recovery waits
+ * @returns {number} elapsed seconds (capped at totalDuration)
  */
-export function normaliseSegments(rawSegments) {
-  return (rawSegments || []).map((seg) => {
-    let elapsedAtPause = seg.elapsedAtPause ?? seg.duration ?? 0;
+export function recoverElapsed(segment, nowMs = Date.now(), pauseEvents = [], recoveryPause = null) {
+  if (!segment) return 0;
 
-    // If the segment was running when the server snapshot was taken
-    // (startedAt is set but not cleared — old format may have cleared it;
-    // in that case fall back to stored duration)
-    if (seg.completedAt) {
-      elapsedAtPause = seg.totalDuration ?? seg.duration ?? 0;
+  const totalDuration = clampSeconds(segment.totalDuration ?? 0);
+  const storedElapsed = clampSeconds(
+    segment.elapsedAtPause ?? segment.duration ?? 0,
+    totalDuration
+  );
+
+  // Completed segment: preserve actual recorded duration when present
+  if (segment.completedAt) {
+    if (segment.elapsedAtPause !== undefined) {
+      return storedElapsed;
     }
+    if (segment.duration !== undefined && (segment.type === 'break' || Number(segment.duration) > 0)) {
+      return storedElapsed;
+    }
+    return totalDuration > 0 ? totalDuration : storedElapsed;
+  }
 
-    return {
-      type:           seg.type          || 'focus',
-      totalDuration:  seg.totalDuration || 0,
-      startedAt:      seg.startedAt     || null,
-      completedAt:    seg.completedAt   || null,
-      elapsedAtPause,
-      duration:       elapsedAtPause,
-    };
-  });
+  const safeNowMs = parseValidMs(nowMs) ?? Date.now();
+  const startMs = parseValidMs(segment.startedAt);
+  if (startMs === null || startMs > safeNowMs) {
+    return storedElapsed;
+  }
+
+  const openPause = findOpenPauseEvent(pauseEvents);
+  let effectiveEndMs = safeNowMs;
+
+  if (openPause) {
+    // Open pause without a valid start timestamp or predating this segment: do not extrapolate
+    if (
+      openPause.startMs === null ||
+      openPause.startMs > safeNowMs ||
+      openPause.startMs < startMs
+    ) {
+      return storedElapsed;
+    }
+    effectiveEndMs = Math.min(effectiveEndMs, openPause.startMs);
+  }
+
+  // Apply recovery-induced pause freeze (repeated reloads while paused after recovery)
+  const recoveryFreezeMs = parseValidMs(recoveryPause?.frozenAtMs);
+  if (recoveryFreezeMs !== null && recoveryFreezeMs >= startMs && recoveryFreezeMs <= safeNowMs) {
+    effectiveEndMs = Math.min(effectiveEndMs, recoveryFreezeMs);
+  }
+
+  const { pausedMs, valid } = computeMergedPauseMs(
+    pauseEvents,
+    startMs,
+    effectiveEndMs,
+    recoveryPause?.closedGaps
+  );
+  if (!valid) {
+    return storedElapsed;
+  }
+
+  const activeMs = Math.max(0, effectiveEndMs - startMs - pausedMs);
+  const recoveredFromClock = Math.floor(activeMs / 1000);
+
+  return clampSeconds(Math.max(storedElapsed, recoveredFromClock), totalDuration);
 }
 
 /**
- * Compute how many seconds have elapsed for a segment right now.
+ * Normalise segments coming from the backend and recover elapsed progress for
+ * running/paused incomplete segments from `startedAt` + `pauseEvents` + `recoveryPause`.
  *
- * This is the authoritative wall-clock calculation used during recovery.
- * The result should NOT be stored in React state on every tick — it is
- * computed on demand for display and for snapshot payloads.
- *
- * @param {Segment} segment
- * @param {number}  [nowMs]   – override for testing; defaults to Date.now()
- * @returns {number} elapsed seconds (capped at totalDuration)
+ * @param {object[]} rawSegments     – segments array from backend
+ * @param {object[]} [pauseEvents]   – session pause events for pause-aware clock recovery
+ * @param {number}   [nowMs]         – wall-clock timestamp override for deterministic tests
+ * @param {object}   [recoveryPause] – optional { segmentIndex, frozenAtMs, closedGaps }
+ * @returns {Segment[]}
  */
-export function recoverElapsed(segment, nowMs = Date.now()) {
-  if (!segment) return 0;
+export function normaliseSegments(
+  rawSegments,
+  pauseEvents = [],
+  nowMs = Date.now(),
+  recoveryPause = null
+) {
+  const safeNowMs = parseValidMs(nowMs) ?? Date.now();
+  const list = Array.isArray(rawSegments) ? rawSegments : [];
+  const firstIncompleteIdx = list.findIndex((s) => !(parseValidMs(s?.completedAt) !== null));
 
-  // Segment is done
-  if (segment.completedAt) {
-    return segment.totalDuration;
-  }
+  return list.map((seg, idx) => {
+    const safeTotal = clampSeconds(seg?.totalDuration ?? 0);
+    const normalisedBase = {
+      ...(seg?.id !== undefined ? { id: seg.id } : {}),
+      ...(seg?.segmentIndex !== undefined ? { segmentIndex: seg.segmentIndex } : {}),
+      type:          seg?.type === 'break' ? 'break' : 'focus',
+      totalDuration: safeTotal,
+      startedAt:     parseValidMs(seg?.startedAt) !== null ? seg.startedAt : null,
+      completedAt:   parseValidMs(seg?.completedAt) !== null ? seg.completedAt : null,
+      ...(seg?.elapsedAtPause !== undefined ? { elapsedAtPause: seg.elapsedAtPause } : {}),
+      ...(seg?.duration !== undefined ? { duration: seg.duration } : {}),
+    };
 
-  const base = segment.elapsedAtPause ?? segment.duration ?? 0;
+    const matchesRecoverySeg =
+      recoveryPause &&
+      (recoveryPause.segmentIndex === undefined || recoveryPause.segmentIndex === idx) &&
+      idx === firstIncompleteIdx;
 
-  // Segment was running: startedAt is present and completedAt is absent.
-  // In the new model startedAt is never cleared after first start.
-  if (segment.startedAt) {
-    const startMs  = new Date(segment.startedAt).getTime();
-    const liveMs   = nowMs - startMs;
-    const liveSecs = Math.max(0, Math.floor(liveMs / 1000));
-    return Math.min(base + liveSecs, segment.totalDuration);
-  }
+    const elapsedAtPause = recoverElapsed(
+      normalisedBase,
+      safeNowMs,
+      pauseEvents,
+      matchesRecoverySeg ? recoveryPause : null
+    );
 
-  // Segment was paused before any start (edge case) — return base
-  return base;
+    return {
+      ...normalisedBase,
+      elapsedAtPause,
+      duration: elapsedAtPause,
+    };
+  });
 }
 
 /**

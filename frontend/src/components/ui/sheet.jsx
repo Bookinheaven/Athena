@@ -1,6 +1,7 @@
 import * as React from "react"
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
+import { useFullscreenElement } from "@/hooks/useFullscreenElement"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
@@ -27,10 +28,8 @@ function SheetPortal({
   container,
   ...props
 }) {
-  const resolvedContainer =
-    container ??
-    (typeof document !== "undefined" ? document.fullscreenElement : undefined) ??
-    undefined;
+  const fullscreenEl = useFullscreenElement();
+  const resolvedContainer = container ?? fullscreenEl ?? undefined;
   return <SheetPrimitive.Portal data-slot="sheet-portal" container={resolvedContainer} {...props} />
 }
 

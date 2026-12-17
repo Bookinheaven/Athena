@@ -1,5 +1,7 @@
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, LogOut, Trash2, HelpCircle, ShieldAlert } from "lucide-react";
+import { useFullscreenElement } from "@/hooks/useFullscreenElement";
 
 const TYPE_CONFIG = {
   danger: {
@@ -50,6 +52,7 @@ export const ConfirmModal = ({
   secondaryLabel = null,
   onSecondary = null,
 }) => {
+  const fullscreenEl = useFullscreenElement();
   const config = TYPE_CONFIG[type] || TYPE_CONFIG.danger;
   const Icon = config.icon;
   const btnLabel = confirmLabel || config.confirmLabel;
@@ -60,7 +63,7 @@ export const ConfirmModal = ({
     }
   };
 
-  return (
+  const modalNode = (
     <AnimatePresence>
       {isOpen && (
         <div
@@ -158,4 +161,6 @@ export const ConfirmModal = ({
       )}
     </AnimatePresence>
   );
+
+  return fullscreenEl ? createPortal(modalNode, fullscreenEl) : modalNode;
 };

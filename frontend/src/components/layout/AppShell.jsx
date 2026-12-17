@@ -1,15 +1,18 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { Outlet, useLocation } from "react-router-dom";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { MobileNav } from "./MobileNav";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useFullscreenElement } from "@/hooks/useFullscreenElement";
 
 import { Toaster } from "react-hot-toast";
 
 export const AppShell = ({ children }) => {
   const location = useLocation();
   const mainRef = React.useRef(null);
+  const fullscreenEl = useFullscreenElement();
 
   // Smoothly reset scroll on page change
   React.useEffect(() => {
@@ -18,17 +21,21 @@ export const AppShell = ({ children }) => {
     }
   }, [location.pathname]);
 
+  const toasterNode = (
+    <Toaster
+      position="bottom-right"
+      toastOptions={{
+        duration: 4000,
+        className: "border border-border bg-card text-card-foreground shadow-lg text-xs font-medium rounded-lg",
+      }}
+    />
+  );
+
   return (
     <TooltipProvider delayDuration={150}>
       <div className="flex h-full w-full min-h-0 bg-background text-foreground overflow-hidden font-sans">
-        {/* Global Toast Notifications */}
-        <Toaster
-          position="bottom-right"
-          toastOptions={{
-            duration: 4000,
-            className: "border border-border bg-card text-card-foreground shadow-lg text-xs font-medium rounded-lg",
-          }}
-        />
+        {/* Global Toast Notifications (portaled inside active fullscreen container when needed) */}
+        {fullscreenEl ? createPortal(toasterNode, fullscreenEl) : toasterNode}
 
         {/* Desktop / Tablet Sidebar (hidden on mobile) */}
         <Sidebar className="hidden lg:flex" />

@@ -66,19 +66,21 @@ export const FocusTimerDisplay = ({
   ];
 
   const handleApplyCustom = () => {
-    onSelectDuration(customMinutes * 60);
+    const clampedMinutes = Math.max(5, Math.min(360, Number(customMinutes) || 25));
+    setCustomMinutes(clampedMinutes);
+    onSelectDuration(clampedMinutes * 60);
     setShowCustomInput(false);
   };
 
   return (
     <div className="flex flex-col items-center justify-center relative w-full select-none">
       <div
-        className={`absolute -inset-10 rounded-full blur-[90px] opacity-25 pointer-events-none transition-colors duration-1000 ${
+        className={`absolute -inset-10 rounded-full blur-[90px] opacity-25 pointer-events-none motion-safe:transition-colors motion-safe:duration-1000 ${
           isBreak ? "bg-emerald-500" : "bg-primary"
         }`}
       />
 
-      <div className="relative w-64 h-64 sm:w-72 sm:h-72 flex items-center justify-center my-2">
+      <div className="relative w-52 h-52 sm:w-64 sm:h-64 md:w-72 md:h-72 flex items-center justify-center my-1 sm:my-2">
         <svg
           className="absolute inset-0 w-full h-full transform -rotate-90"
           viewBox="0 0 100 100"
@@ -128,7 +130,7 @@ export const FocusTimerDisplay = ({
 
           <div
             className={`font-black tracking-tight tabular-nums drop-shadow-sm select-none ${
-              timeLeft >= 3600 ? "text-4xl sm:text-5xl" : "text-5xl sm:text-6xl"
+              timeLeft >= 3600 ? "text-3xl sm:text-4xl md:text-5xl" : "text-4xl sm:text-5xl md:text-6xl"
             } ${isBreak ? "text-emerald-400" : "text-foreground"}`}
           >
             {formatTime(timeLeft)}
@@ -151,8 +153,8 @@ export const FocusTimerDisplay = ({
 
       {/* Duration picker before start */}
       {isIdle && elapsed === 0 && (
-        <div className="mt-4 flex flex-col items-center gap-3">
-          <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="mt-2 sm:mt-4 flex flex-col items-center gap-2.5 sm:gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
             {presetDurations.map((p) => {
               const isSelected = plannedDuration === p.seconds && !showCustomInput;
               return (
@@ -212,8 +214,10 @@ export const FocusTimerDisplay = ({
                   value={customMinutes}
                   onChange={(e) => setCustomMinutes(Math.max(1, Number(e.target.value) || 1))}
                   onKeyDown={(e) => {
+                    e.stopPropagation();
                     if (e.key === "Enter") handleApplyCustom();
                   }}
+                  aria-label="Custom duration in minutes"
                   className="h-7 w-16 text-center font-bold text-xs pr-6 rounded-xl bg-background/60 border-border/60 focus-visible:ring-1 tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
                 <span className="text-[10px] font-semibold text-muted-foreground absolute right-2 pointer-events-none select-none">

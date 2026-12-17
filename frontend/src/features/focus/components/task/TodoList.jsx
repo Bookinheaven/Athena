@@ -49,57 +49,56 @@ const TodoItem = ({ todo, onUpdateStatus, onDelete }) => {
 
   return (
     <div
-      className={`group relative p-3 rounded-xl border transition-all duration-300 ${
-        isExpanded ? "shadow-md scale-[1.01]" : "hover:border-border"
+      className={`group relative p-3 rounded-xl border motion-safe:transition-all motion-safe:duration-300 ${
+        isExpanded ? "shadow-md sm:scale-[1.01]" : "hover:border-border"
       } ${statusConfig.bg} ${statusConfig.border}`}
     >
-      <div
-        className="flex items-center justify-between gap-3 cursor-pointer"
-        onClick={() => setIsExpanded(!isExpanded)}
-      >
-        <div className="flex items-center gap-3 flex-1 overflow-hidden">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setIsExpanded(!isExpanded)}
+          aria-expanded={isExpanded}
+          className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg py-0.5"
+        >
           <StatusIcon className={`w-5 h-5 flex-shrink-0 ${statusConfig.color}`} />
-          <p
-            className={`font-medium text-sm truncate transition-colors duration-300 ${
+          <span
+            className={`font-medium text-sm truncate motion-safe:transition-colors motion-safe:duration-300 ${
               todo.status === "Completed" || todo.status === "Cancelled"
                 ? "text-muted-foreground line-through"
                 : "text-foreground"
             }`}
           >
             {todo.title}
-          </p>
-        </div>
+          </span>
+        </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           <span
-            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusConfig.color} bg-background/60 group-hover:opacity-0 transition-opacity`}
+            className={`hidden sm:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusConfig.color} bg-background/60`}
           >
             {statusConfig.label}
           </span>
 
-          <div className="absolute right-3 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-within:opacity-100 motion-safe:transition-opacity">
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsExpanded(!isExpanded);
-              }}
-              className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-secondary/60 rounded-md transition-colors"
+              onClick={() => setIsExpanded(!isExpanded)}
+              aria-label={isExpanded ? `Collapse status options for ${todo.title}` : `Change status for ${todo.title}`}
+              aria-expanded={isExpanded}
+              className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-secondary/60 rounded-md motion-safe:transition-colors cursor-pointer"
               title={isExpanded ? "Collapse" : "Change status"}
             >
               <ChevronDown
-                className={`w-4 h-4 transition-transform duration-300 ${
+                className={`w-4 h-4 motion-safe:transition-transform motion-safe:duration-300 ${
                   isExpanded ? "rotate-180" : ""
                 }`}
               />
             </button>
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete();
-              }}
-              className="p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md transition-colors"
+              onClick={() => onDelete()}
+              aria-label={`Delete task ${todo.title}`}
+              className="p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md motion-safe:transition-colors cursor-pointer"
               title="Delete task"
             >
               <X className="w-4 h-4" />

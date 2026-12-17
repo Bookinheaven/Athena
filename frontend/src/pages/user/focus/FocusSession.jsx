@@ -22,33 +22,27 @@ const FocusSession = () => {
     toggleReviewDistraction: handleDistractionToggle,
     submitSessionReview: handleFinalSaveAndStartNew,
     isSubmittingReview,
+    reviewError,
   } = useFocus();
 
   // Navigation context passed by Today / Planner / Timeline
   const navContext = location.state || null;
   const navContextHandledRef = useRef(null);
 
-  // Explicit user intent to start a new task session
-  const isExplicitTaskRequest = Boolean(
-    navContext &&
-      navContext.source &&
-      (navContext.title || (navContext.taskIds && navContext.taskIds.length > 0) || navContext.routineStepOccurrenceId)
-  );
-
-  // If arriving with navigation context and runtime can accept new session (idle or completed)
-  // Must NOT trigger while active session decision prompt is open!
-  const canStartNew =
-    (runtime.isIdle || runtime.isCompleted) && !runtime.pendingSessionPrompt;
-
   useEffect(() => {
-    if (navContext && canStartNew && navContextHandledRef.current !== navContext) {
-      navContextHandledRef.current = navContext;
-      runtime.commands.startWithContext(navContext);
-      try {
-        window.history.replaceState({}, document.title);
-      } catch {}
+    if (!navContext || navContextHandledRef.current === navContext) return;
+    navContextHandledRef.current = navContext;
+    if (typeof runtime.commands.syncNavigationContext === "function") {
+      runtime.commands.syncNavigationContext(navContext);
+    } else {
+      runtime.commands.startWithContext?.(navContext);
     }
-  }, [navContext, canStartNew, runtime.commands]);
+    try {
+      window.history.replaceState({}, document.title);
+    } catch {
+      // Ignore history mutation errors in restricted/headless contexts
+    }
+  }, [navContext, runtime.commands]);
 
   // Dedicated task hydration and checklist hook
   const {
@@ -107,6 +101,7 @@ const FocusSession = () => {
         onDistractionToggle={handleDistractionToggle}
         onFinalSaveAndStartNew={handleFinalSaveAndStartNew}
         isSubmittingReview={isSubmittingReview}
+        reviewError={reviewError}
         navContext={navContext}
       />
 

@@ -3,9 +3,90 @@ import { PHASES, EVENTS, EFFECTS } from '../runtime/constants.js';
 import { transition, INITIAL_STATE } from '../runtime/focusReducer.js';
 import { WallClockTimer } from '../runtime/timerClock.js';
 import { PersistenceQueue } from '../runtime/persistenceQueue.js';
-import { createSegments, recoverElapsed } from '../runtime/segmentUtils.js';
+import {
+  createSegments,
+  recoverElapsed,
+  findOpenPauseEvent,
+  findCurrentSegmentIndex,
+} from '../runtime/segmentUtils.js';
 import sessionService from '../../../../services/sessionService.js';
 import { v4 as uuidv4 } from 'uuid';
+
+const RECOVERY_STORAGE_PREFIX = 'focus_recovery_state_v1';
+
+function getRecoveryStorageKey(userId, sessionId) {
+  if (!sessionId) return null;
+  return `${RECOVERY_STORAGE_PREFIX}_${userId || 'anon'}_${sessionId}`;
+}
+
+function readRecoveryState(userId, sessionId) {
+  const key = getRecoveryStorageKey(userId, sessionId);
+  if (!key || typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRecoveryState(userId, sessionId, recoveryPause) {
+  const key = getRecoveryStorageKey(userId, sessionId);
+  if (!key || typeof localStorage === 'undefined') return;
+  try {
+    if (recoveryPause) {
+      localStorage.setItem(key, JSON.stringify(recoveryPause));
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access errors in restricted/headless contexts
+  }
+}
+
+function hasExplicitTaskContext(ctx) {
+  return Boolean(
+    ctx?.source &&
+      (ctx?.title || (Array.isArray(ctx?.taskIds) && ctx.taskIds.length > 0) || ctx?.routineStepOccurrenceId)
+  );
+}
+
+function normalizeTaskIdList(taskIds) {
+  if (!Array.isArray(taskIds)) return [];
+  return [...new Set(taskIds.map(String))].sort();
+}
+
+function isSameSessionTarget(state, ctx) {
+  if (!ctx || !state) return false;
+  if (ctx.scheduleBlockId && state.scheduleBlockId) {
+    return String(ctx.scheduleBlockId) === String(state.scheduleBlockId);
+  }
+  if (ctx.routineStepOccurrenceId && state.routineStepOccurrenceId) {
+    return String(ctx.routineStepOccurrenceId) === String(state.routineStepOccurrenceId);
+  }
+  const incomingIds = normalizeTaskIdList(ctx.taskIds);
+  const currentIds = normalizeTaskIdList(state.taskIds);
+  if (incomingIds.length > 0 || currentIds.length > 0) {
+    return (
+      incomingIds.length === currentIds.length &&
+      incomingIds.every((id, idx) => id === currentIds[idx])
+    );
+  }
+  return Boolean(ctx.title && ctx.title === state.sessionTitle);
+}
+
+function buildPromptSnapshotFromState(state) {
+  return {
+    sessionId: state.sessionId,
+    title: state.sessionTitle || 'Untitled Work',
+    plannedDuration: state.plannedDuration || 1500,
+    sessionSegments: Array.isArray(state.segments) ? state.segments : [],
+    startedAt: state.segments?.[0]?.startedAt || null,
+    status: 'active',
+  };
+}
 
 /**
  * 
@@ -51,11 +132,51 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
   const contextRef = useRef(context);
   const onSoundRef = useRef(onSoundEvent);
   const runtimeStateRef = useRef(runtimeState);
+  const lastRecoverySessionRef = useRef(null);
+  const pendingSessionPromptRef = useRef(pendingSessionPrompt);
+  const fetchEpochRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => { settingsRef.current = settings; }, [settings]);
   useEffect(() => { contextRef.current = context; }, [context]);
   useEffect(() => { onSoundRef.current = onSoundEvent; }, [onSoundEvent]);
   useEffect(() => { runtimeStateRef.current = runtimeState; }, [runtimeState]);
+  useEffect(() => { pendingSessionPromptRef.current = pendingSessionPrompt; }, [pendingSessionPrompt]);
+
+  // Sync recovery-induced pause state to user-scoped localStorage so repeated
+  // reloads without resuming preserve the initial freeze timestamp cleanly.
+  useEffect(() => {
+    const sid = runtimeState.sessionId;
+    if (runtimeState.phase === PHASES.COMPLETED || runtimeState.phase === PHASES.COMPLETING) {
+      writeRecoveryState(userId, sid, null);
+      lastRecoverySessionRef.current = null;
+      return;
+    }
+
+    if (runtimeState.backendCreated && sid) {
+      writeRecoveryState(userId, sid, runtimeState.recoveryPause || null);
+      lastRecoverySessionRef.current = sid;
+      return;
+    }
+
+    if (runtimeState.phase === PHASES.IDLE && lastRecoverySessionRef.current) {
+      writeRecoveryState(userId, lastRecoverySessionRef.current, null);
+      lastRecoverySessionRef.current = null;
+    }
+  }, [
+    userId,
+    runtimeState.phase,
+    runtimeState.sessionId,
+    runtimeState.backendCreated,
+    runtimeState.recoveryPause,
+  ]);
 
   // dispatch (public - wraps rawDispatch with timestamp injection) 
   const dispatch = useCallback((event) => {
@@ -107,6 +228,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
           segment: {
             segmentIndex: payload.segmentIndex,
             duration: completedSeg?.duration ?? completedSeg?.totalDuration ?? 0,
+            startedAt: completedSeg?.startedAt || undefined,
             completedAt: completedSeg?.completedAt || new Date().toISOString(),
           },
         });
@@ -148,10 +270,6 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
 
       case 'title':
         await sessionService.updateProgress({ ...base, title: payload.title });
-        break;
-
-      case 'todos':
-        await sessionService.updateProgress({ ...base, todos: payload.todos });
         break;
 
       case 'abandon': {
@@ -219,9 +337,11 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     if (!seg || seg.completedAt) return;
 
     const targetMs = seg.totalDuration * 1000;
+    const activeRecovery =
+      state.recoveryPause?.segmentIndex === segmentIndex ? state.recoveryPause : null;
     const elapsedMs = timerRef.current
       ? timerRef.current.getElapsedMs()
-      : recoverElapsed(seg) * 1000;
+      : recoverElapsed(seg, Date.now(), state.pauseEvents, activeRecovery) * 1000;
     const remainingMs = Math.max(0, targetMs - elapsedMs);
 
     if (remainingMs <= 0) {
@@ -337,8 +457,10 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     switch (type) {
 
       case EFFECTS.FETCH_ACTIVE_SESSION: {
+        const reqEpoch = ++fetchEpochRef.current;
         sessionService.getActiveSession()
           .then((session) => {
+            if (!isMountedRef.current || fetchEpochRef.current !== reqEpoch) return;
             // Guard: If runtime is already running, paused, or completing, ignore late bootstrap
             const currentPhase = runtimeStateRef.current.phase;
             if (
@@ -350,19 +472,44 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
             }
 
             const isExplicitResume = Boolean(contextRef.current?.resume);
-            const hasExplicitNewTask = Boolean(
-              contextRef.current?.source &&
-              (contextRef.current?.title || contextRef.current?.taskIds?.length || contextRef.current?.routineStepOccurrenceId)
-            );
+            const hasExplicitNewTask = hasExplicitTaskContext(contextRef.current);
 
             // Check if segments are all complete
             const segments = session?.sessionSegments || [];
             const allComplete = segments.length > 0 && segments.every((s) => s.completedAt);
 
             if (session?.status === 'active' && !allComplete) {
+              const nowMs = Date.now();
+              const existingRecovery = readRecoveryState(userId, session.sessionId);
               if (isExplicitResume) {
-                dispatch({ type: EVENTS.SESSION_LOADED, payload: { session } });
+                dispatch({
+                  type: EVENTS.SESSION_LOADED,
+                  payload: {
+                    session,
+                    recoveredAtMs: nowMs,
+                    recoveryState: existingRecovery,
+                  },
+                });
               } else {
+                // Freeze active running recovery window on initial prompt arrival so waiting
+                // before clicking Continue or reloading again never counts wait time.
+                const activeIdx = findCurrentSegmentIndex(segments);
+                const activeSeg = segments[activeIdx];
+                const openUserPause = findOpenPauseEvent(session.pauseEvents || []);
+                if (
+                  activeSeg?.startedAt &&
+                  !activeSeg?.completedAt &&
+                  !openUserPause &&
+                  !existingRecovery?.frozenAtMs
+                ) {
+                  writeRecoveryState(userId, session.sessionId, {
+                    segmentIndex: activeIdx,
+                    frozenAtMs: nowMs,
+                    closedGaps: Array.isArray(existingRecovery?.closedGaps)
+                      ? existingRecovery.closedGaps
+                      : [],
+                  });
+                }
                 // Prompt user to choose between continuing or starting fresh
                 setPendingSessionPrompt({
                   session,
@@ -385,6 +532,9 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
                 });
               }
             } else {
+              if (session?.sessionId) {
+                writeRecoveryState(userId, session.sessionId, null);
+              }
               dispatch({
                 type: EVENTS.NO_SESSION,
                 payload: {
@@ -401,6 +551,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
             }
           })
           .catch((err) => {
+            if (!isMountedRef.current || fetchEpochRef.current !== reqEpoch) return;
             console.error('[useFocusRuntime] Failed to fetch active session:', err);
             const currentPhase = runtimeStateRef.current.phase;
             if (
@@ -461,9 +612,14 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
         break;
       }
 
-      case EFFECTS.START_TIMER:
-        startTimer(payload.segmentIndex ?? runtimeStateRef.current.segmentIndex);
+      case EFFECTS.START_TIMER: {
+        const targetIndex = payload.segmentIndex ?? runtimeStateRef.current.segmentIndex;
+        startTimer(targetIndex);
+        if (targetIndex > 0 && runtimeStateRef.current.backendCreated) {
+          triggerCheckpoint();
+        }
         break;
+      }
 
       case EFFECTS.STOP_TIMER:
         stopTimer();
@@ -517,10 +673,6 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
       case EFFECTS.PATCH_TITLE:
         queueRef.current?.enqueue('title', payload);
         queueRef.current?.flush();
-        break;
-
-      case EFFECTS.PATCH_TODOS:
-        queueRef.current?.enqueue('todos', payload);
         break;
 
       case EFFECTS.PATCH_PROGRESS:
@@ -747,22 +899,27 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
   // Public commands (typed, stable references)
 
   const cmdStart = useCallback((segments, plannedDurationOverride) => {
-    const segs = segments || (() => {
-      const s = settingsRef.current;
-      return createSegments(
-        plannedDurationOverride ?? runtimeStateRef.current.plannedDuration,
-        s.breakDuration ?? 5 * 60,
-        s.breaksNumber ?? 4,
-        { skipBreaks: Boolean(s.skipBreaks) },
-      );
-    })();
+    const current = runtimeStateRef.current;
+    const isStartingFromReady =
+      current.phase === PHASES.READY && current.segments.length > 0;
+    const segs = isStartingFromReady
+      ? undefined
+      : segments || (() => {
+          const s = settingsRef.current;
+          return createSegments(
+            plannedDurationOverride ?? current.plannedDuration,
+            s.breakDuration ?? 5 * 60,
+            s.breaksNumber ?? 4,
+            { skipBreaks: Boolean(s.skipBreaks) },
+          );
+        })();
 
     dispatch({
       type: EVENTS.START,
       payload: {
         segments: segs,
         startedAtIso: new Date().toISOString(),
-        plannedDuration: plannedDurationOverride,
+        plannedDuration: isStartingFromReady ? undefined : plannedDurationOverride,
       },
     });
   }, [dispatch]);
@@ -790,9 +947,33 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
   }, [dispatch]);
 
   const cmdSkipBreak = useCallback(() => {
+    const current = runtimeStateRef.current;
+    const currentSeg = current.segments?.[current.segmentIndex];
+    if (
+      (current.phase !== PHASES.READY &&
+        current.phase !== PHASES.RUNNING &&
+        current.phase !== PHASES.PAUSED) ||
+      !currentSeg ||
+      currentSeg.type !== 'break' ||
+      currentSeg.completedAt
+    ) {
+      return;
+    }
+
+    const nowMs = Date.now();
+    const elapsedSeconds =
+      current.phase === PHASES.RUNNING && timerRef.current
+        ? timerRef.current.getElapsedSeconds()
+        : (currentSeg.elapsedAtPause ?? currentSeg.duration ?? 0);
+
     dispatch({
       type: EVENTS.SKIP_BREAK,
-      payload: { skippedAtIso: new Date().toISOString() },
+      payload: {
+        expectedSegmentIndex: current.segmentIndex,
+        skippedAtIso: new Date(nowMs).toISOString(),
+        skippedAtMs: nowMs,
+        elapsedSeconds,
+      },
     });
   }, [dispatch]);
 
@@ -847,36 +1028,123 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     return timerRef.current?.getElapsedSeconds() ?? 0;
   }, []);
 
-  const cmdStartWithContext = useCallback((navCtx) => {
+  const cmdSyncNavigationContext = useCallback((navCtx) => {
     if (!navCtx) return;
     const current = runtimeStateRef.current;
-    if (
-      current.phase === PHASES.RUNNING ||
-      current.phase === PHASES.PAUSED ||
-      current.phase === PHASES.COMPLETING
-    ) {
+    const activePrompt = pendingSessionPromptRef.current;
+
+    if (navCtx.resume) {
+      if (activePrompt?.session) {
+        if (
+          current.phase === PHASES.RUNNING ||
+          current.phase === PHASES.PAUSED ||
+          current.phase === PHASES.READY ||
+          current.phase === PHASES.COMPLETING
+        ) {
+          setPendingSessionPrompt(null);
+          return;
+        }
+        dispatch({
+          type: EVENTS.SESSION_LOADED,
+          payload: {
+            session: activePrompt.session,
+            recoveredAtMs: Date.now(),
+            recoveryState: readRecoveryState(userId, activePrompt.session.sessionId),
+          },
+        });
+        setPendingSessionPrompt(null);
+        return;
+      }
+
+      if (current.phase === PHASES.LOADING) {
+        contextRef.current = { ...navCtx };
+      }
       return;
     }
+
+    const explicitTask = hasExplicitTaskContext(navCtx);
     const resolvedCtx = {
       ...navCtx,
       plannedDuration:
         navCtx.plannedDuration ?? settingsRef.current?.focusDuration ?? 1500,
     };
+
+    if (activePrompt?.session) {
+      if (explicitTask) {
+        setPendingSessionPrompt((prev) =>
+          prev
+            ? {
+                ...prev,
+                incomingContext: resolvedCtx,
+                hasExplicitNewTask: true,
+              }
+            : prev
+        );
+      }
+      return;
+    }
+
+    if (current.phase === PHASES.LOADING) {
+      contextRef.current = resolvedCtx;
+      return;
+    }
+
+    if (
+      current.phase === PHASES.RUNNING ||
+      current.phase === PHASES.PAUSED ||
+      current.phase === PHASES.READY ||
+      current.phase === PHASES.COMPLETING
+    ) {
+      if (explicitTask && !isSameSessionTarget(current, resolvedCtx)) {
+        setPendingSessionPrompt({
+          session: buildPromptSnapshotFromState(current),
+          incomingContext: resolvedCtx,
+          hasExplicitNewTask: true,
+          isInMemoryConflict: true,
+        });
+      }
+      return;
+    }
+
     contextRef.current = resolvedCtx;
     dispatch({
       type: EVENTS.NO_SESSION,
       payload: { context: resolvedCtx },
     });
-  }, [dispatch]);
+  }, [dispatch, userId]);
+
+  const cmdStartWithContext = useCallback((navCtx) => {
+    cmdSyncNavigationContext(navCtx);
+  }, [cmdSyncNavigationContext]);
 
   const cmdResolveSessionPrompt = useCallback((choice) => {
     setPendingSessionPrompt((currentPrompt) => {
       if (!currentPrompt) return null;
-      const { session, incomingContext } = currentPrompt;
+      const { session, incomingContext, isInMemoryConflict } = currentPrompt;
+      const current = runtimeStateRef.current;
 
       if (choice === 'resume') {
-        dispatch({ type: EVENTS.SESSION_LOADED, payload: { session } });
+        // Keep active in-memory session running/paused without resetting WallClockTimer
+        if (
+          isInMemoryConflict &&
+          (current.phase === PHASES.RUNNING ||
+            current.phase === PHASES.PAUSED ||
+            current.phase === PHASES.READY ||
+            current.phase === PHASES.COMPLETING) &&
+          current.sessionId === session.sessionId
+        ) {
+          return null;
+        }
+        dispatch({
+          type: EVENTS.SESSION_LOADED,
+          payload: {
+            session,
+            recoveredAtMs: Date.now(),
+            recoveryState: readRecoveryState(userId, session.sessionId),
+          },
+        });
       } else {
+        writeRecoveryState(userId, session.sessionId, null);
         // Abandon existing session on backend and initialize new session
         dispatch({
           type: EVENTS.NO_SESSION,
@@ -888,7 +1156,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
       }
       return null;
     });
-  }, [dispatch]);
+  }, [dispatch, userId]);
 
   const commands = useMemo(() => ({
     start: cmdStart,
@@ -905,6 +1173,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     forceSave: cmdForceSave,
     checkpoint: triggerCheckpoint,
     getElapsed: cmdGetElapsed,
+    syncNavigationContext: cmdSyncNavigationContext,
     startWithContext: cmdStartWithContext,
     resolveSessionPrompt: cmdResolveSessionPrompt,
   }), [
@@ -922,6 +1191,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     cmdForceSave,
     triggerCheckpoint,
     cmdGetElapsed,
+    cmdSyncNavigationContext,
     cmdStartWithContext,
     cmdResolveSessionPrompt,
   ]);
@@ -938,6 +1208,7 @@ export function useFocusRuntime({ context = {}, settings = {}, onSoundEvent, use
     sessionId: runtimeState.sessionId,
     sessionTitle: runtimeState.sessionTitle,
     isScheduled: runtimeState.isScheduled,
+    taskIds: runtimeState.taskIds,
     segments: runtimeState.segments,
     segmentIndex: runtimeState.segmentIndex,
     currentSegment,
