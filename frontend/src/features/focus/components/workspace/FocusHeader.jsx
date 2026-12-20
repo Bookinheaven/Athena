@@ -283,55 +283,59 @@ export const FocusHeader = React.memo(function FocusHeader({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={toggleQuotes}
-          aria-label="Toggle Inspiration Quote"
-          aria-pressed={showQuotes}
-          className={`p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
-            showQuotes
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
-          }`}
-          title="Toggle Inspiration Quote"
-        >
-          <Quote size={18} />
-        </button>
+        {workspaceMode !== "custom" && (
+          <>
+            <button
+              type="button"
+              onClick={toggleQuotes}
+              aria-label="Toggle Inspiration Quote"
+              aria-pressed={showQuotes}
+              className={`p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
+                showQuotes
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+              }`}
+              title="Toggle Inspiration Quote"
+            >
+              <Quote size={18} />
+            </button>
 
-        <button
-          type="button"
-          onClick={() => toggleDrawer("todos")}
-          aria-label="Tasks & Checklist"
-          aria-pressed={Boolean(activeDrawers.todos)}
-          className={`relative p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
-            activeDrawers.todos
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
-          }`}
-          title="Tasks & Checklist"
-        >
-          <ListTodo size={18} />
-          {todoCount.total > 0 && (
-            <span className="absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full text-[9px] font-black bg-primary text-primary-foreground border border-background">
-              {todoCount.completed}/{todoCount.total}
-            </span>
-          )}
-        </button>
+            <button
+              type="button"
+              onClick={() => toggleDrawer("todos")}
+              aria-label="Tasks & Checklist"
+              aria-pressed={Boolean(activeDrawers.todos)}
+              className={`relative p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
+                activeDrawers.todos
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+              }`}
+              title="Tasks & Checklist"
+            >
+              <ListTodo size={18} />
+              {todoCount.total > 0 && (
+                <span className="absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full text-[9px] font-black bg-primary text-primary-foreground border border-background">
+                  {todoCount.completed}/{todoCount.total}
+                </span>
+              )}
+            </button>
 
-        <button
-          type="button"
-          onClick={() => toggleDrawer("notes")}
-          aria-label="Focus Notes"
-          aria-pressed={Boolean(activeDrawers.notes)}
-          className={`p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
-            activeDrawers.notes
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
-          }`}
-          title="Focus Notes"
-        >
-          <NotebookPen size={18} />
-        </button>
+            <button
+              type="button"
+              onClick={() => toggleDrawer("notes")}
+              aria-label="Focus Notes"
+              aria-pressed={Boolean(activeDrawers.notes)}
+              className={`p-2 rounded-xl motion-safe:transition-colors cursor-pointer ${
+                activeDrawers.notes
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+              }`}
+              title="Focus Notes"
+            >
+              <NotebookPen size={18} />
+            </button>
+          </>
+        )}
 
         <button
           type="button"

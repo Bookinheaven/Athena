@@ -22,6 +22,7 @@ import {
   normalizeInstanceConfig,
 } from "./workspaceSchema.js";
 import { ClockThemePicker } from "./ClockThemePicker.jsx";
+import { renderTimerConfigPanel } from "./TimerConfigPanel.jsx";
 
 function matchesShowWhen(condition, draftConfig) {
   if (!condition) return true;
@@ -68,20 +69,24 @@ export const WidgetConfigDialog = ({
     instance ? normalizeInstanceConfig(instance.type, instance.config) : {}
   );
   const [errors, setErrors] = useState({});
+  const [previewState, setPreviewState] = useState("focus");
+  const [showFrameOptions, setShowFrameOptions] = useState(false);
 
   useEffect(() => {
     if (!open || !instance) return;
     setDraftConfig(normalizeInstanceConfig(instance.type, instance.config));
     setErrors({});
+    setPreviewState("focus");
+    setShowFrameOptions(false);
   }, [open, instance]);
 
   if (!open || !instance || !def) {
     return null;
   }
 
-  const fields = Array.isArray(def.configFields)
-    ? def.configFields.filter((f) => matchesShowWhen(f.showWhen, draftConfig))
-    : [];
+  const isTimerDialog = instance.type === "timer";
+  const allDefinedFields = Array.isArray(def.configFields) ? def.configFields : [];
+  const fields = allDefinedFields.filter((f) => matchesShowWhen(f.showWhen, draftConfig));
   const Icon = def.icon;
   const contentFields = fields.filter((f) => f.section !== "appearance");
   const appearanceFields = fields.filter((f) => f.section === "appearance");
@@ -148,9 +153,13 @@ export const WidgetConfigDialog = ({
     >
       <DialogContent
         container={portalContainer}
-        className="w-[calc(100%-2rem)] sm:max-w-lg max-h-[82vh] flex flex-col p-0 gap-0 overflow-hidden"
+        className={
+          isTimerDialog
+            ? "w-[calc(100%-1.5rem)] sm:max-w-3xl max-h-[88vh] flex flex-col p-0 gap-0 overflow-hidden"
+            : "w-[calc(100%-2rem)] sm:max-w-lg max-h-[82vh] flex flex-col p-0 gap-0 overflow-hidden"
+        }
       >
-        <DialogHeader className="px-5 pt-5 pb-3 border-b border-border/60 shrink-0">
+        <DialogHeader className="px-5 pt-4 pb-3 border-b border-border/60 shrink-0">
           <DialogTitle className="flex items-center gap-2 text-base font-bold">
             {Icon ? (
               <Icon size={16} className="text-primary shrink-0" />
@@ -160,15 +169,33 @@ export const WidgetConfigDialog = ({
             <span>Configure {def.title}</span>
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Customize behavior, headers, and look &amp; feel for this widget.
+            {isTimerDialog
+              ? "Live preview updates as you customize. Save applies changes to this timer only."
+              : "Customize behavior, headers, and look & feel for this widget."}
           </DialogDescription>
         </DialogHeader>
 
         <form
           onSubmit={handleSubmit}
-          className="flex-1 overflow-y-auto custom-scrollbar px-5 py-4 space-y-5"
+          className={
+            isTimerDialog
+              ? "flex-1 flex flex-col min-h-0 overflow-hidden"
+              : "flex-1 overflow-y-auto custom-scrollbar px-5 py-4 space-y-5"
+          }
         >
-          {fields.length === 0 ? (
+          {isTimerDialog ? (
+            renderTimerConfigPanel({
+              instanceId: instance.id,
+              draftConfig,
+              allFields: allDefinedFields,
+              portalContainer,
+              previewState,
+              onPreviewStateChange: setPreviewState,
+              showFrameOptions,
+              onToggleFrameOptions: () => setShowFrameOptions((prev) => !prev),
+              onUpdateField: updateField,
+            })
+          ) : fields.length === 0 ? (
             <p className="text-xs text-muted-foreground py-2">
               This widget has no configurable options.
             </p>

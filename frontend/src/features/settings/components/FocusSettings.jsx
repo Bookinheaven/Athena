@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Target, RotateCcw, Check, Volume2, Timer, ShieldCheck, Loader2, AlertCircle } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Target, RotateCcw, Check, Volume2, Timer, ShieldCheck, Loader2, AlertCircle, ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { useAuth } from "@contexts/AuthContext";
@@ -290,25 +291,29 @@ export const FocusSettings = () => {
   return (
     <>
       <div className="space-y-6">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-foreground tracking-tight">
-              Focus & Session Settings
+              Focus &amp; Session Settings
             </h2>
-            <p className="text-xs text-muted-foreground">
-              Configure cadence, audio alerts, and break intervals for deep work sessions.
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Configure your daily commitment, default timer lengths, and session automation.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {saveStatus === "saving" && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary text-muted-foreground text-xs font-medium border border-border/60">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-secondary text-muted-foreground text-xs font-medium border border-border/60">
+                <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
                 <span>Saving...</span>
               </span>
             )}
             {saveStatus === "saved" && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium border border-emerald-500/20 animate-in fade-in">
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-success/10 text-success text-xs font-medium border border-success/25 motion-safe:animate-in motion-safe:fade-in"
+              >
                 <Check className="h-3.5 w-3.5" />
                 <span>Saved</span>
               </span>
@@ -681,41 +686,29 @@ export const FocusSettings = () => {
           </div>
         </div>
 
-        {/* Audio Alerts */}
-        <div className="rounded-2xl border border-border/60 bg-card p-6 shadow-xs space-y-4">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-secondary flex items-center justify-center text-foreground">
+        {/* Audio Alerts Cross-Link (avoids duplicating NotificationSettings toggles) */}
+        <Link
+          to="/settings/notifications"
+          className="flex items-center justify-between gap-4 rounded-2xl border border-border/60 bg-card/70 px-5 py-4 hover:bg-secondary/35 motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-8 w-8 rounded-lg bg-secondary flex items-center justify-center text-foreground shrink-0">
               <Volume2 className="h-4 w-4" />
             </div>
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Sound & Audio Alerts</h3>
-              <p className="text-xs text-muted-foreground">
-                In-app acoustic signals for segment completion.
+            <div className="min-w-0">
+              <h3 className="text-xs font-semibold text-foreground">Sound &amp; Desktop Alerts</h3>
+              <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                Manage transition chimes and browser notifications in Audio &amp; Alerts.
               </p>
             </div>
           </div>
-
-          <div className="divide-y divide-border/40">
-            <ToggleRow
-              label="Enable Sound Effects"
-              description="Master switch for session audio feedback and chime notifications."
-              checked={settings.isSoundEnabled ?? true}
-              onChange={() => handleToggle("isSoundEnabled")}
-            />
-            <ToggleRow
-              label="Phase Transition Sound"
-              description="Play a tone when switching between focus and break intervals."
-              checked={settings.soundOnTransition ?? true}
-              onChange={() => handleToggle("soundOnTransition")}
-            />
-          </div>
-        </div>
+          <ArrowUpRight className="h-4 w-4 text-muted-foreground shrink-0" />
+        </Link>
 
         {/* Architectural Note */}
-        <div className="rounded-xl border border-border/40 bg-muted/30 p-4 text-xs text-muted-foreground leading-relaxed">
+        <div className="rounded-xl border border-border/40 bg-muted/30 px-4 py-3 text-xs text-muted-foreground leading-relaxed">
           <span className="font-semibold text-foreground">Note: </span>
-          Default focus interval duration is determined by your scheduled task or session target in
-          Planner and Focus modes.
+          Scheduled tasks and routine blocks override the default focus duration during active sessions.
         </div>
       </div>
 
@@ -742,14 +735,15 @@ function ToggleRow({ label, description, checked, onChange }) {
       <button
         type="button"
         role="switch"
+        aria-label={label}
         aria-checked={checked}
         onClick={onChange}
-        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent motion-safe:transition-colors motion-safe:duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
           checked ? "bg-primary" : "bg-muted"
         }`}
       >
         <span
-          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out ${
+          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-sm ring-0 motion-safe:transition motion-safe:duration-200 ease-in-out ${
             checked ? "translate-x-4" : "translate-x-0"
           }`}
         />

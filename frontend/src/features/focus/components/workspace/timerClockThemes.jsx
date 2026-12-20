@@ -131,7 +131,44 @@ function resolveStatusMeta({ isCompleted, isPaused, isBreak }) {
   };
 }
 
-function resolveDialSizing(dialSize, timeLeft, previewMode) {
+function resolveDialSizing(dialSize, timeLeft, previewMode, previewVariant = "thumb") {
+  if (previewMode && previewVariant === "hero") {
+    if (dialSize === "compact") {
+      return {
+        circleBox: "w-36 h-36 sm:w-40 sm:h-40",
+        classicTime: "text-2xl sm:text-3xl",
+        digitalTime: "text-3xl sm:text-4xl",
+        minimalTime: "text-3xl sm:text-4xl",
+        segmentedTime: "text-2xl sm:text-3xl",
+        digitalFrame: "px-4 py-3",
+        segmentedBox: "w-36 h-36 sm:w-40 sm:h-40",
+        minimalWrap: "min-w-[164px] py-2",
+      };
+    }
+    if (dialSize === "large") {
+      return {
+        circleBox: "w-52 h-52 sm:w-56 sm:h-56",
+        classicTime: "text-4xl sm:text-5xl",
+        digitalTime: "text-5xl sm:text-6xl",
+        minimalTime: "text-5xl sm:text-6xl",
+        segmentedTime: "text-4xl sm:text-5xl",
+        digitalFrame: "px-6 py-4",
+        segmentedBox: "w-52 h-52 sm:w-56 sm:h-56",
+        minimalWrap: "min-w-[228px] py-4",
+      };
+    }
+    return {
+      circleBox: "w-44 h-44 sm:w-48 sm:h-48",
+      classicTime: "text-3xl sm:text-4xl",
+      digitalTime: "text-4xl sm:text-5xl",
+      minimalTime: "text-4xl sm:text-5xl",
+      segmentedTime: "text-3xl sm:text-4xl",
+      digitalFrame: "px-5 py-3.5",
+      segmentedBox: "w-44 h-44 sm:w-48 sm:h-48",
+      minimalWrap: "min-w-[196px] py-3",
+    };
+  }
+
   if (previewMode) {
     return {
       circleBox: "w-[68px] h-[68px]",
@@ -270,41 +307,66 @@ function resolveActiveProgressRatio({ elapsed, total, ringBehavior, isCompleted 
  */
 export function renderClockFace(rawProps = {}) {
   const previewMode = Boolean(rawProps.previewMode);
+  const previewVariant = rawProps.previewVariant === "hero" ? "hero" : "thumb";
+  const isHeroPreview = previewMode && previewVariant === "hero";
+  const isThumbPreview = previewMode && !isHeroPreview;
+  const previewState = isHeroPreview ? (rawProps.previewState || "focus") : "focus";
+
   const clockTheme = resolveClockTheme(rawProps.clockTheme);
-  const timeLeft = previewMode ? PREVIEW_SAMPLE_TIMER.timeLeft : (rawProps.timeLeft ?? 0);
-  const elapsed = previewMode ? PREVIEW_SAMPLE_TIMER.elapsed : (rawProps.elapsed ?? 0);
+  const timeLeft = previewMode
+    ? previewState === "completed"
+      ? 0
+      : PREVIEW_SAMPLE_TIMER.timeLeft
+    : (rawProps.timeLeft ?? 0);
+  const elapsed = previewMode
+    ? previewState === "completed"
+      ? PREVIEW_SAMPLE_TIMER.total
+      : PREVIEW_SAMPLE_TIMER.elapsed
+    : (rawProps.elapsed ?? 0);
   const total = previewMode ? PREVIEW_SAMPLE_TIMER.total : (rawProps.total ?? 1500);
-  const isBreak = previewMode ? false : Boolean(rawProps.isBreak);
+  const isBreak = isHeroPreview
+    ? previewState === "break"
+    : isThumbPreview
+      ? false
+      : Boolean(rawProps.isBreak);
   const isRunning = previewMode ? false : Boolean(rawProps.isRunning);
-  const isPaused = previewMode ? false : Boolean(rawProps.isPaused);
-  const isCompleted = previewMode ? false : Boolean(rawProps.isCompleted);
-  const showPhaseBadge = previewMode ? false : rawProps.showPhaseBadge !== false;
-  const showSegmentCounters = previewMode ? false : rawProps.showSegmentCounters !== false;
+  const isPaused = isHeroPreview
+    ? previewState === "paused"
+    : isThumbPreview
+      ? false
+      : Boolean(rawProps.isPaused);
+  const isCompleted = isHeroPreview
+    ? previewState === "completed"
+    : isThumbPreview
+      ? false
+      : Boolean(rawProps.isCompleted);
+  const showPhaseBadge = isThumbPreview ? false : rawProps.showPhaseBadge !== false;
+  const showSegmentCounters = isThumbPreview ? false : rawProps.showSegmentCounters !== false;
   const showRing = rawProps.showRing !== false;
   const ringBehavior = rawProps.ringBehavior === "fill" ? "fill" : "countdown";
   const ringThickness = rawProps.ringThickness || "standard";
-  const showRingGlow = previewMode ? false : rawProps.showRingGlow !== false;
-  const showAmbientGlow = previewMode ? false : rawProps.showAmbientGlow !== false;
+  const showRingGlow = isThumbPreview ? false : rawProps.showRingGlow !== false;
+  const showAmbientGlow = isThumbPreview ? false : rawProps.showAmbientGlow !== false;
   const glowIntensity = rawProps.glowIntensity || "standard";
   const glowSpread = rawProps.glowSpread || "standard";
   const dialSize = rawProps.dialSize || "standard";
 
   const status = resolveStatusMeta({ isCompleted, isPaused, isBreak });
-  const sizing = resolveDialSizing(dialSize, timeLeft, previewMode);
-  const formattedTime = formatClockTime(timeLeft);
+  const sizing = resolveDialSizing(dialSize, timeLeft, previewMode, previewVariant);
+  const formattedTime = isCompleted ? "Done" : formatClockTime(timeLeft);
   const progressRatio = resolveActiveProgressRatio({ elapsed, total, ringBehavior, isCompleted });
   const strokeOffset = CLASSIC_RING_CIRCUMFERENCE * (1 - progressRatio);
   const ringStrokeWidth =
     ringThickness === "thin" ? 2.5 : ringThickness === "bold" ? 6 : 4;
   const { opacityClass, spreadClass } = resolveGlowStyles({ glowIntensity, glowSpread });
   const countersNode = resolveSegmentCountersNode({
-    previewMode,
+    previewMode: isThumbPreview,
     showSegmentCounters,
     isBreak,
-    completedFocusSegments: rawProps.completedFocusSegments ?? 0,
-    totalFocusSegments: rawProps.totalFocusSegments ?? 1,
-    completedBreakSegments: rawProps.completedBreakSegments ?? 0,
-    totalBreakSegments: rawProps.totalBreakSegments ?? 0,
+    completedFocusSegments: isHeroPreview ? 1 : (rawProps.completedFocusSegments ?? 0),
+    totalFocusSegments: isHeroPreview ? 4 : (rawProps.totalFocusSegments ?? 1),
+    completedBreakSegments: isHeroPreview ? 0 : (rawProps.completedBreakSegments ?? 0),
+    totalBreakSegments: isHeroPreview ? 3 : (rawProps.totalBreakSegments ?? 0),
   });
 
   const barTransition =
@@ -314,7 +376,9 @@ export function renderClockFace(rawProps = {}) {
 
   const phasePillNode = showPhaseBadge ? (
     <span
-      className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest px-3 py-0.5 rounded-full mb-1 border ${status.toneBg} ${status.toneText} ${status.toneBorder}`}
+      className={`inline-flex items-center gap-1.5 font-bold uppercase tracking-widest rounded-full mb-1 border ${
+        isHeroPreview ? "text-[10px] px-2.5 py-0.5" : "text-[11px] px-3 py-0.5"
+      } ${status.toneBg} ${status.toneText} ${status.toneBorder}`}
     >
       {isPaused || isCompleted ? <status.Icon size={11} aria-hidden="true" /> : null}
       {status.label}
@@ -349,45 +413,54 @@ export function renderClockFace(rawProps = {}) {
           <span aria-hidden="true" className="absolute bottom-1.5 left-1.5 h-2 w-2 border-b border-l border-border/80" />
           <span aria-hidden="true" className="absolute bottom-1.5 right-1.5 h-2 w-2 border-b border-r border-border/80" />
 
-          {!previewMode && showPhaseBadge && (
+          {!isThumbPreview && showPhaseBadge && (
             <div className={`flex items-center gap-1.5 mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] ${status.toneText}`}>
               <span className={`h-1.5 w-1.5 rounded-xs ${status.dotClass}`} aria-hidden="true" />
               <span>{status.label}</span>
             </div>
           )}
 
-          <div
-            className={`flex items-baseline justify-center font-mono font-semibold tracking-tight tabular-nums ${
-              isBreak || isCompleted ? "text-success" : isPaused ? "text-warning" : "text-foreground"
-            }`}
-            aria-label={previewMode ? undefined : formattedTime}
-          >
-            {parts.map((part, idx) => (
-              <React.Fragment key={part.unit}>
-                {idx > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className={`${previewMode ? "mx-0.5 text-[15px]" : "mx-1 sm:mx-1.5 text-3xl sm:text-4xl"} opacity-45 select-none`}
-                  >
-                    :
-                  </span>
-                )}
-                <div className="flex flex-col items-center">
-                  <span className={sizing.digitalTime}>{part.value}</span>
-                  {!previewMode && (
-                    <span className="mt-1 font-mono text-[9px] font-semibold tracking-[0.2em] text-muted-foreground/80">
-                      {part.unit}
+          {isCompleted ? (
+            <div
+              className={`font-mono font-semibold tracking-tight text-success select-none ${sizing.digitalTime}`}
+              aria-label={isThumbPreview ? undefined : "Done"}
+            >
+              Done
+            </div>
+          ) : (
+            <div
+              className={`flex items-baseline justify-center font-mono font-semibold tracking-tight tabular-nums ${
+                isBreak ? "text-success" : isPaused ? "text-warning" : "text-foreground"
+              }`}
+              aria-label={isThumbPreview ? undefined : formattedTime}
+            >
+              {parts.map((part, idx) => (
+                <React.Fragment key={part.unit}>
+                  {idx > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={`${isThumbPreview ? "mx-0.5 text-[15px]" : "mx-1 sm:mx-1.5 text-3xl sm:text-4xl"} opacity-45 select-none`}
+                    >
+                      :
                     </span>
                   )}
-                </div>
-              </React.Fragment>
-            ))}
-          </div>
+                  <div className="flex flex-col items-center">
+                    <span className={sizing.digitalTime}>{part.value}</span>
+                    {!isThumbPreview && (
+                      <span className="mt-1 font-mono text-[9px] font-semibold tracking-[0.2em] text-muted-foreground/80">
+                        {part.unit}
+                      </span>
+                    )}
+                  </div>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
 
           {showRing && (
             <div
               className={`w-full overflow-hidden rounded-full bg-border/50 ${
-                previewMode ? "mt-2 h-1" : "mt-3 h-1.5"
+                isThumbPreview ? "mt-2 h-1" : "mt-3 h-1.5"
               }`}
               role={previewMode ? undefined : "progressbar"}
               aria-valuemin={previewMode ? undefined : 0}
@@ -419,7 +492,7 @@ export function renderClockFace(rawProps = {}) {
         data-timer-state={isCompleted ? "completed" : isPaused ? "paused" : isBreak ? "break" : isRunning ? "running" : "idle"}
         className={`flex flex-col items-center justify-center text-center ${sizing.minimalWrap}`}
       >
-        {!previewMode && showPhaseBadge && (
+        {!isThumbPreview && showPhaseBadge && (
           <div className="flex items-center gap-2 mb-1.5 text-[11px] font-medium uppercase tracking-[0.22em] text-muted-foreground">
             <span className={`h-1.5 w-1.5 rounded-full ${status.dotClass}`} aria-hidden="true" />
             <span className={isPaused || isCompleted || isBreak ? status.toneText : undefined}>
@@ -439,7 +512,7 @@ export function renderClockFace(rawProps = {}) {
         {showRing && (
           <div
             className={`w-full overflow-hidden rounded-full bg-border/45 ${
-              previewMode ? "mt-2 h-[2px] max-w-[84px]" : "mt-3.5 h-[2px]"
+              isThumbPreview ? "mt-2 h-[2px] max-w-[84px]" : "mt-3.5 h-[2px]"
             }`}
             role={previewMode ? undefined : "progressbar"}
             aria-valuemin={previewMode ? undefined : 0}
@@ -475,7 +548,7 @@ export function renderClockFace(rawProps = {}) {
         data-timer-state={isCompleted ? "completed" : isPaused ? "paused" : isBreak ? "break" : isRunning ? "running" : "idle"}
         className={`relative ${
           showRing ? sizing.segmentedBox : "py-2 px-4"
-        } flex items-center justify-center ${previewMode ? "my-0" : "my-1 sm:my-2"}`}
+        } flex items-center justify-center ${isThumbPreview ? "my-0" : "my-1 sm:my-2"}`}
       >
         {showAmbientGlow && (
           <div
@@ -508,7 +581,7 @@ export function renderClockFace(rawProps = {}) {
                   className={isLit ? activeTickClass : "stroke-border/55"}
                   style={{
                     filter:
-                      isLit && showRingGlow && !previewMode
+                      isLit && showRingGlow && !isThumbPreview
                         ? resolveRingDropShadow(true, false, isBreak, isPaused)
                         : undefined,
                     transition: previewMode ? "none" : "stroke 0.25s ease",
@@ -542,7 +615,7 @@ export function renderClockFace(rawProps = {}) {
       data-timer-state={isCompleted ? "completed" : isPaused ? "paused" : isBreak ? "break" : isRunning ? "running" : "idle"}
       className={`relative ${
         showRing ? sizing.circleBox : "py-2 px-4"
-      } flex items-center justify-center ${previewMode ? "my-0" : "my-1 sm:my-2"}`}
+      } flex items-center justify-center ${isThumbPreview ? "my-0" : "my-1 sm:my-2"}`}
     >
       {showAmbientGlow && (
         <div
@@ -579,7 +652,7 @@ export function renderClockFace(rawProps = {}) {
             strokeDashoffset={strokeOffset}
             strokeLinecap="round"
             style={{
-              filter: resolveRingDropShadow(showRingGlow, previewMode, isBreak, isPaused),
+              filter: resolveRingDropShadow(showRingGlow, isThumbPreview, isBreak, isPaused),
               transition: previewMode
                 ? "none"
                 : isRunning && elapsed > 0

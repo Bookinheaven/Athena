@@ -109,24 +109,28 @@ export const NotificationSettings = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-foreground tracking-tight">
-            Audio & Alerts
+            Audio &amp; Alerts
           </h2>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground mt-0.5">
             Manage audio alerts and feedback cues during execution sessions.
           </p>
         </div>
 
         {saveStatus === "saving" && (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary text-muted-foreground text-xs font-medium border border-border/60">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-secondary text-muted-foreground text-xs font-medium border border-border/60">
+            <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
             <span>Saving...</span>
           </span>
         )}
         {saveStatus === "saved" && (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium border border-emerald-500/20 animate-in fade-in">
+          <span
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-success/10 text-success text-xs font-medium border border-success/25 motion-safe:animate-in motion-safe:fade-in"
+          >
             <Check className="h-3.5 w-3.5" />
             <span>Saved</span>
           </span>
@@ -177,14 +181,15 @@ export const NotificationSettings = () => {
             <button
               type="button"
               role="switch"
+              aria-label="Session Sound Effects"
               aria-checked={settings.isSoundEnabled ?? true}
               onClick={() => handleToggle("isSoundEnabled")}
-              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent motion-safe:transition-colors motion-safe:duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 (settings.isSoundEnabled ?? true) ? "bg-primary" : "bg-muted"
               }`}
             >
               <span
-                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out ${
+                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-sm ring-0 motion-safe:transition motion-safe:duration-200 ease-in-out ${
                   (settings.isSoundEnabled ?? true) ? "translate-x-4" : "translate-x-0"
                 }`}
               />
@@ -202,14 +207,15 @@ export const NotificationSettings = () => {
             <button
               type="button"
               role="switch"
+              aria-label="Phase Transition Chime"
               aria-checked={settings.soundOnTransition ?? true}
               onClick={() => handleToggle("soundOnTransition")}
-              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent motion-safe:transition-colors motion-safe:duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 (settings.soundOnTransition ?? true) ? "bg-primary" : "bg-muted"
               }`}
             >
               <span
-                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out ${
+                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-sm ring-0 motion-safe:transition motion-safe:duration-200 ease-in-out ${
                   (settings.soundOnTransition ?? true) ? "translate-x-4" : "translate-x-0"
                 }`}
               />
