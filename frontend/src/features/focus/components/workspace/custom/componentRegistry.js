@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { FocusTaskCard } from "../../task/FocusTaskCard.jsx";
 import { FocusTimerDisplay } from "../FocusTimerDisplay.jsx";
+import { CLOCK_THEME_OPTIONS, DEFAULT_CLOCK_THEME } from "../timerClockThemes.jsx";
 import { FocusControls } from "../FocusControls.jsx";
 import { TodoList } from "../../task/TodoList.jsx";
 import { CurrentProgress } from "../../progress/CurrentProgress.jsx";
@@ -172,12 +173,13 @@ export const COMPONENT_REGISTRY = {
     description: "Circular SVG timer and countdown dial",
     icon: Clock,
     component: FocusTimerDisplay,
-    maxInstances: 1,
+    maxInstances: 2,
     tabletColSpan: 1,
     defaultSize: { width: 352, height: 416 },
     limits: { minWidth: 272, minHeight: 240, maxWidth: 800, maxHeight: 720 },
     defaultConfig: {
       ...APPEARANCE_DEFAULTS,
+      clockTheme: DEFAULT_CLOCK_THEME,
       dialSize: "standard",
       showRing: true,
       ringBehavior: "countdown",
@@ -194,7 +196,7 @@ export const COMPONENT_REGISTRY = {
       {
         key: "showPhaseBadge",
         label: "Show phase pill",
-        description: "Display Deep Focus or Break Interval badge above the clock.",
+        description: "Display Deep Focus, Break, Paused, or Completed indicator.",
         section: "content",
         type: "boolean",
       },
@@ -213,6 +215,14 @@ export const COMPONENT_REGISTRY = {
         type: "boolean",
       },
       {
+        key: "clockTheme",
+        label: "Clock theme",
+        description: "Choose a clock-face design for this timer widget.",
+        section: "appearance",
+        type: "clock-theme",
+        options: CLOCK_THEME_OPTIONS,
+      },
+      {
         key: "dialSize",
         label: "Dial size",
         description: "Choose the timer scale for this widget.",
@@ -226,28 +236,29 @@ export const COMPONENT_REGISTRY = {
       },
       {
         key: "showRing",
-        label: "Show time ring",
-        description: "Display the circular progress ring around the countdown.",
+        label: "Show progress indicator",
+        description: "Display the ring, radial gauge, or linear progress track.",
         section: "appearance",
         type: "boolean",
       },
       {
         key: "ringBehavior",
-        label: "Ring progression",
-        description: "Start full and count down, or fill clockwise as you focus.",
+        label: "Progress direction",
+        description: "Start full and count down, or fill as you focus.",
         section: "appearance",
         type: "select",
         options: [
           { value: "countdown", label: "Countdown (Drain from Full)" },
-          { value: "fill", label: "Progress (Fill Clockwise)" },
+          { value: "fill", label: "Progress (Fill Forward)" },
         ],
       },
       {
         key: "ringThickness",
         label: "Ring weight",
-        description: "Stroke thickness of the circular countdown progress ring.",
+        description: "Stroke thickness of the circular ring or segmented gauge.",
         section: "appearance",
         type: "select",
+        showWhen: { key: "clockTheme", values: ["classic", "segmented"] },
         options: [
           { value: "thin", label: "Thin" },
           { value: "standard", label: "Standard" },
@@ -257,9 +268,10 @@ export const COMPONENT_REGISTRY = {
       {
         key: "showRingGlow",
         label: "Show ring glow",
-        description: "Add a subtle outer glow along the active time ring stroke.",
+        description: "Add a subtle outer glow along the active ring or lit ticks.",
         section: "appearance",
         type: "boolean",
+        showWhen: { key: "clockTheme", values: ["classic", "segmented"] },
       },
       {
         key: "showAmbientGlow",
@@ -267,6 +279,7 @@ export const COMPONENT_REGISTRY = {
         description: "Display soft radial background glow behind the timer.",
         section: "appearance",
         type: "boolean",
+        showWhen: { key: "clockTheme", values: ["classic", "digital", "segmented"] },
       },
       {
         key: "glowIntensity",
@@ -274,6 +287,12 @@ export const COMPONENT_REGISTRY = {
         description: "Adjust strength of the ambient glow behind the timer.",
         section: "appearance",
         type: "select",
+        showWhen: {
+          all: [
+            { key: "clockTheme", values: ["classic", "digital", "segmented"] },
+            { key: "showAmbientGlow", values: [true] },
+          ],
+        },
         options: [
           { value: "subtle", label: "Subtle" },
           { value: "standard", label: "Standard" },
@@ -286,6 +305,12 @@ export const COMPONENT_REGISTRY = {
         description: "Adjust how far the ambient glow radiates beyond the dial.",
         section: "appearance",
         type: "select",
+        showWhen: {
+          all: [
+            { key: "clockTheme", values: ["classic", "digital", "segmented"] },
+            { key: "showAmbientGlow", values: [true] },
+          ],
+        },
         options: [
           { value: "tight", label: "Inside Dial" },
           { value: "standard", label: "Standard Halo" },
@@ -791,7 +816,7 @@ export const COMPONENT_REGISTRY = {
     description: "Completed segments, pauses, and elapsed time",
     icon: BarChart3,
     component: SessionStatsWidget,
-    maxInstances: 1,
+    maxInstances: 2,
     tabletColSpan: 1,
     defaultSize: { width: 432, height: 176 },
     limits: { minWidth: 272, minHeight: 112, maxWidth: 1400, maxHeight: 512 },

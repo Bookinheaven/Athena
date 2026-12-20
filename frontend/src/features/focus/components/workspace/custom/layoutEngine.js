@@ -269,44 +269,188 @@ export function sortInstancesForResponsiveView(instances) {
 }
 
 /**
- * Compute a non-mutating display layout that fits inside constrained desktop/tablet
- * canvas widths (`containerWidth`) without overwriting saved wide-canvas coordinates.
+ * Compute a normalized horizontal free-space anchor in [0, 1] for a widget of
+ * `width` placed at `x` inside `containerWidth`.
+ *   0   -> flush left  (x = grid)
+ *   0.5 -> exact horizontal center (x = (containerWidth - width) / 2)
+ *   1   -> flush right (x = containerWidth - grid - width)
+ */
+export function computeAnchorX(x, width, containerWidth, grid = SNAP_GRID) {
+  const freeSpace = containerWidth - 2 * grid - width;
+  if (!Number.isFinite(freeSpace) || freeSpace <= 0) return 0.5;
+  const ratio = (x - grid) / freeSpace;
+  if (!Number.isFinite(ratio)) return 0;
+  return Math.round(Math.max(0, Math.min(1, ratio)) * 1_000_000) / 1_000_000;
+}
+
+/**
+ * Project a normalized horizontal anchor in [0, 1] back to a pixel `x` coordinate
+ * for the given widget `width` and `containerWidth`, clamped inside `[grid, containerWidth - grid - width]`.
+ */
+export function projectXFromAnchor(anchorX, width, containerWidth, grid = SNAP_GRID) {
+  const freeSpace = Math.max(0, containerWidth - 2 * grid - width);
+  const clamped =
+    typeof anchorX === "number" && Number.isFinite(anchorX)
+      ? Math.max(0, Math.min(1, anchorX))
+      : 0;
+  return grid + Math.round(clamped * freeSpace);
+}
+
+/**
+ * Check whether two widgets in a candidate list overlap with minimum gap.
+ */
+function hasAnyOverlap(rects, gap = WIDGET_GAP) {
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      if (rectsOverlap(rects[i], rects[j], gap)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Compute a non-mutating display layout that preserves relative horizontal alignment
+ * (left / center / right / fractional) across container widths and guarantees zero
+ * overlap without overwriting canonical saved coordinates.
+ *
+ * Strategy:
+ * 1. Fast path: return `items` untouched if nothing needs projection or fitting.
+ * 2. Pass 1 (canonical widths): project each visible widget's `x` using its stored
+ *    `anchorX` (or one derived from its `referenceWidth` / `options.referenceWidth`).
+ *    Keep exact canonical widths when the projected widgets do not overflow or collide.
+ * 3. Pass 2 (constrained fallback): if canonical widths conflict in a narrower container,
+ *    proportionally scale widths (clamped to registry `[minWidth, maxWidth]` and
+ *    available span) relative to each widget's reference width, re-project from anchor,
+ *    and resolve any remaining unavoidable collisions deterministically in reading order
+ *    `(y, x, zIndex, id)` using `findNearestFreePosition` anchored near the intended position.
+ *
  * Supports both versioned instances (`{ layout }`) and flat legacy rects.
  */
 export function fitLayoutToContainer(
   items,
   containerWidth,
   registryOrMeta = {},
-  { grid = SNAP_GRID, gap = WIDGET_GAP } = {}
+  { grid = SNAP_GRID, gap = WIDGET_GAP, referenceWidth = null } = {}
 ) {
   if (!Array.isArray(items) || items.length === 0) return items;
-  if (typeof containerWidth !== "number" || containerWidth <= grid * 2) return items;
+  if (typeof containerWidth !== "number" || !Number.isFinite(containerWidth) || containerWidth <= grid * 2) {
+    return items;
+  }
 
   const rightBound = containerWidth - grid;
+  const availableSpan = Math.max(240, rightBound - grid);
   const visible = items.filter((w) => w?.visible);
   if (visible.length === 0) return items;
 
+  const hasExplicitGlobalRef =
+    typeof referenceWidth === "number" && Number.isFinite(referenceWidth) && referenceWidth > grid * 2;
+
   let maxRight = 0;
   let needsFit = false;
+  let hasAnchorProjection = false;
+
   for (let i = 0; i < visible.length; i++) {
     const r = getRect(visible[i]);
     const right = (r.x || 0) + (r.width || 0);
     if (right > maxRight) maxRight = right;
+
+    const itemRefW =
+      typeof r.referenceWidth === "number" && Number.isFinite(r.referenceWidth) && r.referenceWidth > grid * 2
+        ? r.referenceWidth
+        : hasExplicitGlobalRef
+          ? referenceWidth
+          : null;
+    const hasItemAnchor = typeof r.anchorX === "number" && Number.isFinite(r.anchorX);
+
+    if (itemRefW !== null && Math.abs(containerWidth - itemRefW) >= 1) {
+      hasAnchorProjection = true;
+    } else if (hasItemAnchor && itemRefW === null) {
+      hasAnchorProjection = true;
+    }
+
     if ((r.x || 0) < grid || right > rightBound) {
       needsFit = true;
     }
   }
 
-  if (!needsFit) return items;
+  if (!needsFit && !hasAnchorProjection) {
+    return items;
+  }
 
-  const availableSpan = Math.max(240, rightBound - grid);
-  const originalSpan = Math.max(1, maxRight - grid);
-  const scale = Math.min(1, availableSpan / originalSpan);
+  const computeEffectiveAnchor = (r) => {
+    if (typeof r.anchorX === "number" && Number.isFinite(r.anchorX)) {
+      return Math.max(0, Math.min(1, r.anchorX));
+    }
+    const itemRefW =
+      typeof r.referenceWidth === "number" && Number.isFinite(r.referenceWidth) && r.referenceWidth > grid * 2
+        ? r.referenceWidth
+        : hasExplicitGlobalRef
+          ? referenceWidth
+          : Math.max(containerWidth, maxRight + grid);
+    return computeAnchorX(r.x || grid, r.width || 0, itemRefW, grid);
+  };
 
+  const getItemRefWidth = (r) => {
+    if (typeof r.referenceWidth === "number" && Number.isFinite(r.referenceWidth) && r.referenceWidth > grid * 2) {
+      return r.referenceWidth;
+    }
+    if (hasExplicitGlobalRef) return referenceWidth;
+    return Math.max(containerWidth, maxRight + grid);
+  };
+
+  // Pass 1: Project `x` via normalized anchor while keeping canonical widths
+  let pass1FitsAll = true;
+  const pass1Rects = [];
+  const pass1ById = new Map();
+
+  for (let i = 0; i < visible.length; i++) {
+    const item = visible[i];
+    const r = getRect(item);
+    const width = Math.min(availableSpan, r.width || 0);
+    if ((r.width || 0) > availableSpan) {
+      pass1FitsAll = false;
+    }
+    const anchorX = computeEffectiveAnchor(r);
+    const refW = getItemRefWidth(r);
+    const isExactRefMatch =
+      Math.abs(containerWidth - refW) < 1 && (r.x || 0) >= grid && (r.x || 0) + width <= rightBound;
+
+    const x = isExactRefMatch
+      ? r.x
+      : projectXFromAnchor(anchorX, width, containerWidth, grid);
+    const y = Math.max(grid, r.y || grid);
+    const projected = { x, y, width, height: r.height };
+    pass1Rects.push(projected);
+    pass1ById.set(item.id, projected);
+  }
+
+  // If canonical widths fit with zero collisions, return projected layout without shrinking
+  if (pass1FitsAll && !hasAnyOverlap(pass1Rects, gap)) {
+    let anyChanged = false;
+    const result = items.map((item) => {
+      if (!item?.visible) return item;
+      const r = getRect(item);
+      const next = pass1ById.get(item.id);
+      if (next.x === r.x && next.y === r.y && next.width === r.width) {
+        return item;
+      }
+      anyChanged = true;
+      const fittedRect = { ...r, x: next.x, y: next.y, width: next.width };
+      return item.layout && typeof item.layout === "object"
+        ? { ...item, layout: fittedRect }
+        : { ...item, ...fittedRect };
+    });
+    return anyChanged ? result : items;
+  }
+
+  // Pass 2: Proportionally scale widths relative to each widget's reference span,
+  // re-project from anchor, and resolve unavoidable collisions deterministically in reading order.
+  const orderedVisible = sortInstancesForResponsiveView(visible);
   const placed = [];
-  return items.map((item) => {
-    if (!item.visible) return item;
+  const pass2ById = new Map();
 
+  for (let i = 0; i < orderedVisible.length; i++) {
+    const item = orderedVisible[i];
     const r = getRect(item);
     const metaKey = item.type || item.id;
     const meta = registryOrMeta[metaKey] || {};
@@ -315,16 +459,25 @@ export function fitLayoutToContainer(
     const minW = Math.min(rawMinW, availableSpan);
     const maxW = Math.min(rawMaxW, availableSpan);
 
-    const scaledWidth = Math.max(minW, Math.min(maxW, Math.round(r.width * scale)));
+    const refW = getItemRefWidth(r);
+    const refSpan = Math.max(1, refW - 2 * grid);
+    const widthScale = Math.min(1, availableSpan / refSpan);
+
+    const rawWidth = r.width || 0;
+    const scaledWidth =
+      widthScale < 1
+        ? Math.max(minW, Math.min(maxW, Math.round(rawWidth * widthScale)))
+        : Math.min(maxW, rawWidth);
     const width = Math.min(availableSpan, scaledWidth);
-    let x = grid + Math.round(Math.max(0, (r.x || grid) - grid) * scale);
+
+    const anchorX = computeEffectiveAnchor(r);
+    let x = projectXFromAnchor(anchorX, width, containerWidth, grid);
     if (x + width > rightBound) {
       x = Math.max(grid, rightBound - width);
     }
-
     let y = Math.max(grid, r.y || grid);
-    const candidate = { x, y, width, height: r.height };
 
+    const candidate = { x, y, width, height: r.height };
     if (placed.some((other) => rectsOverlap(candidate, other, gap))) {
       const resolved = findNearestFreePosition({
         targetX: x,
@@ -341,11 +494,20 @@ export function fitLayoutToContainer(
     }
 
     const fittedRect = { ...r, x, y, width };
-    placed.push(fittedRect);
+    placed.push({ ...fittedRect, visible: true });
+    pass2ById.set(item.id, fittedRect);
+  }
 
-    if (item.layout && typeof item.layout === "object") {
-      return { ...item, layout: fittedRect };
+  return items.map((item) => {
+    if (!item?.visible) return item;
+    const fittedRect = pass2ById.get(item.id);
+    if (!fittedRect) return item;
+    const r = getRect(item);
+    if (fittedRect.x === r.x && fittedRect.y === r.y && fittedRect.width === r.width) {
+      return item;
     }
-    return { ...item, ...fittedRect };
+    return item.layout && typeof item.layout === "object"
+      ? { ...item, layout: fittedRect }
+      : { ...item, ...fittedRect };
   });
 }

@@ -21,6 +21,18 @@ import {
   getDefaultInstanceConfig,
   normalizeInstanceConfig,
 } from "./workspaceSchema.js";
+import { ClockThemePicker } from "./ClockThemePicker.jsx";
+
+function matchesShowWhen(condition, draftConfig) {
+  if (!condition) return true;
+  if (Array.isArray(condition.all)) {
+    return condition.all.every((sub) => matchesShowWhen(sub, draftConfig));
+  }
+  if (condition.key && Array.isArray(condition.values)) {
+    return condition.values.includes(draftConfig?.[condition.key]);
+  }
+  return true;
+}
 
 export function validateWidgetConfigDraft(type, draftConfig) {
   const def = getComponentDefinition(type);
@@ -67,7 +79,9 @@ export const WidgetConfigDialog = ({
     return null;
   }
 
-  const fields = Array.isArray(def.configFields) ? def.configFields : [];
+  const fields = Array.isArray(def.configFields)
+    ? def.configFields.filter((f) => matchesShowWhen(f.showWhen, draftConfig))
+    : [];
   const Icon = def.icon;
   const contentFields = fields.filter((f) => f.section !== "appearance");
   const appearanceFields = fields.filter((f) => f.section === "appearance");
@@ -203,6 +217,21 @@ export const WidgetConfigDialog = ({
                       />
                     </button>
                   </div>
+                );
+              }
+
+              if (field.type === "clock-theme") {
+                return (
+                  <ClockThemePicker
+                    key={field.key}
+                    idPrefix={fieldId}
+                    label={field.label}
+                    description={field.description}
+                    value={value}
+                    options={field.options}
+                    previewConfig={draftConfig}
+                    onChange={(nextTheme) => updateField(field.key, nextTheme)}
+                  />
                 );
               }
 

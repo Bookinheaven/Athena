@@ -446,7 +446,9 @@ export const FocusWorkspace = ({
   return (
     <div
       ref={containerRef}
-      className="relative min-h-screen w-full flex flex-col bg-background text-foreground overflow-x-hidden select-none"
+      className={`relative w-full flex flex-col bg-background text-foreground overflow-x-hidden select-none ${
+        isDeepFocus ? "h-screen overflow-y-auto" : "min-h-screen"
+      }`}
     >
       {/* Header hidden in Zen mode */}
       {workspaceMode !== "zen" && (

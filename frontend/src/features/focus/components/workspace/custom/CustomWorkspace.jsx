@@ -19,6 +19,7 @@ import {
   SNAP_GRID,
   snapToGrid,
   getRect,
+  computeAnchorX,
   findNearestFreePosition,
   constrainResize,
   fitLayoutToContainer,
@@ -152,7 +153,7 @@ export const CustomWorkspace = ({
     });
     ro.observe(containerRef.current);
     return () => ro.disconnect();
-  }, [isEditMode, isFreeform]);
+  }, [isEditMode, isFreeform, portalContainer]);
 
   const storageKey = useMemo(
     () => getWorkspaceStorageKeys(userId).v4Key,
@@ -288,21 +289,41 @@ export const CustomWorkspace = ({
   const handleAddInstance = useCallback(
     (type) => {
       const prevWorkspace = workspaceRef.current;
+      const widthLimit = containerWidthRef.current;
       const created = createComponentInstance(type, {
         existingInstances: prevWorkspace.instances,
-        containerWidth: containerWidthRef.current,
+        containerWidth: widthLimit,
       });
       if (!created) return null;
 
+      const nextPos = findNearestFreePosition({
+        targetX: created.layout.x,
+        targetY: created.layout.y,
+        width: created.layout.width,
+        height: created.layout.height,
+        otherWidgets: effectiveInstancesRef.current.filter((inst) => inst.visible),
+        containerWidth: widthLimit,
+      });
+      const positioned = {
+        ...created,
+        layout: {
+          ...created.layout,
+          x: nextPos.x,
+          y: nextPos.y,
+          anchorX: computeAnchorX(nextPos.x, created.layout.width, widthLimit),
+          referenceWidth: Math.round(widthLimit),
+        },
+      };
+
       const nextWorkspace = {
         ...prevWorkspace,
-        instances: [...prevWorkspace.instances, created],
+        instances: [...prevWorkspace.instances, positioned],
       };
       workspaceRef.current = nextWorkspace;
       setWorkspace(nextWorkspace);
-      setSelectedWidgetId(created.id);
+      setSelectedWidgetId(positioned.id);
       persistWorkspaceNow(nextWorkspace);
-      return created;
+      return positioned;
     },
     [persistWorkspaceNow]
   );
@@ -320,14 +341,17 @@ export const CustomWorkspace = ({
       let nextPos = { x: targetRect.x, y: targetRect.y };
 
       if (willBeVisible) {
-        const otherVisible = prev.filter((inst) => inst.visible && inst.id !== instanceId);
+        const widthLimit = containerWidthRef.current;
+        const otherVisible = effectiveInstancesRef.current.filter(
+          (inst) => inst.visible && inst.id !== instanceId
+        );
         nextPos = findNearestFreePosition({
           targetX: targetRect.x || SNAP_GRID,
           targetY: targetRect.y || SNAP_GRID,
           width: targetRect.width,
           height: targetRect.height,
           otherWidgets: otherVisible,
-          containerWidth: containerWidthRef.current,
+          containerWidth: widthLimit,
         });
       }
 
@@ -338,7 +362,20 @@ export const CustomWorkspace = ({
             ? {
                 ...inst,
                 visible: willBeVisible,
-                layout: { ...inst.layout, x: nextPos.x, y: nextPos.y },
+                layout:
+                  willBeVisible && (nextPos.x !== targetRect.x || nextPos.y !== targetRect.y)
+                    ? {
+                        ...inst.layout,
+                        x: nextPos.x,
+                        y: nextPos.y,
+                        anchorX: computeAnchorX(
+                          nextPos.x,
+                          targetRect.width,
+                          containerWidthRef.current
+                        ),
+                        referenceWidth: Math.round(containerWidthRef.current),
+                      }
+                    : { ...inst.layout, x: nextPos.x, y: nextPos.y },
               }
             : inst
         ),
@@ -441,11 +478,12 @@ export const CustomWorkspace = ({
       return fitLayoutToContainer(
         workspace.instances,
         containerWidth,
-        COMPONENT_REGISTRY
+        COMPONENT_REGISTRY,
+        { referenceWidth: workspace.referenceWidth }
       );
     }
     return sortInstancesForResponsiveView(workspace.instances);
-  }, [isFreeform, workspace.instances, containerWidth]);
+  }, [isFreeform, workspace.instances, workspace.referenceWidth, containerWidth]);
 
   const effectiveInstancesRef = useRef(effectiveInstances);
   effectiveInstancesRef.current = effectiveInstances;
@@ -463,7 +501,7 @@ export const CustomWorkspace = ({
       );
       const widthLimit = containerWidthRef.current;
       const limits = getComponentLimits(targetWidget.type);
-      let nextInstances;
+      let nextTargetLayout = null;
 
       if (type === "move") {
         const nextPos = findNearestFreePosition({
@@ -474,11 +512,15 @@ export const CustomWorkspace = ({
           otherWidgets: otherVisible,
           containerWidth: widthLimit,
         });
-        nextInstances = baseInstances.map((inst) =>
-          inst.id === instanceId
-            ? { ...inst, layout: { ...rect, x: nextPos.x, y: nextPos.y } }
-            : inst
-        );
+        nextTargetLayout =
+          dx !== 0
+            ? {
+                x: nextPos.x,
+                y: nextPos.y,
+                anchorX: computeAnchorX(nextPos.x, rect.width, widthLimit),
+                referenceWidth: Math.round(widthLimit),
+              }
+            : { x: nextPos.x, y: nextPos.y };
       } else {
         const constrained = constrainResize({
           targetWidget,
@@ -491,21 +533,31 @@ export const CustomWorkspace = ({
           minHeight: limits.minHeight,
           maxHeight: limits.maxHeight,
         });
-        nextInstances = baseInstances.map((inst) =>
-          inst.id === instanceId
+        nextTargetLayout =
+          dw !== 0
             ? {
-                ...inst,
-                layout: {
-                  ...rect,
-                  width: constrained.width,
-                  height: constrained.height,
-                },
+                width: constrained.width,
+                height: constrained.height,
+                anchorX: computeAnchorX(rect.x, constrained.width, widthLimit),
+                referenceWidth: Math.round(widthLimit),
               }
-            : inst
-        );
+            : {
+                width: constrained.width,
+                height: constrained.height,
+              };
       }
 
-      const nextWorkspace = { ...workspaceRef.current, instances: nextInstances };
+      // Only update the adjusted instance on canonical state so derived responsive
+      // coordinates of sibling instances are never persisted over saved layouts.
+      const prevWorkspace = workspaceRef.current;
+      const nextWorkspace = {
+        ...prevWorkspace,
+        instances: prevWorkspace.instances.map((inst) =>
+          inst.id === instanceId
+            ? { ...inst, layout: { ...inst.layout, ...nextTargetLayout } }
+            : inst
+        ),
+      };
       workspaceRef.current = nextWorkspace;
       setWorkspace(nextWorkspace);
       scheduleDebouncedSave(nextWorkspace);
@@ -669,6 +721,8 @@ export const CustomWorkspace = ({
         const maxZ = getMaxZIndex(latestInstances);
         const alreadyTop = isAlreadyUniquelyOnTop(latestInstances, instanceId);
 
+        const nextAnchorX = computeAnchorX(currentBestFreePos.x, widgetW, widthLimit);
+        const nextRefWidth = Math.round(widthLimit);
         const nextWorkspace = {
           ...latestWorkspace,
           instances: latestInstances.map((inst) =>
@@ -679,6 +733,8 @@ export const CustomWorkspace = ({
                     ...inst.layout,
                     x: currentBestFreePos.x,
                     y: currentBestFreePos.y,
+                    anchorX: nextAnchorX,
+                    referenceWidth: nextRefWidth,
                     zIndex: alreadyTop ? inst.layout.zIndex : maxZ + 1,
                   },
                 }
@@ -825,6 +881,8 @@ export const CustomWorkspace = ({
         const maxZ = getMaxZIndex(latestInstances);
         const alreadyTop = isAlreadyUniquelyOnTop(latestInstances, instanceId);
 
+        const nextAnchorX = computeAnchorX(startRect.x, lastW, widthLimit);
+        const nextRefWidth = Math.round(widthLimit);
         const nextWorkspace = {
           ...latestWorkspace,
           instances: latestInstances.map((inst) =>
@@ -835,6 +893,8 @@ export const CustomWorkspace = ({
                     ...inst.layout,
                     width: lastW,
                     height: lastH,
+                    anchorX: nextAnchorX,
+                    referenceWidth: nextRefWidth,
                     zIndex: alreadyTop ? inst.layout.zIndex : maxZ + 1,
                   },
                 }

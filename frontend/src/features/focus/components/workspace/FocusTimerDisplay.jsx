@@ -1,12 +1,15 @@
-import React, { useMemo, useState } from "react";
-import { Clock, Plus, Minus, Target, Coffee } from "lucide-react";
+import React, { useState } from "react";
+import { Clock, Plus, Minus } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 import { Input } from "@/components/ui/input.jsx";
 import { useFocusTimer } from "../../hooks/useFocusTimer.js";
 import { INITIAL_STATE } from "../../runtime/focusReducer.js";
+import {
+  PREVIEW_SAMPLE_TIMER,
+  renderClockFace,
+  resolveClockTheme,
+} from "./timerClockThemes.jsx";
 
-const RADIUS = 45;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const STATIC_TIMER_REF = { current: null };
 
 export const FocusTimerDisplay = ({
@@ -16,6 +19,8 @@ export const FocusTimerDisplay = ({
   currentSegment,
   isIdle,
   isRunning,
+  isPaused: isPausedProp,
+  isCompleted: isCompletedProp,
   plannedDuration,
   onSelectDuration,
   totalFocusSegments,
@@ -23,13 +28,19 @@ export const FocusTimerDisplay = ({
   totalBreakSegments,
   completedBreakSegments,
   config = {},
+  previewMode = false,
 }) => {
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [customMinutes, setCustomMinutes] = useState(25);
 
+  const clockTheme = resolveClockTheme(config?.clockTheme);
   const dialSize = config?.dialSize || "standard";
   const showRing = config?.showRing !== false;
-  const ringBehavior = config?.ringBehavior || (Object.prototype.hasOwnProperty.call(config || {}, "ringBehavior") ? "countdown" : "fill");
+  const ringBehavior =
+    config?.ringBehavior ||
+    (Object.prototype.hasOwnProperty.call(config || {}, "ringBehavior")
+      ? "countdown"
+      : "fill");
   const ringThickness = config?.ringThickness || "standard";
   const showRingGlow = config?.showRingGlow !== false;
   const showPhaseBadge = config?.showPhaseBadge !== false;
@@ -39,76 +50,45 @@ export const FocusTimerDisplay = ({
   const glowIntensity = config?.glowIntensity || "standard";
   const glowSpread = config?.glowSpread || "standard";
 
-  const ringStrokeWidth =
-    ringThickness === "thin" ? 2.5 : ringThickness === "bold" ? 6 : 4;
-
-  const glowOpacityClass =
-    glowIntensity === "subtle"
-      ? "opacity-15"
-      : glowIntensity === "vivid"
-        ? "opacity-40"
-        : "opacity-25";
-
-  const glowSpreadClass =
-    glowSpread === "tight"
-      ? "inset-1 blur-2xl"
-      : glowSpread === "wide"
-        ? "-inset-12 blur-[96px]"
-        : "-inset-6 blur-[72px]";
-
-  const dialContainerClass =
-    dialSize === "compact"
-      ? "w-40 h-40 sm:w-48 sm:h-48"
-      : dialSize === "large"
-        ? "w-60 h-60 sm:w-72 sm:h-72 md:w-80 md:h-80"
-        : "w-52 h-52 sm:w-64 sm:h-64 md:w-72 md:h-72";
-
-  const useInternalTimer = Boolean(runtime) && typeof elapsedProp !== "number";
+  const useInternalTimer =
+    !previewMode && Boolean(runtime) && typeof elapsedProp !== "number";
   const liveTimer = useFocusTimer({
     timerRef: useInternalTimer ? runtime.timerRef : STATIC_TIMER_REF,
     runtimeState: useInternalTimer ? runtime.state : INITIAL_STATE,
   });
 
-  const elapsed = typeof elapsedProp === "number" ? elapsedProp : liveTimer.elapsed;
-  const timeLeft =
-    typeof timeLeftProp === "number"
+  const elapsed = previewMode
+    ? PREVIEW_SAMPLE_TIMER.elapsed
+    : typeof elapsedProp === "number"
+      ? elapsedProp
+      : liveTimer.elapsed;
+  const timeLeft = previewMode
+    ? PREVIEW_SAMPLE_TIMER.timeLeft
+    : typeof timeLeftProp === "number"
       ? timeLeftProp
       : isIdle && elapsed === 0
         ? plannedDuration
         : liveTimer.timeLeft;
 
-  const dialTimeClass =
-    dialSize === "compact"
-      ? timeLeft >= 3600
-        ? "text-2xl sm:text-3xl"
-        : "text-3xl sm:text-4xl"
-      : dialSize === "large"
-        ? timeLeft >= 3600
-          ? "text-4xl sm:text-5xl md:text-6xl"
-          : "text-5xl sm:text-6xl md:text-7xl"
-        : null;
-
-  const total = currentSegment?.totalDuration || plannedDuration || 1500;
-  const isBreak = currentSegment?.type === "break";
-
-  // Calculate circular SVG progress stroke
-  const strokeOffset = useMemo(() => {
-    const remaining = Math.max(0, total - elapsed);
-    const ratio = total > 0 ? remaining / total : 1;
-    return ringBehavior === "countdown"
-      ? CIRCUMFERENCE * (1 - ratio)
-      : CIRCUMFERENCE * ratio;
-  }, [total, elapsed, ringBehavior]);
-
-  // Format time HH:MM:SS or MM:SS
-  const formatTime = (totalSeconds) => {
-    const s = Math.max(0, Math.floor(totalSeconds));
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const sec = s % 60;
-    const pad = (n) => n.toString().padStart(2, "0");
-    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
-  };
+  const total = previewMode
+    ? PREVIEW_SAMPLE_TIMER.total
+    : currentSegment?.totalDuration || plannedDuration || 1500;
+  const isBreak = previewMode ? false : currentSegment?.type === "break";
+  const effectiveIsRunning = previewMode ? false : Boolean(isRunning);
+  const effectiveIsIdle = previewMode ? false : Boolean(isIdle);
+  const isCompleted = previewMode
+    ? false
+    : typeof isCompletedProp === "boolean"
+      ? isCompletedProp
+      : Boolean(runtime?.isCompleted) ||
+        (!effectiveIsIdle && !effectiveIsRunning && total > 0 && timeLeft === 0);
+  const isPaused = previewMode
+    ? false
+    : !isCompleted &&
+      (typeof isPausedProp === "boolean"
+        ? isPausedProp
+        : Boolean(runtime?.isPaused) ||
+          (!effectiveIsRunning && !effectiveIsIdle && elapsed > 0 && timeLeft > 0));
 
   const presetDurations = [
     { label: "15m", seconds: 15 * 60, title: "Short Focus" },
@@ -125,102 +105,35 @@ export const FocusTimerDisplay = ({
 
   return (
     <div className="flex flex-col items-center justify-center relative w-full select-none">
-      <div
-        className={`relative ${
-          showRing ? dialContainerClass : "py-2 px-4"
-        } flex items-center justify-center my-1 sm:my-2`}
-      >
-        {showAmbientGlow && (
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute rounded-full motion-safe:transition-all motion-safe:duration-1000 ${
-              showRing ? glowSpreadClass : "-inset-4 blur-[64px]"
-            } ${glowOpacityClass} ${
-              isBreak ? "bg-emerald-500" : "bg-primary"
-            }`}
-          />
-        )}
+      {renderClockFace({
+        clockTheme,
+        dialSize,
+        timeLeft,
+        elapsed,
+        total,
+        isBreak,
+        isRunning: effectiveIsRunning,
+        isPaused,
+        isIdle: effectiveIsIdle,
+        isCompleted,
+        previewMode,
+        showPhaseBadge,
+        showSegmentCounters,
+        showRing,
+        ringBehavior,
+        ringThickness,
+        showRingGlow,
+        showAmbientGlow,
+        glowIntensity,
+        glowSpread,
+        completedFocusSegments,
+        totalFocusSegments,
+        completedBreakSegments,
+        totalBreakSegments,
+      })}
 
-        {showRing && (
-          <svg
-            className="absolute inset-0 w-full h-full transform -rotate-90 overflow-visible"
-            viewBox="0 0 100 100"
-          >
-            <circle
-              cx="50"
-              cy="50"
-              r={RADIUS}
-              className="stroke-border/60"
-              strokeWidth={ringStrokeWidth}
-              fill="none"
-            />
-
-            <circle
-              cx="50"
-              cy="50"
-              r={RADIUS}
-              className={isBreak ? "stroke-emerald-500" : "stroke-primary"}
-              strokeWidth={ringStrokeWidth}
-              fill="none"
-              strokeDasharray={CIRCUMFERENCE}
-              strokeDashoffset={strokeOffset}
-              strokeLinecap="round"
-              style={{
-                filter: showRingGlow
-                  ? isBreak
-                    ? "drop-shadow(0 0 10px color-mix(in srgb, var(--success, #10b981) 40%, transparent))"
-                    : "drop-shadow(0 0 12px color-mix(in srgb, var(--primary) 38%, transparent))"
-                  : undefined,
-                transition:
-                  isRunning && elapsed > 0
-                    ? "stroke-dashoffset 1s linear, stroke 0.3s ease"
-                    : "stroke 0.3s ease",
-              }}
-            />
-          </svg>
-        )}
-
-        <div className="relative z-10 flex flex-col items-center justify-center text-center">
-          {showPhaseBadge && (
-            <span
-              className={`text-[11px] font-bold uppercase tracking-widest px-3 py-0.5 rounded-full mb-1 border ${
-                isBreak
-                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                  : "bg-primary/10 text-primary border-primary/20"
-              }`}
-            >
-              {isBreak ? "Break Interval" : "Deep Focus"}
-            </span>
-          )}
-
-          <div
-            className={`font-black tracking-tight tabular-nums drop-shadow-sm select-none ${
-              dialTimeClass ||
-              (timeLeft >= 3600 ? "text-3xl sm:text-4xl md:text-5xl" : "text-4xl sm:text-5xl md:text-6xl")
-            } ${isBreak ? "text-emerald-400" : "text-foreground"}`}
-          >
-            {formatTime(timeLeft)}
-          </div>
-
-          {showSegmentCounters && (
-            <div className="flex items-center gap-3 mt-2 text-xs font-semibold text-muted-foreground">
-              <span className="flex items-center gap-1">
-                <Target size={12} className={isBreak ? "text-muted-foreground" : "text-primary"} />
-                {completedFocusSegments} / {totalFocusSegments}
-              </span>
-              {totalBreakSegments > 0 && (
-                <span className="flex items-center gap-1">
-                  <Coffee size={12} className={isBreak ? "text-emerald-400" : "text-muted-foreground"} />
-                  {completedBreakSegments} / {totalBreakSegments}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Duration picker before start */}
-      {showDurationPresets && isIdle && elapsed === 0 && (
+      {/* Duration picker before start (never rendered in previewMode) */}
+      {!previewMode && showDurationPresets && effectiveIsIdle && elapsed === 0 && (
         <div className="mt-2 sm:mt-4 flex flex-col items-center gap-2.5 sm:gap-3">
           <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
             {presetDurations.map((p) => {

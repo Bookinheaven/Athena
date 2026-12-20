@@ -580,7 +580,7 @@ export const Notes = ({
   if (!show) return null;
 
   return (
-    <div className={`flex flex-col h-full w-full ${hideHeader ? "bg-transparent" : "bg-card"}`}>
+    <div className={`flex flex-col h-full w-full p-4 ${hideHeader ? "bg-transparent" : "bg-card"}`}>
       {!hideHeader && (
         <div className="flex justify-between items-center px-5 py-4 border-b border-border bg-card/80 backdrop-blur-md shrink-0 z-20">
           <h3 className="text-sm font-black tracking-wide text-foreground flex items-center gap-2">

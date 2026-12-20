@@ -99,7 +99,7 @@ export function normalizeInstanceConfig(type, rawConfig) {
 
     if (field.type === "boolean") {
       base[field.key] = typeof incoming === "boolean" ? incoming : Boolean(defaultVal);
-    } else if (field.type === "select") {
+    } else if (field.type === "select" || field.type === "clock-theme") {
       const validValues = new Set((field.options || []).map((o) => o.value));
       base[field.key] =
         typeof incoming === "string" && validValues.has(incoming)
@@ -146,7 +146,7 @@ export function normalizeInstanceLayout(type, rawLayout = {}) {
   const limits = getComponentLimits(type);
   const defaultSize = def?.defaultSize || { width: 352, height: 256 };
 
-  return {
+  const layout = {
     x: clampCoordinate(rawLayout?.x, SNAP_GRID),
     y: clampCoordinate(rawLayout?.y, SNAP_GRID),
     width: clampDimension(rawLayout?.width, limits.minWidth, limits.maxWidth, defaultSize.width),
@@ -156,6 +156,20 @@ export function normalizeInstanceLayout(type, rawLayout = {}) {
         ? Math.max(1, Math.round(rawLayout.zIndex))
         : 1,
   };
+
+  if (typeof rawLayout?.anchorX === "number" && Number.isFinite(rawLayout.anchorX)) {
+    layout.anchorX = Math.round(Math.max(0, Math.min(1, rawLayout.anchorX)) * 1_000_000) / 1_000_000;
+  }
+
+  if (
+    typeof rawLayout?.referenceWidth === "number" &&
+    Number.isFinite(rawLayout.referenceWidth) &&
+    rawLayout.referenceWidth > SNAP_GRID * 2
+  ) {
+    layout.referenceWidth = Math.round(rawLayout.referenceWidth);
+  }
+
+  return layout;
 }
 
 export function createDefaultWorkspace() {
