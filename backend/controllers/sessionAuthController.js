@@ -20,6 +20,7 @@ import defaultUserRepository, { normalizeUserId } from "../repositories/userRepo
 import { sendSafeError } from "../utils/httpError.js";
 import AuthService from "../services/authService.js";
 import defaultSessionAuthService from "../services/sessionAuthService.js";
+import defaultPresenceService from "../services/presenceService.js";
 
 function toSafeSessionDto(createdOrAuth) {
   const expSec = createdOrAuth.absoluteExpiresAt;
@@ -34,6 +35,7 @@ function toSafeSessionDto(createdOrAuth) {
 export function createSessionAuthController(deps = {}) {
   const sessionAuthService = deps.sessionAuthService || defaultSessionAuthService;
   const authService = deps.authService || AuthService;
+  const presenceService = deps.presenceService || defaultPresenceService;
   const userRepository = deps.userRepository || defaultUserRepository;
   const resolveDb = deps.getDb || getDrizzleDb;
   const envObj = deps.envObj || env;
@@ -123,6 +125,15 @@ export function createSessionAuthController(deps = {}) {
 
         const csrfToken = deriveSessionCsrfToken(created.sessionId, hmacSecret);
 
+        presenceService
+          .markOnline({
+            userId: user.id,
+            sessionId: created.sessionId,
+            clientType: "web",
+            deviceLabel: created.deviceLabel || "",
+          })
+          .catch(() => null);
+
         return res.json({
           success: true,
           message: "Login successful",
@@ -180,6 +191,15 @@ export function createSessionAuthController(deps = {}) {
           userAgent: req.headers?.["user-agent"] || "",
         });
 
+        presenceService
+          .markOnline({
+            userId: user.id,
+            sessionId: created.sessionId,
+            clientType: "electron",
+            deviceLabel: created.deviceLabel || "",
+          })
+          .catch(() => null);
+
         return res.json({
           success: true,
           message: "Desktop login successful",
@@ -235,6 +255,8 @@ export function createSessionAuthController(deps = {}) {
           reason: "logout",
         });
 
+        presenceService.markOffline(req.user.id).catch(() => null);
+
         if (req.auth.transport === "cookie") {
           clearActiveSessionCookie(res, envObj);
           const rawGroupToken = req.cookies?.[groupCookieName];
@@ -277,6 +299,8 @@ export function createSessionAuthController(deps = {}) {
           userRepo: userRepository,
           db: resolveDb(),
         });
+
+        presenceService.markOffline(req.user.id).catch(() => null);
 
         if (req.auth.transport === "cookie") {
           clearActiveSessionCookie(res, envObj);

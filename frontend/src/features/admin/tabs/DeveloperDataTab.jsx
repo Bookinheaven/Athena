@@ -40,37 +40,37 @@ const GENERATION_PROFILES = [
     id: 'realistic',
     title: 'Realistic history',
     desc: 'Balanced study pattern (~70% completion, 1-3 daily sessions, steady progress)',
-    badgeColor: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10'
+    badgeColor: 'text-success border-success/30 bg-success/10'
   },
   {
     id: 'focus_heavy',
     title: 'Focus-heavy history',
     desc: 'High concentration of deep work sessions (3-5 sessions/day, 45-60 min blocks)',
-    badgeColor: 'text-violet-400 border-violet-500/30 bg-violet-500/10'
+    badgeColor: 'text-primary border-primary/30 bg-primary/10'
   },
   {
     id: 'planner_heavy',
     title: 'Planner-heavy history',
     desc: 'Extensive task occurrences & scheduled calendar time blocks with lower session time',
-    badgeColor: 'text-amber-400 border-amber-500/30 bg-amber-500/10'
+    badgeColor: 'text-warning border-warning/30 bg-warning/10'
   },
   {
     id: 'inconsistent',
     title: 'Inconsistent history',
     desc: 'Sporadic activity clusters, frequent abandoned sessions (~30%), broken streaks',
-    badgeColor: 'text-rose-400 border-rose-500/30 bg-rose-500/10'
+    badgeColor: 'text-destructive border-destructive/30 bg-destructive/10'
   },
   {
     id: 'overloaded',
     title: 'Overloaded period',
     desc: 'Packed schedule, high task density (6+ daily tasks), elevated stress and reschedule rate',
-    badgeColor: 'text-orange-400 border-orange-500/30 bg-orange-500/10'
+    badgeColor: 'text-warning border-warning/30 bg-warning/10'
   },
   {
     id: 'custom',
     title: 'Custom',
     desc: 'Manually specify multipliers, target dates, and custom behavioral parameters',
-    badgeColor: 'text-cyan-400 border-cyan-500/30 bg-cyan-500/10'
+    badgeColor: 'text-info border-info/30 bg-info/10'
   }
 ];
 
@@ -370,23 +370,23 @@ export function DeveloperDataTab({ targetUserId }) {
   };
 
   return (
-    <div className="max-w-4xl space-y-6 pb-12">
+    <div className="w-full space-y-6 pb-8">
       {/* ── Page Header & Top Tabs ── */}
-      <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold tracking-tight text-foreground flex items-center gap-2">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
             Developer Data
-            <span className="font-mono text-[10px] font-normal uppercase tracking-widest px-2 py-0.5 rounded bg-muted text-muted-foreground border border-border/40">
+            <span className="font-mono text-[10px] font-medium uppercase tracking-widest px-2 py-0.5 rounded-md bg-secondary text-muted-foreground border border-border/60">
               dev-fixtures
             </span>
-          </h2>
-          <p className="text-xs text-muted-foreground mt-1">
+          </h1>
+          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
             Simulate realistic activity, test timeline flows, and seed database accounts with synthetic sessions.
           </p>
         </div>
 
         {/* Segmented Top Buttons / Tabs */}
-        <div className="inline-flex rounded-lg border border-border/50 bg-muted/20 p-1 gap-1">
+        <div className="inline-flex rounded-xl border border-border/60 bg-secondary/40 p-1 gap-1">
           <button
             type="button"
             onClick={() => {
@@ -417,14 +417,13 @@ export function DeveloperDataTab({ targetUserId }) {
                 : "text-muted-foreground hover:text-foreground hover:bg-muted/30"
             )}
           >
-            <UserPlus className="size-3.5 text-blue-400" />
+            <UserPlus className="size-3.5 text-info" />
             Create New Test User
           </button>
         </div>
-
-        {/* Divider */}
-        <div className="h-px w-full bg-border/40" />
       </div>
+
+      <div className="h-px w-full bg-border/60" />
 
       {/* ══════════════════════════════════════════════════════
           MODE 1: ADD DATA TO USER
@@ -511,7 +510,7 @@ export function DeveloperDataTab({ targetUserId }) {
                               ({user.email})
                             </span>
                             {user.accountType === 'admin' && (
-                              <span className="text-[9px] px-1 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                              <span className="text-[9px] px-1 rounded bg-warning/10 text-warning border border-warning/25">
                                 admin
                               </span>
                             )}
@@ -704,7 +703,7 @@ export function DeveloperDataTab({ targetUserId }) {
                 variant="ghost"
                 onClick={handleCleanupUser}
                 disabled={isCleaning || !selectedUserId}
-                className="h-9 font-mono text-xs font-semibold px-3 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
+                className="h-9 font-mono text-xs font-semibold px-3 text-destructive hover:text-destructive hover:bg-destructive/10"
               >
                 {isCleaning ? (
                   <Loader2 className="size-3.5 animate-spin mr-1.5" />
@@ -731,7 +730,7 @@ export function DeveloperDataTab({ targetUserId }) {
             <div className="rounded-xl border border-border/50 bg-card/90 backdrop-blur-sm overflow-hidden p-5 space-y-4 shadow-sm animate-in fade-in slide-in-from-top-2 duration-200">
               <div className="flex items-center justify-between border-b border-border/30 pb-3">
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className={cn("size-4", validationResult.valid ? "text-emerald-400" : "text-destructive")} />
+                  <ShieldCheck className={cn("size-4", validationResult.valid ? "text-success" : "text-destructive")} />
                   <span className="font-mono text-xs font-bold uppercase tracking-wider">
                     Developer Dataset Validation
                   </span>
@@ -740,7 +739,7 @@ export function DeveloperDataTab({ targetUserId }) {
                   className={cn(
                     "font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded border",
                     validationResult.valid
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                      ? "border-success/30 bg-success/10 text-success"
                       : "border-destructive/30 bg-destructive/10 text-destructive"
                   )}
                 >
@@ -752,7 +751,7 @@ export function DeveloperDataTab({ targetUserId }) {
                 {Object.entries(validationResult.checks || {}).map(([key, check]) => (
                   <div key={key} className="flex items-start gap-2 p-2.5 rounded-lg bg-muted/10 border border-border/20">
                     {check.passed ? (
-                      <CheckCircle2 className="size-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      <CheckCircle2 className="size-3.5 text-success shrink-0 mt-0.5" />
                     ) : (
                       <AlertCircle className="size-3.5 text-destructive shrink-0 mt-0.5" />
                     )}
@@ -815,7 +814,7 @@ export function DeveloperDataTab({ targetUserId }) {
                   </div>
 
                   <div className="rounded-lg border border-border/40 bg-muted/10 p-3 text-center">
-                    <p className="font-mono text-xl font-black text-amber-400">
+                    <p className="font-mono text-xl font-black text-warning">
                       {previewResult.estimatedStreak}d
                     </p>
                     <p className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground/70 mt-0.5">
@@ -1040,7 +1039,7 @@ export function DeveloperDataTab({ targetUserId }) {
                       variant="ghost"
                       size="sm"
                       onClick={() => handleDeleteDataset(ds.id)}
-                      className="h-8 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 font-mono text-xs"
+                      className="h-8 text-destructive hover:text-destructive hover:bg-destructive/10 font-mono text-xs"
                     >
                       <Trash2 className="size-3.5 mr-1" />
                       Delete

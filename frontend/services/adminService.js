@@ -45,12 +45,44 @@ class AdminService extends RequestService {
     return response;
   }
 
-  async getSessions(userId = null) {
-    const url = userId ? `/admin/userSessions?userId=${encodeURIComponent(userId)}` : "/admin/userSessions";
-    let response = await this.request(url, {
+  async getSessions(arg = null) {
+    let userId = null;
+    let page = 1;
+    let limit = 100;
+    if (typeof arg === "string") {
+      userId = arg;
+    } else if (arg && typeof arg === "object") {
+      userId = arg.userId || null;
+      page = arg.page || 1;
+      limit = arg.limit || 100;
+    }
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+    });
+    if (userId) params.set("userId", userId);
+    return this.request(`/admin/userSessions?${params.toString()}`, {
       method: "GET"
     });
-    return response;
+  }
+
+  async getActivity({ page = 1, limit = 40, status = "all", clientType = "all", userId = null } = {}) {
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+      status: String(status),
+      clientType: String(clientType),
+    });
+    if (userId) params.set("userId", userId);
+    return this.request(`/admin/activity?${params.toString()}`, {
+      method: "GET"
+    });
+  }
+
+  async revokeAuthSession(sessionId) {
+    return this.request(`/admin/activity/sessions/${encodeURIComponent(sessionId)}/revoke`, {
+      method: "POST"
+    });
   }
 
   async getDeveloperDatasets() {

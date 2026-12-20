@@ -1,10 +1,12 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../../contexts/AuthContext';
 import adminService from '../../../../services/adminService';
 import toast from 'react-hot-toast';
-import { Clock, UserPlus, Terminal } from 'lucide-react';
+import { Clock, UserPlus, Palette, RefreshCw, Shield } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useTheme } from '@contexts/ThemeContext';
+import { WindowControls, useElectronWindowState } from '@/components/Desktop/WindowControls';
 
 // Extracted Components
 import { SessionDetailModal } from '../../../features/admin/components/SessionDetailModal';
@@ -14,10 +16,12 @@ import { AdminSidebar } from '../../../features/admin/components/AdminSidebar';
 
 // Tabs
 import { OverviewTab } from '../../../features/admin/tabs/OverviewTab';
+import { ActivityTab } from '../../../features/admin/tabs/ActivityTab';
 import { UsersTab } from '../../../features/admin/tabs/UsersTab';
 import { SessionsTab } from '../../../features/admin/tabs/SessionsTab';
 import { SettingsTab } from '../../../features/admin/tabs/SettingsTab';
 import { DeveloperDataTab } from '../../../features/admin/tabs/DeveloperDataTab';
+import { getSessionOutcome } from '../../../features/admin/utils/sessionMetrics';
 
 const Dashboard = () => {
   const [users, setUsers] = useState([]);
@@ -40,6 +44,16 @@ const Dashboard = () => {
   
   // Data state
   const [userSessions, setUserSessions] = useState([]);
+  const [sessionsSummary, setSessionsSummary] = useState(null);
+  const [activityData, setActivityData] = useState(null);
+  const [activityError, setActivityError] = useState('');
+  const [isActivityLoading, setIsActivityLoading] = useState(false);
+  const [historyFilters, setHistoryFilters] = useState({
+    page: 1,
+    limit: 40,
+    status: 'all',
+    clientType: 'all',
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [usersError, setUsersError] = useState('');
   const [usersPagination, setUsersPagination] = useState({
@@ -58,23 +72,35 @@ const Dashboard = () => {
   });
 
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
+  const { setShowThemeModal } = useTheme();
+  const { isDesktop } = useElectronWindowState();
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [rawUsers, setRawUsers] = useState([]);
   const [addUserError, setAddUserError] = useState('');
 
-  const getUserName = (userId, apiProvidedName) => {
-    if (apiProvidedName && apiProvidedName !== 'Unknown User') return apiProvidedName;
-    const foundUser = rawUsers.find((u) => (u.id || u._id) === userId) || users.find((u) => (u.id || u._id) === userId);
-    if (foundUser) return foundUser.fullName || foundUser.username;
-    if (user && (user.id === userId || user._id === userId)) return user.fullName || user.username;
-    return apiProvidedName || 'Unknown User';
-  };
-
-  const fetchSessions = async (fallbackPool = []) => {
+  const fetchActivity = useCallback(async (filters = historyFilters) => {
+    setIsActivityLoading(true);
+    setActivityError('');
     try {
-      const data = await adminService.getSessions();
+      const data = await adminService.getActivity(filters);
+      if (data?.success) {
+        setActivityData(data);
+      }
+    } catch (error) {
+      console.error('Error fetching activity:', error);
+      setActivityError(error?.message || 'Failed to load activity & presence');
+    } finally {
+      setIsActivityLoading(false);
+    }
+  }, [historyFilters]);
+
+  const fetchSessions = useCallback(async (fallbackPool = []) => {
+    try {
+      const data = await adminService.getSessions({ page: 1, limit: 100 });
       if (data.success && Array.isArray(data.sessions)) {
+        setSessionsSummary(data.summary || null);
         const pool = fallbackPool.length > 0 ? fallbackPool : rawUsers;
         const transformedSessions = data.sessions.map((session) => {
           let resolvedName = session.userName;
@@ -89,7 +115,8 @@ const Dashboard = () => {
           const duration = session.durationSeconds || (session.totalFocusMinutes ? session.totalFocusMinutes * 60 : 0) || session.plannedDurationSeconds || session.userSettings?.totalFocusDuration || session.totalDuration || 0;
           const breakDuration = (session.totalBreakMinutes ? session.totalBreakMinutes * 60 : 0) || session.userSettings?.breakDuration || session.breakDuration || 0;
           const breaksNumber = session.breakSegmentsCompleted || session.breaksNumber || session.userSettings?.breaksNumber || 0;
-          const isDone = session.status === 'completed' || session.completionType === 'completed' || session.isDone;
+          const isAbandoned = session.status === 'abandoned' || session.completionType === 'abandoned';
+          const isDone = !isAbandoned && (session.status === 'completed' || session.completionType === 'completed' || Boolean(session.isDone));
           const timestamp = session.startedAt || session.createdAt || session.timestamp;
 
           let todos = [];
@@ -130,7 +157,7 @@ const Dashboard = () => {
       console.error('Error fetching sessions:', error);
       toast.error('Failed to load sessions');
     }
-  };
+  }, [rawUsers, user]);
 
   const fetchUsers = async (targetPage = usersPagination.page, targetLimit = usersPagination.limit) => {
     setIsLoading(true);
@@ -139,8 +166,8 @@ const Dashboard = () => {
       const data = await adminService.getUsers({ page: targetPage, limit: targetLimit });
       if (data.success && Array.isArray(data.users)) {
         setRawUsers(data.users);
-        const fUsers = data.users.filter((u) => (u.id || u._id) !== user.id);
-        const sortedUsers = fUsers.sort((a, b) => {
+        // Include ALL users (including the current admin) so counts & Recent Activity are accurate
+        const sortedUsers = [...data.users].sort((a, b) => {
           const dateA = a?.lastLogin ? new Date(a.lastLogin).getTime() : 0;
           const dateB = b?.lastLogin ? new Date(b.lastLogin).getTime() : 0;
           return dateB - dateA;
@@ -167,7 +194,7 @@ const Dashboard = () => {
           hasPrevPage: Boolean(nextPagination.hasPrevPage),
         });
 
-        fetchSessions(data.users);
+        await Promise.all([fetchSessions(data.users), fetchActivity()]);
       }
     } catch (error) {
       console.error('Error fetching users:', error);
@@ -290,20 +317,94 @@ const Dashboard = () => {
     }
   };
 
-  const stats = useMemo(() => ({
-    totalUsers: usersPagination.total || users.length,
-    activeUsers: users.filter((u) => u.isActive).length,
-    verifiedEmails: users.filter((u) => u.isEmailVerified).length,
-    totalFocusSessions: userSessions.length,
-    activeFocusSessions: userSessions.filter((s) => s.status === 'active').length,
-  }), [users, usersPagination.total, userSessions]);
+  // Refresh live presence periodically while on Overview / Activity / Users
+  useEffect(() => {
+    const role = user?.accountType || user?.type;
+    if (!user || role !== 'admin') return undefined;
+    if (!['dashboard', 'activity', 'users'].includes(activeTab)) return undefined;
+    const interval = window.setInterval(() => {
+      fetchActivity();
+    }, 30 * 1000);
+    return () => window.clearInterval(interval);
+  }, [user, activeTab, fetchActivity]);
+
+  const handleChangeHistoryFilters = (nextFilters) => {
+    setHistoryFilters(nextFilters);
+    fetchActivity(nextFilters);
+  };
+
+  const handleRevokeAuthSession = async (sessionId) => {
+    try {
+      const res = await adminService.revokeAuthSession(sessionId);
+      if (res?.success) {
+        toast.success('Device session revoked');
+        await fetchActivity();
+      } else {
+        toast.error(res?.message || 'Failed to revoke session');
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Failed to revoke session');
+    }
+  };
+
+  const presenceMap = useMemo(() => {
+    const map = new Map();
+    for (const u of activityData?.users || []) {
+      map.set(u.id, u);
+    }
+    return map;
+  }, [activityData]);
+
+  const stats = useMemo(() => {
+    const pSum = activityData?.presenceSummary;
+    const liveUsersCount = pSum
+      ? Number(pSum.working || 0) + Number(pSum.online || 0) + Number(pSum.idle || 0)
+      : 0;
+    return {
+      totalUsers: usersPagination.total || users.length,
+      activeUsers: users.filter((u) => u.isActive).length,
+      verifiedEmails: users.filter((u) => u.isEmailVerified).length,
+      totalFocusSessions: sessionsSummary?.totalSessions ?? userSessions.length,
+      activeFocusSessions:
+        sessionsSummary?.activeSessions ??
+        userSessions.filter((s) => getSessionOutcome(s) === 'active').length,
+      liveUsersCount,
+    };
+  }, [users, usersPagination.total, userSessions, sessionsSummary, activityData]);
+
+  const handleToggleUserActive = async (targetUser) => {
+    const id = targetUser.id || targetUser._id;
+    const nextActive = !targetUser.isActive;
+    try {
+      const data = await adminService.updateUser(id, { isActive: nextActive });
+      if (data.success) {
+        toast.success(nextActive ? 'User activated' : 'User deactivated');
+        fetchUsers(usersPagination.page, usersPagination.limit);
+      } else {
+        toast.error(data.message || 'Failed to update user status');
+      }
+    } catch (error) {
+      console.error('Error toggling user active status:', error);
+      toast.error('Failed to update user status');
+    }
+  };
+
+  const handleRefreshAll = async () => {
+    setIsRefreshing(true);
+    try {
+      await fetchUsers(usersPagination.page, usersPagination.limit);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const tabTitles = {
     dashboard: 'Overview',
-    users: 'User Management',
-    'user-sessions': 'Focus Sessions',
+    activity: 'Activity & Presence',
+    users: 'Users',
+    'user-sessions': 'Sessions',
     settings: 'Settings',
-    'developer-data': 'Developer Data',
+    'developer-data': 'Dev Data',
   };
 
   return (
@@ -318,80 +419,154 @@ const Dashboard = () => {
       />
 
       {/* ── Main Content ─────────────────────────────────────── */}
-      <main className="flex flex-1 flex-col overflow-hidden relative">
-        {/* Header */}
-        <header className="flex h-12 shrink-0 items-center justify-between border-b border-border/30 bg-card/50 backdrop-blur-xl px-6 z-10">
-          {/* breadcrumb */}
-          <div className="flex items-center gap-2 font-mono text-[11px]">
-            <Terminal className="size-3.5 text-muted-foreground/50" />
-            <span className="text-muted-foreground/50">admin</span>
-            <span className="text-muted-foreground/30">/</span>
-            <span className="text-foreground font-bold">{tabTitles[activeTab]?.toLowerCase()}</span>
+      <main className="flex flex-1 flex-col overflow-hidden relative min-w-0">
+        {/* Compact h-10 Admin Header with Theme Picker & Electron Window Controls */}
+        <header
+          className="flex h-10 shrink-0 items-center justify-between border-b border-border/70 bg-background/90 backdrop-blur-md pl-4 sm:pl-6 pr-0 z-10 select-none"
+          style={isDesktop ? { WebkitAppRegion: 'drag' } : undefined}
+        >
+          <div className="flex items-center gap-1.5 text-xs min-w-0">
+            <Shield className="size-3.5 text-primary shrink-0" />
+            <span className="text-muted-foreground font-medium">Admin</span>
+            <span className="text-muted-foreground/40">/</span>
+            <span className="text-foreground font-semibold truncate">{tabTitles[activeTab]}</span>
           </div>
 
-          {/* right actions */}
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:flex items-center gap-1.5 font-mono text-[9px] text-muted-foreground/40 uppercase tracking-widest">
-              <Clock className="size-3" />
-              {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-            </span>
-            {activeTab === 'users' && (
-              <Button size="sm" onClick={() => setShowAddUserModal(true)}
-                className="h-7 gap-1.5 px-3 font-mono text-[11px] rounded-lg shadow-primary/20 hover:shadow-primary/30">
-                <UserPlus className="size-3.5" />
-                new user
+          <div
+            className="flex items-center h-full shrink-0"
+            style={isDesktop ? { WebkitAppRegion: 'no-drag' } : undefined}
+          >
+            <div className={isDesktop ? 'flex items-center gap-1 pr-1.5' : 'flex items-center gap-1 pr-3 sm:pr-5'}>
+              <span className="hidden md:flex items-center gap-1 text-[11px] text-muted-foreground mr-1 tabular-nums">
+                <Clock className="size-3" />
+                {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+              </span>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Refresh admin data"
+                onClick={handleRefreshAll}
+                className="h-7 w-7 rounded-md text-muted-foreground hover:text-foreground"
+              >
+                <RefreshCw className={isRefreshing ? 'size-3.5 motion-safe:animate-spin' : 'size-3.5'} />
               </Button>
-            )}
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Change theme"
+                onClick={() => setShowThemeModal(true)}
+                className="h-7 w-7 rounded-md text-muted-foreground hover:text-foreground"
+              >
+                <Palette className="size-3.5" />
+              </Button>
+
+              {activeTab === 'users' && (
+                <Button
+                  size="sm"
+                  onClick={() => setShowAddUserModal(true)}
+                  className="h-7 gap-1.5 px-2.5 text-xs rounded-md ml-0.5"
+                >
+                  <UserPlus className="size-3.5" />
+                  New User
+                </Button>
+              )}
+            </div>
+
+            <WindowControls className="border-l border-border/60" />
           </div>
         </header>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6 custom-scrollbar">
-          {activeTab === 'dashboard' && (
-            <OverviewTab
-              stats={stats}
-              lastLoginUsers={lastLoginUsers}
-              fetchUsers={fetchUsers}
-            />
-          )}
+        <div className="flex-1 overflow-y-auto custom-scrollbar">
+          <div className="mx-auto w-full max-w-[1600px] px-4 py-5 sm:px-6 lg:px-8">
+            {activeTab === 'dashboard' && (
+              <OverviewTab
+                stats={stats}
+                userSessions={userSessions}
+                sessionsSummary={sessionsSummary}
+                activityData={activityData}
+                lastLoginUsers={lastLoginUsers}
+                fetchUsers={handleRefreshAll}
+                onNavigateTab={setActiveTab}
+                onAddUser={() => setShowAddUserModal(true)}
+                onInspectUser={(u) => {
+                  setSelectedUser(u);
+                  setUserDetailInitialTab('overview');
+                  setShowUserDetails(true);
+                }}
+              />
+            )}
 
-          {activeTab === 'users' && (
-            <UsersTab
-              searchQuery={searchQuery}
-              setSearchQuery={setSearchQuery}
-              filteredUsers={filteredUsers}
-              pagination={usersPagination}
-              isLoading={isLoading}
-              error={usersError}
-              onRetry={() => fetchUsers(usersPagination.page, usersPagination.limit)}
-              onPageChange={(nextPage) => fetchUsers(nextPage, usersPagination.limit)}
-              setSelectedUser={setSelectedUser}
-              setShowUserDetails={(show) => {
-                setUserDetailInitialTab('overview');
-                setShowUserDetails(show);
-              }}
-              onViewUserSessions={(u) => {
-                setSessionUserFilter(u.id || u._id);
-                setActiveTab('user-sessions');
-              }}
-              handleEditUser={handleEditUser}
-              handleDeleteUser={handleDeleteUser}
-            />
-          )}
+            {activeTab === 'activity' && (
+              <ActivityTab
+                activityData={activityData}
+                isLoading={isActivityLoading}
+                error={activityError}
+                currentUserId={user?.id}
+                onRefresh={() => fetchActivity()}
+                onInspectUser={(u) => {
+                  setSelectedUser(u);
+                  setUserDetailInitialTab('overview');
+                  setShowUserDetails(true);
+                }}
+                onRevokeSession={handleRevokeAuthSession}
+                historyFilters={historyFilters}
+                onChangeHistoryFilters={handleChangeHistoryFilters}
+              />
+            )}
 
-          {activeTab === 'user-sessions' && (
-            <SessionsTab
-              userSessions={userSessions}
-              users={users}
-              selectedUserId={sessionUserFilter}
-              onSelectUserId={setSessionUserFilter}
-              setSelectedSession={setSelectedSession}
-              setShowSessionDetails={setShowSessionDetails}
-            />
-          )}
+            {activeTab === 'users' && (
+              <UsersTab
+                searchQuery={searchQuery}
+                setSearchQuery={setSearchQuery}
+                filteredUsers={filteredUsers}
+                presenceMap={presenceMap}
+                currentUserId={user?.id}
+                pagination={usersPagination}
+                isLoading={isLoading}
+                error={usersError}
+                onRetry={() => fetchUsers(usersPagination.page, usersPagination.limit)}
+                onPageChange={(nextPage) => fetchUsers(nextPage, usersPagination.limit)}
+                onAddUser={() => setShowAddUserModal(true)}
+                setSelectedUser={setSelectedUser}
+                setShowUserDetails={(show) => {
+                  setUserDetailInitialTab('overview');
+                  setShowUserDetails(show);
+                }}
+                onViewUserSessions={(u) => {
+                  setSessionUserFilter(u.id || u._id);
+                  setActiveTab('user-sessions');
+                }}
+                handleEditUser={handleEditUser}
+                handleDeleteUser={handleDeleteUser}
+                onToggleUserActive={handleToggleUserActive}
+              />
+            )}
 
-          {activeTab === 'settings' && <SettingsTab />}
-          {activeTab === 'developer-data' && <DeveloperDataTab targetUserId={devDataTargetUserId} />}
+            {activeTab === 'user-sessions' && (
+              <SessionsTab
+                userSessions={userSessions}
+                users={users}
+                selectedUserId={sessionUserFilter}
+                onSelectUserId={setSessionUserFilter}
+                setSelectedSession={setSelectedSession}
+                setShowSessionDetails={setShowSessionDetails}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <SettingsTab
+                stats={stats}
+                onRefresh={handleRefreshAll}
+                onNavigateTab={setActiveTab}
+              />
+            )}
+            {activeTab === 'developer-data' && <DeveloperDataTab targetUserId={devDataTargetUserId} />}
+          </div>
         </div>
       </main>
 
@@ -402,7 +577,7 @@ const Dashboard = () => {
         onClose={() => setShowSessionDetails(false)}
       />
       <UserDetailModal
-        user={selectedUser}
+        user={selectedUser ? (presenceMap.get(selectedUser.id || selectedUser._id) || selectedUser) : null}
         open={showUserDetails}
         initialTab={userDetailInitialTab}
         onClose={() => setShowUserDetails(false)}

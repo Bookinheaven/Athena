@@ -32,6 +32,13 @@ class UserService extends RequestService {
       method: "POST"
     });
   }
+
+  async updatePresence({ state = "online", route = "", activeTaskTitle = "" } = {}) {
+    return this.request("/user/presence", {
+      method: "POST",
+      body: { state, route, activeTaskTitle }
+    });
+  }
 }
 
 export default new UserService();

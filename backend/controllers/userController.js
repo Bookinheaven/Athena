@@ -1,4 +1,6 @@
 import UserService from "../services/userService.js";
+import presenceService from "../services/presenceService.js";
+import authSessionRepository from "../repositories/authSessionRepository.js";
 import { validationResult } from "express-validator";
 import { sendSafeError } from "../utils/httpError.js";
 
@@ -97,6 +99,46 @@ class UserController {
                 defaultStatus: 400,
                 context: "UserController",
                 fallbackMessage: "Failed to process user request."
+            });
+        }
+    }
+
+    async updatePresence(req, res) {
+        try {
+            const userId = req.user.id;
+            const sessionId = req.auth?.sessionId || null;
+            const { state, route, activeTaskTitle } = req.body || {};
+
+            const record = await presenceService.recordHeartbeat({
+                userId,
+                sessionId,
+                state,
+                route,
+                clientType: req.auth?.clientType || "web",
+                activeTaskTitle,
+            });
+
+            if (sessionId && presenceService.shouldTouchAuthSession(sessionId)) {
+                authSessionRepository
+                    .touchLastActive(sessionId, userId, new Date())
+                    .catch(() => null);
+            }
+
+            res.status(200).json({
+                success: true,
+                presence: record
+                    ? {
+                          state: record.state,
+                          route: record.route,
+                          lastHeartbeatAt: record.lastHeartbeatAt,
+                      }
+                    : null,
+            });
+        } catch (err) {
+            sendSafeError(res, err, {
+                defaultStatus: 200,
+                context: "UserController.updatePresence",
+                fallbackMessage: "Presence update ignored."
             });
         }
     }

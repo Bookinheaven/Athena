@@ -20,4 +20,6 @@ router.patch("/settings/:type", userController.updateSettings);
 router.post("/settings/reset", userController.resetSettings);
 router.post("/settings/:type/reset", userController.resetSettings);
 
+router.post("/presence", userController.updatePresence);
+
 export default router;

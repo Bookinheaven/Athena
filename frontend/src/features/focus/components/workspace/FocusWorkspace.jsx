@@ -120,6 +120,31 @@ export const FocusWorkspace = ({
     }
   }, [runtime.isIdle, hasExplicitDuration, hasCustomDurationSelected, settings?.focusDuration]);
 
+  // Notify global PresenceReporter when a focus session is actively running
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.dispatchEvent !== "function" ||
+      typeof CustomEvent !== "function"
+    ) {
+      return undefined;
+    }
+    const isWorking = Boolean(runtime?.isRunning);
+    const title = isWorking ? (runtime?.state?.sessionTitle || "Focus Session") : "";
+    window.dispatchEvent(
+      new CustomEvent("athena:focus-presence", {
+        detail: { active: isWorking, title },
+      })
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent("athena:focus-presence", {
+          detail: { active: false, title: "" },
+        })
+      );
+    };
+  }, [runtime?.isRunning, runtime?.state?.sessionTitle]);
+
   const effectiveNavContext = useMemo(() => {
     const rs = runtime?.state;
     const hasRuntimeIdentity = Boolean(
