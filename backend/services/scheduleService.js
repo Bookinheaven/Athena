@@ -63,8 +63,8 @@ class ScheduleService {
         throw this._createError("Task not found or access denied", 404);
       }
     } else {
-      resolvedRoutineOcc = await routineOccurrenceRepository.findById(routineOccurrenceId);
-      if (!resolvedRoutineOcc || resolvedRoutineOcc.userId !== userId) {
+      resolvedRoutineOcc = await routineOccurrenceRepository.findById(userId, routineOccurrenceId);
+      if (!resolvedRoutineOcc) {
         throw this._createError("Routine occurrence not found or access denied", 404);
       }
       if (
@@ -179,8 +179,8 @@ class ScheduleService {
     }
 
     if (data.routineOccurrenceId && data.routineOccurrenceId !== existing.routineOccurrenceId) {
-      const occ = await routineOccurrenceRepository.findById(data.routineOccurrenceId);
-      if (!occ || occ.userId !== userId) throw this._createError("Routine occurrence not found or access denied", 404);
+      const occ = await routineOccurrenceRepository.findById(userId, data.routineOccurrenceId);
+      if (!occ) throw this._createError("Routine occurrence not found or access denied", 404);
       if (occ.status === "completed" || occ.status === "skipped" || occ.status === "missed") {
         throw this._createError(`Cannot schedule routine occurrence with status '${occ.status}'`, 400);
       }

@@ -1,10 +1,37 @@
 import { eq, and, desc } from "drizzle-orm";
 import { getDrizzleDb } from "../db/index.js";
 import { notes } from "../db/schema/notes.js";
+import { goals } from "../db/schema/goals.js";
+import { tasks } from "../db/schema/tasks.js";
 import { normalizeUserId } from "./userRepository.js";
 import { normalizeGoalId } from "./goalRepository.js";
 import { normalizeTaskId } from "./taskRepository.js";
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function createOwnershipError(message, statusCode = 404) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+async function resolveOwnedReference(db, table, userId, rawId, normalizeFn, label) {
+  if (rawId === undefined || rawId === null || rawId === "") {
+    return null;
+  }
+  const cleanId = normalizeFn(rawId);
+  if (!cleanId) {
+    throw createOwnershipError(`Referenced ${label} not found or access denied`, 400);
+  }
+  const rows = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(and(eq(table.id, cleanId), eq(table.userId, userId)))
+    .limit(1);
+  if (!rows.length) {
+    throw createOwnershipError(`Referenced ${label} not found or access denied`, 404);
+  }
+  return cleanId;
+}
 
 export function normalizeNoteId(id) {
   if (!id) return null;
@@ -50,14 +77,14 @@ class NotesRepository {
   async findById(userId, noteId) {
     const cleanUserId = normalizeUserId(userId);
     const cleanNoteId = normalizeNoteId(noteId);
-    if (!cleanNoteId) return null;
+    if (!cleanUserId || !cleanNoteId) return null;
 
     const db = getDrizzleDb();
-    const condition = cleanUserId
-      ? and(eq(notes.id, cleanNoteId), eq(notes.userId, cleanUserId))
-      : eq(notes.id, cleanNoteId);
-
-    const rows = await db.select().from(notes).where(condition).limit(1);
+    const rows = await db
+      .select()
+      .from(notes)
+      .where(and(eq(notes.id, cleanNoteId), eq(notes.userId, cleanUserId)))
+      .limit(1);
     return toDomainNote(rows[0]);
   }
 
@@ -93,10 +120,26 @@ class NotesRepository {
     const cleanUserId = normalizeUserId(userId);
     if (!cleanUserId) throw new Error("Valid userId required to create note");
 
-    const cleanGoalId = data.goal || data.goalId ? normalizeGoalId(data.goal || data.goalId) : null;
-    const cleanTaskId = data.task || data.taskId ? normalizeTaskId(data.task || data.taskId) : null;
-
     const db = getDrizzleDb();
+    const rawGoal = data.goal !== undefined ? data.goal : data.goalId;
+    const rawTask = data.task !== undefined ? data.task : data.taskId;
+    const cleanGoalId = await resolveOwnedReference(
+      db,
+      goals,
+      cleanUserId,
+      rawGoal,
+      normalizeGoalId,
+      "goal"
+    );
+    const cleanTaskId = await resolveOwnedReference(
+      db,
+      tasks,
+      cleanUserId,
+      rawTask,
+      normalizeTaskId,
+      "task"
+    );
+
     const rows = await db
       .insert(notes)
       .values({
@@ -115,7 +158,7 @@ class NotesRepository {
   async update(userId, noteId, data) {
     const cleanUserId = normalizeUserId(userId);
     const cleanNoteId = normalizeNoteId(noteId);
-    if (!cleanNoteId) return null;
+    if (!cleanUserId || !cleanNoteId) return null;
 
     const db = getDrizzleDb();
     const fieldsToSet = {
@@ -129,24 +172,34 @@ class NotesRepository {
     }
     if (data.goal !== undefined || data.goalId !== undefined) {
       const g = data.goal !== undefined ? data.goal : data.goalId;
-      fieldsToSet.goalId = g ? normalizeGoalId(g) : null;
+      fieldsToSet.goalId = await resolveOwnedReference(
+        db,
+        goals,
+        cleanUserId,
+        g,
+        normalizeGoalId,
+        "goal"
+      );
     }
     if (data.task !== undefined || data.taskId !== undefined) {
       const t = data.task !== undefined ? data.task : data.taskId;
-      fieldsToSet.taskId = t ? normalizeTaskId(t) : null;
+      fieldsToSet.taskId = await resolveOwnedReference(
+        db,
+        tasks,
+        cleanUserId,
+        t,
+        normalizeTaskId,
+        "task"
+      );
     }
     if (data.tags !== undefined) {
       fieldsToSet.tags = Array.isArray(data.tags) ? data.tags.filter(t => typeof t === "string") : [];
     }
 
-    const condition = cleanUserId
-      ? and(eq(notes.id, cleanNoteId), eq(notes.userId, cleanUserId))
-      : eq(notes.id, cleanNoteId);
-
     const rows = await db
       .update(notes)
       .set(fieldsToSet)
-      .where(condition)
+      .where(and(eq(notes.id, cleanNoteId), eq(notes.userId, cleanUserId)))
       .returning();
     return toDomainNote(rows[0]);
   }
@@ -154,14 +207,13 @@ class NotesRepository {
   async delete(userId, noteId) {
     const cleanUserId = normalizeUserId(userId);
     const cleanNoteId = normalizeNoteId(noteId);
-    if (!cleanNoteId) return null;
+    if (!cleanUserId || !cleanNoteId) return null;
 
     const db = getDrizzleDb();
-    const condition = cleanUserId
-      ? and(eq(notes.id, cleanNoteId), eq(notes.userId, cleanUserId))
-      : eq(notes.id, cleanNoteId);
-
-    const rows = await db.delete(notes).where(condition).returning();
+    const rows = await db
+      .delete(notes)
+      .where(and(eq(notes.id, cleanNoteId), eq(notes.userId, cleanUserId)))
+      .returning();
     return toDomainNote(rows[0]);
   }
 }

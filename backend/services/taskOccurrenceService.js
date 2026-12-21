@@ -400,7 +400,7 @@ class TaskOccurrenceService {
         endProductDate
       );
     } else if (query.taskId) {
-      occs = await taskOccurrenceRepository.findByTaskId(query.taskId);
+      occs = await taskOccurrenceRepository.findByTaskId(userId, query.taskId);
     } else {
       occs = await taskOccurrenceRepository.findPastOccurrences(userId, "9999-12-31");
     }

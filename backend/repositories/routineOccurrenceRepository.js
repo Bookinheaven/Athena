@@ -73,24 +73,10 @@ export function toDomainOccurrence(row, steps = []) {
 }
 
 class RoutineOccurrenceRepository {
-  async findById(param1, param2 = null) {
-    let cleanId;
-    let expectedUserId = null;
-
-    if (param2 !== null && param2 !== undefined) {
-      // Could be (userId, occurrenceId) or (occurrenceId, userId)
-      if (typeof param1 === "string" && isNaN(Number(param1))) {
-        expectedUserId = param1;
-        cleanId = normalizeOccurrenceId(param2);
-      } else {
-        cleanId = normalizeOccurrenceId(param1);
-        expectedUserId = param2;
-      }
-    } else {
-      cleanId = normalizeOccurrenceId(param1);
-    }
-
-    if (!cleanId) return null;
+  async findById(userId, occurrenceId) {
+    const cleanUserId = normalizeUserId(userId);
+    const cleanId = normalizeOccurrenceId(occurrenceId);
+    if (!cleanUserId || !cleanId) return null;
 
     const db = getDrizzleDb();
     const rows = await db
@@ -113,11 +99,15 @@ class RoutineOccurrenceRepository {
       })
       .from(routineOccurrences)
       .leftJoin(routines, eq(routineOccurrences.routineId, routines.id))
-      .where(eq(routineOccurrences.id, cleanId))
+      .where(
+        and(
+          eq(routineOccurrences.id, cleanId),
+          eq(routineOccurrences.userId, cleanUserId)
+        )
+      )
       .limit(1);
 
     if (!rows.length) return null;
-    if (expectedUserId && rows[0].userId !== expectedUserId) return null;
 
     const steps = await db
       .select()
@@ -451,7 +441,7 @@ class RoutineOccurrenceRepository {
       .returning();
 
     if (!rows.length) return null;
-    return this.findById(cleanOccId);
+    return this.findById(cleanUserId, cleanOccId);
   }
 
   async unskipOccurrence(userId, occurrenceId) {
@@ -503,7 +493,7 @@ class RoutineOccurrenceRepository {
       );
 
       await client.query("COMMIT");
-      return this.findById(cleanOccId);
+      return this.findById(cleanUserId, cleanOccId);
     } catch (err) {
       await client.query("ROLLBACK");
       throw err;
