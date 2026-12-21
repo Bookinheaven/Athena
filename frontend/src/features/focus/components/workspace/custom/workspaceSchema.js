@@ -12,6 +12,7 @@ import {
 
 export const WORKSPACE_FORMAT = "athena.workspace";
 export const WORKSPACE_SCHEMA_VERSION = 1;
+export const WORKSPACE_KEY_FOCUS_CUSTOM = "focus_custom";
 export const REFERENCE_CANVAS_WIDTH = 1200;
 
 export const LEGACY_V3_STORAGE_BASE = "focus_custom_layout_v3";
@@ -368,34 +369,107 @@ export function getWorkspaceStorageKeys(userId) {
   };
 }
 
+export function isWorkspaceEnvelope(raw) {
+  return Boolean(
+    raw &&
+      typeof raw === "object" &&
+      !Array.isArray(raw) &&
+      raw.workspace &&
+      typeof raw.workspace === "object" &&
+      !Array.isArray(raw.workspace) &&
+      Array.isArray(raw.workspace.instances)
+  );
+}
+
+export function createWorkspaceEnvelope({
+  workspace,
+  revision = 0,
+  dirty = false,
+  updatedAt = null,
+}) {
+  return {
+    revision: Number.isInteger(revision) && revision >= 0 ? revision : 0,
+    dirty: Boolean(dirty),
+    updatedAt: typeof updatedAt === "string" && updatedAt ? updatedAt : null,
+    workspace,
+  };
+}
+
+export function writeWorkspaceEnvelope(userId, envelope) {
+  const { v4Key } = getWorkspaceStorageKeys(userId);
+  if (typeof localStorage === "undefined") return false;
+  const payload = createWorkspaceEnvelope(envelope);
+  localStorage.setItem(v4Key, JSON.stringify(payload));
+  return true;
+}
+
 /**
- * Loads user-scoped workspace from v4 storage, migrating legacy v3 storage if needed.
- * Retains v3 storage key until v4 save succeeds (and preserves v3 backup even after saving v4).
+ * Loads user-scoped versioned workspace envelope from v4 storage:
+ * - Reads `{ revision, dirty, updatedAt, workspace }` envelope when present
+ * - Adapts pre-CW-3 unwrapped v4 `{ format, schemaVersion, instances }` cleanly as dirty rev 0
+ * - Migrates legacy v3 array deterministically while retaining v3 backup untouched
  */
-export function loadWorkspaceForUser(userId) {
+export function loadWorkspaceEnvelopeForUser(userId) {
   const { v4Key, v3Key } = getWorkspaceStorageKeys(userId);
 
   if (typeof localStorage === "undefined") {
-    return { workspace: createDefaultWorkspace(), v4Key, v3Key, migrated: false };
+    return {
+      envelope: createWorkspaceEnvelope({
+        workspace: createDefaultWorkspace(),
+        revision: 0,
+        dirty: false,
+        updatedAt: null,
+      }),
+      v4Key,
+      v3Key,
+      source: "default",
+      migrated: false,
+    };
   }
 
   try {
     const rawV4 = localStorage.getItem(v4Key);
     if (rawV4) {
       const parsedV4 = JSON.parse(rawV4);
-      if (Array.isArray(parsedV4)) {
+      if (isWorkspaceEnvelope(parsedV4)) {
         return {
-          workspace: migrateLegacyV3Layout(parsedV4),
+          envelope: createWorkspaceEnvelope({
+            workspace: sanitizeWorkspace(parsedV4.workspace),
+            revision: parsedV4.revision,
+            dirty: Boolean(parsedV4.dirty),
+            updatedAt: parsedV4.updatedAt,
+          }),
           v4Key,
           v3Key,
+          source: "envelope",
           migrated: false,
+        };
+      }
+      if (Array.isArray(parsedV4)) {
+        return {
+          envelope: createWorkspaceEnvelope({
+            workspace: migrateLegacyV3Layout(parsedV4),
+            revision: 0,
+            dirty: true,
+            updatedAt: null,
+          }),
+          v4Key,
+          v3Key,
+          source: "migrated_v3_in_v4",
+          migrated: true,
         };
       }
       if (parsedV4 && typeof parsedV4 === "object" && Array.isArray(parsedV4.instances)) {
         return {
-          workspace: sanitizeWorkspace(parsedV4),
+          envelope: createWorkspaceEnvelope({
+            workspace: sanitizeWorkspace(parsedV4),
+            revision: 0,
+            dirty: true,
+            updatedAt: null,
+          }),
           v4Key,
           v3Key,
+          source: "local_v4",
           migrated: false,
         };
       }
@@ -410,17 +484,51 @@ export function loadWorkspaceForUser(userId) {
       const parsedV3 = JSON.parse(rawV3);
       if (Array.isArray(parsedV3) && parsedV3.length > 0) {
         const migrated = migrateLegacyV3Layout(parsedV3);
+        const envelope = createWorkspaceEnvelope({
+          workspace: migrated,
+          revision: 0,
+          dirty: true,
+          updatedAt: null,
+        });
         try {
-          localStorage.setItem(v4Key, JSON.stringify(migrated));
+          localStorage.setItem(v4Key, JSON.stringify(envelope));
         } catch {
           // Keep returning migrated workspace in memory while leaving v3 untouched
         }
-        return { workspace: migrated, v4Key, v3Key, migrated: true };
+        return { envelope, v4Key, v3Key, source: "migrated_v3", migrated: true };
       }
     }
   } catch {
     // Fall back to default workspace
   }
 
-  return { workspace: createDefaultWorkspace(), v4Key, v3Key, migrated: false };
+  return {
+    envelope: createWorkspaceEnvelope({
+      workspace: createDefaultWorkspace(),
+      revision: 0,
+      dirty: false,
+      updatedAt: null,
+    }),
+    v4Key,
+    v3Key,
+    source: "default",
+    migrated: false,
+  };
+}
+
+/**
+ * Loads user-scoped workspace from v4 storage, migrating legacy v3 storage if needed.
+ * Retains v3 storage key until v4 save succeeds (and preserves v3 backup even after saving v4).
+ */
+export function loadWorkspaceForUser(userId) {
+  const { envelope, v4Key, v3Key, migrated } = loadWorkspaceEnvelopeForUser(userId);
+  return {
+    workspace: envelope.workspace,
+    revision: envelope.revision,
+    dirty: envelope.dirty,
+    updatedAt: envelope.updatedAt,
+    v4Key,
+    v3Key,
+    migrated,
+  };
 }

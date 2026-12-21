@@ -2,6 +2,7 @@ import express from "express";
 import { appSessionAuth } from "../middlewares/sessionAuthMiddleware.js";
 import { appCsrfProtection } from "../middlewares/csrfMiddleware.js";
 import userController from "../controllers/userController.js";
+import userWorkspaceController from "../controllers/userWorkspaceController.js";
 import { profileUpdateValidation } from "../middlewares/validation.js";
 
 const router = express.Router();
@@ -21,5 +22,9 @@ router.post("/settings/reset", userController.resetSettings);
 router.post("/settings/:type/reset", userController.resetSettings);
 
 router.post("/presence", userController.updatePresence);
+
+router.get("/workspaces/:workspaceKey", userWorkspaceController.getWorkspace);
+router.put("/workspaces/:workspaceKey", userWorkspaceController.putWorkspace);
+router.post("/workspaces/:workspaceKey/reset", userWorkspaceController.resetWorkspace);
 
 export default router;

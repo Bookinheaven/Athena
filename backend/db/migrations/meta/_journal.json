@@ -71,6 +71,13 @@
       "when": 1797400782361,
       "tag": "0009_task_hierarchy",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797835096267,
+      "tag": "0010_user_workspace_layouts",
+      "breakpoints": true
     }
   ]
 }

@@ -5,14 +5,133 @@ import {
   Plus,
   RotateCcw,
   Check,
+  Loader2,
+  CloudOff,
+  AlertTriangle,
+  RefreshCw,
 } from "lucide-react";
 import { WidgetPalette } from "./WidgetPalette.jsx";
+
+function renderSyncStatusPill({ saveStatus, syncError, onRetrySync, onOpenConflict }) {
+  if (saveStatus === "loading") {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border bg-secondary/70 border-border/60 text-muted-foreground"
+      >
+        <Loader2 size={10} className="motion-safe:animate-spin" />
+        <span>Syncing...</span>
+      </span>
+    );
+  }
+
+  if (saveStatus === "saving") {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border bg-secondary/70 border-border/60 text-muted-foreground"
+      >
+        <Loader2 size={10} className="motion-safe:animate-spin" />
+        <span>Saving...</span>
+      </span>
+    );
+  }
+
+  if (saveStatus === "saved") {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-semibold border bg-success/10 border-success/30 text-success"
+      >
+        <Check size={10} strokeWidth={2.5} />
+        <span>Layout saved</span>
+      </span>
+    );
+  }
+
+  if (saveStatus === "offline") {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        title={syncError || "Offline — changes saved locally."}
+        className="inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded-full font-semibold border bg-warning/10 border-warning/30 text-warning"
+      >
+        <CloudOff size={10} />
+        <span>Offline · Unsaved</span>
+        {onRetrySync && (
+          <button
+            type="button"
+            onClick={onRetrySync}
+            className="inline-flex items-center gap-0.5 underline hover:opacity-80 cursor-pointer"
+          >
+            <RefreshCw size={9} />
+            Retry
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  if (saveStatus === "conflict") {
+    return (
+      <span
+        role="alert"
+        title={syncError || "Workspace was updated on another device."}
+        className="inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded-full font-semibold border bg-warning/15 border-warning/40 text-warning"
+      >
+        <AlertTriangle size={10} />
+        <span>Sync conflict</span>
+        {onOpenConflict && (
+          <button
+            type="button"
+            onClick={onOpenConflict}
+            className="underline font-bold hover:opacity-80 cursor-pointer"
+          >
+            Resolve
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  if (saveStatus === "error") {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        title={syncError || "Save failed"}
+        className="inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded-full font-semibold border bg-destructive/10 border-destructive/30 text-destructive"
+      >
+        <span>Save failed</span>
+        {onRetrySync && (
+          <button
+            type="button"
+            onClick={onRetrySync}
+            className="inline-flex items-center gap-0.5 underline hover:opacity-80 cursor-pointer"
+          >
+            <RefreshCw size={9} />
+            Retry
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  return null;
+}
 
 export const WorkspaceToolbar = ({
   isEditMode,
   setIsEditMode,
   isFreeform = true,
   saveStatus = "idle",
+  syncError = "",
+  onRetrySync = null,
+  onOpenConflict = null,
   instances = [],
   onAddInstance,
   onToggleVisibility,
@@ -22,6 +141,12 @@ export const WorkspaceToolbar = ({
   onSaveLayout,
 }) => {
   const [showPalette, setShowPalette] = useState(false);
+
+  const showStatusWhenLocked =
+    saveStatus === "error" ||
+    saveStatus === "offline" ||
+    saveStatus === "conflict" ||
+    saveStatus === "saving";
 
   return (
     <div
@@ -38,31 +163,23 @@ export const WorkspaceToolbar = ({
           <span className="text-[10px] px-2 py-0.5 rounded-full font-mono font-bold border bg-primary/10 border-primary/30 text-primary motion-safe:transition-colors">
             {isFreeform ? "Editing Mode" : "Customize Mode"}
           </span>
-          {saveStatus === "error" && (
-            <span
-              role="status"
-              className="text-[10px] px-2 py-0.5 rounded-full font-semibold border bg-destructive/10 border-destructive/30 text-destructive"
-            >
-              Save failed
-            </span>
-          )}
-          {saveStatus === "saved" && (
-            <span
-              role="status"
-              className="text-[10px] px-2 py-0.5 rounded-full font-semibold border bg-emerald-500/10 border-emerald-500/30 text-emerald-500"
-            >
-              Layout saved
-            </span>
-          )}
+          {renderSyncStatusPill({
+            saveStatus,
+            syncError,
+            onRetrySync,
+            onOpenConflict,
+          })}
         </div>
       ) : (
-        saveStatus === "error" && (
-          <span
-            role="status"
-            className="text-[10px] px-2 py-0.5 rounded-full font-semibold border bg-destructive/10 border-destructive/30 text-destructive mr-auto"
-          >
-            Save failed
-          </span>
+        showStatusWhenLocked && (
+          <div className="mr-auto">
+            {renderSyncStatusPill({
+              saveStatus,
+              syncError,
+              onRetrySync,
+              onOpenConflict,
+            })}
+          </div>
         )
       )}
 

@@ -8,13 +8,12 @@ import {
   getComponentLimits,
 } from "./componentRegistry.js";
 import {
-  createDefaultWorkspace,
   createComponentInstance,
   getMaxZIndex,
   getWorkspaceStorageKeys,
-  loadWorkspaceForUser,
   normalizeInstanceConfig,
 } from "./workspaceSchema.js";
+import { useWorkspaceLayout } from "../../../hooks/useWorkspaceLayout.js";
 import {
   SNAP_GRID,
   snapToGrid,
@@ -81,7 +80,9 @@ export const CustomWorkspace = ({
   const [configuringInstanceId, setConfiguringInstanceId] = useState(null);
   const [previewConfig, setPreviewConfig] = useState(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const [layoutSaveStatus, setLayoutSaveStatus] = useState("idle");
+  const [showConflictDialog, setShowConflictDialog] = useState(false);
+  const [confirmOverwriteRemote, setConfirmOverwriteRemote] = useState(false);
+  const [isResolvingConflict, setIsResolvingConflict] = useState(false);
 
   // Transient drag & resize previews separated from committed workspace state
   const [dragPreview, setDragPreview] = useState(null);
@@ -160,8 +161,23 @@ export const CustomWorkspace = ({
     [userId]
   );
 
-  // Initial load with automatic v3 -> v4 migration
-  const [workspace, setWorkspace] = useState(() => loadWorkspaceForUser(userId).workspace);
+  // Account-scoped workspace persistence (cache-first localStorage + PostgreSQL revision sync)
+  const {
+    workspace,
+    revision,
+    syncStatus: layoutSaveStatus,
+    syncError,
+    conflict,
+    commitWorkspaceNow,
+    scheduleWorkspaceCommit,
+    retrySync,
+    resolveConflictUseRemote,
+    resolveConflictKeepLocal,
+    resetLayout: resetSyncedLayout,
+  } = useWorkspaceLayout({
+    userId,
+    enableRemoteSync: Boolean(userId),
+  });
 
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
@@ -170,99 +186,53 @@ export const CustomWorkspace = ({
   containerWidthRef.current = containerWidth;
 
   const activeInteractionCleanupRef = useRef(null);
-  const debounceTimerRef = useRef(null);
-  const pendingSaveWorkspaceRef = useRef(null);
   const mountedUserKeyRef = useRef(storageKey);
 
-  // Pure storage write helper (never invoked inside a React state updater)
+  // Pure persistence wrapper (never invoked inside a React state updater)
   const persistWorkspaceNow = useCallback(
-    (nextWorkspace, { announceSaved = false } = {}) => {
-      if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      pendingSaveWorkspaceRef.current = null;
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(nextWorkspace));
-        if (announceSaved) {
-          setLayoutSaveStatus("saved");
-        }
-        return true;
-      } catch (err) {
-        console.error("Failed to save custom workspace:", err);
-        setLayoutSaveStatus("error");
+    (nextWorkspace, { announceSaved = false, syncImmediately = false } = {}) => {
+      workspaceRef.current = nextWorkspace;
+      const ok = commitWorkspaceNow(nextWorkspace, {
+        announceSaved,
+        syncImmediately,
+      });
+      if (!ok) {
         toast.error("Could not save workspace layout locally.");
-        return false;
       }
+      return ok;
     },
-    [storageKey]
+    [commitWorkspaceNow]
   );
 
   const scheduleDebouncedSave = useCallback(
     (nextWorkspace) => {
-      pendingSaveWorkspaceRef.current = nextWorkspace;
-      if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current);
-      }
-      debounceTimerRef.current = setTimeout(() => {
-        debounceTimerRef.current = null;
-        const toSave = pendingSaveWorkspaceRef.current;
-        pendingSaveWorkspaceRef.current = null;
-        if (!toSave) return;
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(toSave));
-        } catch (err) {
-          console.error("Failed to save custom workspace:", err);
-          setLayoutSaveStatus("error");
-          toast.error("Could not save workspace layout locally.");
-        }
-      }, 250);
+      workspaceRef.current = nextWorkspace;
+      scheduleWorkspaceCommit(nextWorkspace);
     },
-    [storageKey]
+    [scheduleWorkspaceCommit]
   );
 
-  // Reload workspace cleanly whenever authenticated user changes
+  // Reset UI selection/edit state cleanly whenever authenticated user changes
   useEffect(() => {
     if (mountedUserKeyRef.current === storageKey) return;
     mountedUserKeyRef.current = storageKey;
 
     activeInteractionCleanupRef.current?.({ cancel: true });
-    if (debounceTimerRef.current !== null) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-    pendingSaveWorkspaceRef.current = null;
-
-    const { workspace: loaded } = loadWorkspaceForUser(userId);
     instanceElementCacheRef.current = { deps: null, entries: new Map() };
-    workspaceRef.current = loaded;
-    setWorkspace(loaded);
     setSelectedWidgetId(null);
     setConfiguringInstanceId(null);
     setPreviewConfig(null);
     setIsEditMode(false);
-    setLayoutSaveStatus("idle");
-  }, [storageKey, userId]);
+    setShowConflictDialog(false);
+    setConfirmOverwriteRemote(false);
+  }, [storageKey]);
 
-  // Cancel active drag/resize listeners & flush pending debounced writes on unmount
+  // Cancel active drag/resize listeners on unmount
   useEffect(() => {
     return () => {
       activeInteractionCleanupRef.current?.({ cancel: true });
-      if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      if (pendingSaveWorkspaceRef.current) {
-        const latest = pendingSaveWorkspaceRef.current;
-        pendingSaveWorkspaceRef.current = null;
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(latest));
-        } catch {
-          // ignore storage failure on unmount
-        }
-      }
     };
-  }, [storageKey]);
+  }, []);
 
   const bringToFront = useCallback(
     (instanceId) => {
@@ -278,8 +248,6 @@ export const CustomWorkspace = ({
             : inst
         ),
       };
-      workspaceRef.current = nextWorkspace;
-      setWorkspace(nextWorkspace);
       scheduleDebouncedSave(nextWorkspace);
     },
     [scheduleDebouncedSave]
@@ -319,8 +287,6 @@ export const CustomWorkspace = ({
         ...prevWorkspace,
         instances: [...prevWorkspace.instances, positioned],
       };
-      workspaceRef.current = nextWorkspace;
-      setWorkspace(nextWorkspace);
       setSelectedWidgetId(positioned.id);
       persistWorkspaceNow(nextWorkspace);
       return positioned;
@@ -380,8 +346,6 @@ export const CustomWorkspace = ({
             : inst
         ),
       };
-      workspaceRef.current = nextWorkspace;
-      setWorkspace(nextWorkspace);
       persistWorkspaceNow(nextWorkspace);
     },
     [persistWorkspaceNow]
@@ -399,8 +363,6 @@ export const CustomWorkspace = ({
         ...prevWorkspace,
         instances: nextInstances,
       };
-      workspaceRef.current = nextWorkspace;
-      setWorkspace(nextWorkspace);
       setSelectedWidgetId((curr) => (curr === instanceId ? null : curr));
       setConfiguringInstanceId((curr) => (curr === instanceId ? null : curr));
       setPreviewConfig((curr) => (curr?.instanceId === instanceId ? null : curr));
@@ -447,8 +409,6 @@ export const CustomWorkspace = ({
       setPreviewConfig(null);
       if (!didUpdate) return;
 
-      workspaceRef.current = nextWorkspace;
-      setWorkspace(nextWorkspace);
       persistWorkspaceNow(nextWorkspace);
       toast.success("Widget configuration saved");
     },
@@ -459,18 +419,59 @@ export const CustomWorkspace = ({
     setShowResetConfirm(true);
   }, []);
 
-  const confirmResetLayout = useCallback(() => {
+  const confirmResetLayout = useCallback(async () => {
     activeInteractionCleanupRef.current?.({ cancel: true });
-    const nextWorkspace = createDefaultWorkspace();
-    workspaceRef.current = nextWorkspace;
-    setWorkspace(nextWorkspace);
     setSelectedWidgetId(null);
     setConfiguringInstanceId(null);
     setPreviewConfig(null);
-    persistWorkspaceNow(nextWorkspace, { announceSaved: true });
     setShowResetConfirm(false);
-    toast.success("Workspace reset to default layout");
-  }, [persistWorkspaceNow]);
+    const result = await resetSyncedLayout();
+    if (result?.conflict) {
+      setShowConflictDialog(true);
+      toast.error("Workspace changed elsewhere. Resolve conflict to finish resetting.");
+    } else {
+      toast.success("Workspace reset to default layout");
+    }
+  }, [resetSyncedLayout]);
+
+  const handleLoadRemoteWorkspace = useCallback(async () => {
+    setIsResolvingConflict(true);
+    try {
+      const res = await resolveConflictUseRemote();
+      if (res?.ok) {
+        setShowConflictDialog(false);
+        setConfirmOverwriteRemote(false);
+        toast.success("Loaded latest synced workspace");
+      } else {
+        toast.error("Could not load remote workspace");
+      }
+    } finally {
+      setIsResolvingConflict(false);
+    }
+  }, [resolveConflictUseRemote]);
+
+  const handleKeepLocalWorkspace = useCallback(async () => {
+    if (!confirmOverwriteRemote) {
+      setConfirmOverwriteRemote(true);
+      return;
+    }
+    setIsResolvingConflict(true);
+    try {
+      const res = await resolveConflictKeepLocal();
+      if (res?.ok) {
+        setShowConflictDialog(false);
+        setConfirmOverwriteRemote(false);
+        toast.success("Local workspace synced");
+      } else if (res?.conflict) {
+        setConfirmOverwriteRemote(false);
+        toast.error("Remote workspace changed again. Please review and try again.");
+      } else {
+        toast.error("Could not sync local workspace");
+      }
+    } finally {
+      setIsResolvingConflict(false);
+    }
+  }, [confirmOverwriteRemote, resolveConflictKeepLocal]);
 
   // Fit or sort instances cleanly for active viewport without mutating saved wide coords
   const effectiveInstances = useMemo(() => {
@@ -558,8 +559,6 @@ export const CustomWorkspace = ({
             : inst
         ),
       };
-      workspaceRef.current = nextWorkspace;
-      setWorkspace(nextWorkspace);
       scheduleDebouncedSave(nextWorkspace);
     },
     [isEditMode, isFreeform, scheduleDebouncedSave]
@@ -741,8 +740,6 @@ export const CustomWorkspace = ({
               : inst
           ),
         };
-        workspaceRef.current = nextWorkspace;
-        setWorkspace(nextWorkspace);
         persistWorkspaceNow(nextWorkspace);
       };
 
@@ -901,8 +898,6 @@ export const CustomWorkspace = ({
               : inst
           ),
         };
-        workspaceRef.current = nextWorkspace;
-        setWorkspace(nextWorkspace);
         persistWorkspaceNow(nextWorkspace);
       };
 
@@ -1022,12 +1017,15 @@ export const CustomWorkspace = ({
   );
 
   const handleSaveManual = useCallback(
-    () => persistWorkspaceNow(workspaceRef.current, { announceSaved: true }),
+    () =>
+      persistWorkspaceNow(workspaceRef.current, {
+        announceSaved: true,
+        syncImmediately: true,
+      }),
     [persistWorkspaceNow]
   );
 
   const handleSetEditMode = useCallback((nextVal) => {
-    setLayoutSaveStatus("idle");
     setIsEditMode(nextVal);
   }, []);
 
@@ -1148,6 +1146,12 @@ export const CustomWorkspace = ({
         setIsEditMode={handleSetEditMode}
         isFreeform={isFreeform}
         saveStatus={layoutSaveStatus}
+        syncError={syncError}
+        onRetrySync={retrySync}
+        onOpenConflict={() => {
+          setConfirmOverwriteRemote(false);
+          setShowConflictDialog(true);
+        }}
         instances={workspace.instances}
         onAddInstance={handleAddInstance}
         onToggleVisibility={handleToggleVisibility}
@@ -1301,6 +1305,53 @@ export const CustomWorkspace = ({
             </Button>
             <Button type="button" variant="destructive" onClick={confirmResetLayout}>
               Reset Layout
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(conflict) && showConflictDialog}
+        onOpenChange={(open) => {
+          if (!isResolvingConflict) {
+            setShowConflictDialog(open);
+            if (!open) setConfirmOverwriteRemote(false);
+          }
+        }}
+      >
+        <DialogContent container={portalContainer} className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Workspace sync conflict</DialogTitle>
+            <DialogDescription>
+              Your Custom Workspace was updated on another device or tab (revision{" "}
+              {conflict?.serverRevision ?? "newer"} vs your local revision {revision}). Automatic
+              syncing is paused so no changes are lost.
+            </DialogDescription>
+          </DialogHeader>
+
+          {confirmOverwriteRemote && (
+            <div className="rounded-xl border border-warning/35 bg-warning/10 p-3 text-xs text-foreground">
+              Keeping your local changes will replace the newer synced server version (revision{" "}
+              {conflict?.serverRevision ?? "latest"}). Click again to confirm.
+            </div>
+          )}
+
+          <DialogFooter className="flex flex-col sm:flex-row gap-2 sm:justify-between">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isResolvingConflict}
+              onClick={handleLoadRemoteWorkspace}
+            >
+              Load Remote Workspace
+            </Button>
+            <Button
+              type="button"
+              variant={confirmOverwriteRemote ? "destructive" : "default"}
+              disabled={isResolvingConflict}
+              onClick={handleKeepLocalWorkspace}
+            >
+              {confirmOverwriteRemote ? "Confirm Replace Remote" : "Keep My Local Changes"}
             </Button>
           </DialogFooter>
         </DialogContent>
