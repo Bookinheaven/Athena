@@ -13,12 +13,13 @@ export function DayCell({ dayObj, stats, isSelected, isToday, onClick }) {
           ? "failed"
           : rawState;
 
-  const tasksPlanned = stats?.tasksPlanned || 0;
+  const plannedCount =
+    stats?.tasksPlanned ?? stats?.commitmentsPlanned ?? stats?.totalPlanned ?? 0;
   const tasksCompleted = stats?.tasksCompleted || 0;
   const tasksPartiallyCompleted = stats?.tasksPartiallyCompleted || 0;
   const effectivePlanned =
     stats?.effectivePlanned ??
-    (tasksPlanned - (stats?.tasksRescheduled || 0) - (stats?.tasksCancelled || 0));
+    (plannedCount - (stats?.tasksRescheduled || 0) - (stats?.tasksCancelled || 0));
 
   const completedDisplay =
     stats?.commitmentsCompleted ??

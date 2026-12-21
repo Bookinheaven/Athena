@@ -23,7 +23,9 @@ export function toDomainDailyStats(row) {
     sessionCount: row.sessionCount ?? 0,
     totalPlanned: row.totalPlanned ?? 0,
     effectivePlanned: row.effectivePlanned ?? 0,
-    tasksPlanned: row.totalPlanned ?? 0,
+    commitmentsPlanned: row.totalPlanned ?? 0,
+    // NOTE: daily_stats persists combined tasks + routines in total_planned.
+    // Task-only tasksPlanned is only exposed when joined with routine_occurrences (e.g., getMonthlyStats).
     tasksCompleted: row.tasksCompleted ?? 0,
     tasksPartiallyCompleted: row.tasksPartiallyCompleted ?? 0,
     tasksRescheduled: row.tasksRescheduled ?? 0,

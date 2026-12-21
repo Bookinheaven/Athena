@@ -39,14 +39,20 @@ export function toDomainScheduleBlock(row) {
 }
 
 class ScheduleBlockRepository {
-  async findById(blockId) {
+  async findByIdForUser(userId, blockId) {
+    const cleanUserId = normalizeUserId(userId);
     const cleanId = normalizeBlockId(blockId);
-    if (!cleanId) return null;
+    if (!cleanUserId || !cleanId) return null;
     const db = getDrizzleDb();
     const rows = await db
       .select()
       .from(scheduleBlocks)
-      .where(eq(scheduleBlocks.id, cleanId))
+      .where(
+        and(
+          eq(scheduleBlocks.id, cleanId),
+          eq(scheduleBlocks.userId, cleanUserId)
+        )
+      )
       .limit(1);
     return toDomainScheduleBlock(rows[0]);
   }
@@ -92,14 +98,20 @@ class ScheduleBlockRepository {
     return rows.map(toDomainScheduleBlock);
   }
 
-  async findByTaskId(taskId) {
+  async findByTaskIdForUser(userId, taskId) {
+    const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
-    if (!cleanTaskId) return [];
+    if (!cleanUserId || !cleanTaskId) return [];
     const db = getDrizzleDb();
     const rows = await db
       .select()
       .from(scheduleBlocks)
-      .where(eq(scheduleBlocks.taskId, cleanTaskId))
+      .where(
+        and(
+          eq(scheduleBlocks.userId, cleanUserId),
+          eq(scheduleBlocks.taskId, cleanTaskId)
+        )
+      )
       .orderBy(desc(scheduleBlocks.startTime));
     return rows.map(toDomainScheduleBlock);
   }

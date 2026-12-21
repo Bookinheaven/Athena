@@ -954,6 +954,9 @@ class StreakService {
       const routinesSkipped = dayRoutines.filter((r) => r.status === "skipped").length;
       const routinesMissed = dayRoutines.filter((r) => r.status === "missed").length;
 
+      // Limitation: daily_stats stores combined total_planned (tasks + routines).
+      // Reconstructed tasksPlanned subtracts active/non-archived routine_occurrences for that date;
+      // if historical routine_occurrences are missing, tasksPlanned reflects the residual total.
       return {
         ...stat,
         tasksPlanned: Math.max(0, (stat.totalPlanned ?? 0) - routinesPlanned),

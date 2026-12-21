@@ -115,15 +115,16 @@ export const MonthlyCalendar = React.memo(function MonthlyCalendar({
                 ? "failed"
                 : "neutral";
 
-            const tasksPlanned =
-              stats?.tasksPlanned ?? stats?.commitmentsPlanned ?? stats?.totalPlanned ?? 0;
+            const tasksOnlyPlanned = stats?.tasksPlanned ?? null;
+            const commitmentsPlanned =
+              tasksOnlyPlanned ?? stats?.commitmentsPlanned ?? stats?.totalPlanned ?? 0;
             const tasksCompleted =
               stats?.tasksCompleted ?? stats?.commitmentsCompleted ?? 0;
             const sessions =
               stats?.sessionCount ?? stats?.sessions ?? stats?.totalSessions ?? 0;
             const focusMinutes = stats?.focusMinutes ?? stats?.totalFocusMinutes ?? 0;
             const hasData =
-              state !== "neutral" || tasksPlanned > 0 || sessions > 0 || focusMinutes > 0;
+              state !== "neutral" || commitmentsPlanned > 0 || sessions > 0 || focusMinutes > 0;
 
             const isSelected = selectedDate === productDate;
             const isToday = todayDate === productDate;
@@ -153,7 +154,13 @@ export const MonthlyCalendar = React.memo(function MonthlyCalendar({
             if (isToday) labelParts.push("Today");
             if (!isCurrentMonth) labelParts.push("Adjacent month");
             if (stateLabel) labelParts.push(stateLabel);
-            if (tasksPlanned > 0) labelParts.push(`${tasksCompleted}/${tasksPlanned} tasks`);
+            if (commitmentsPlanned > 0) {
+              labelParts.push(
+                tasksOnlyPlanned !== null
+                  ? `${tasksCompleted}/${tasksOnlyPlanned} tasks`
+                  : `${tasksCompleted}/${commitmentsPlanned} commitments`
+              );
+            }
             if (sessions > 0) {
               labelParts.push(`${sessions} ${sessions === 1 ? "session" : "sessions"}`);
             }
