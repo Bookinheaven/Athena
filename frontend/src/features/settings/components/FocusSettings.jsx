@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { Target, RotateCcw, Check, Volume2, Timer, ShieldCheck, Loader2, AlertCircle, ArrowUpRight } from "lucide-react";
+import { Target, RotateCcw, Check, Volume2, Timer, ShieldCheck, Loader2, AlertCircle, ArrowUpRight, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { useAuth } from "@contexts/AuthContext";
 import { useFocusSettings } from "@/features/focus/hooks/useFocusSettings";
+import { useClockAppearance } from "@/features/focus/hooks/useClockAppearance";
+import { ClockAppearanceSettings } from "@/features/focus/components/settings/ClockAppearanceSettings";
 import streakService from "@services/streakService";
 import { APP_CONFIG } from "@/config/branding";
 
@@ -38,6 +40,12 @@ export const FocusSettings = () => {
   const userId = user?.id;
   const { settings, setSetting, saveSettingsToBackend, resetSettings, isLoading } =
     useFocusSettings(userId);
+  const {
+    clockAppearance,
+    updateClockAppearance,
+    resetClockAppearance,
+    isDefaultClockAppearance,
+  } = useClockAppearance(userId);
 
   const [saveStatus, setSaveStatus] = useState("idle"); // 'idle' | 'saving' | 'saved' | 'error'
   const [saveError, setSaveError] = useState("");
@@ -278,6 +286,7 @@ export const FocusSettings = () => {
     const opSeq = beginSave();
     try {
       await resetSettings();
+      resetClockAppearance();
       markSaved(opSeq);
     } catch (err) {
       console.error("Failed to reset settings:", err);
@@ -513,6 +522,40 @@ export const FocusSettings = () => {
               />
             </div>
           </div>
+        </div>
+
+        {/* Clock Appearance (Standard & Zen modes) */}
+        <div className="rounded-2xl border border-border/60 bg-card p-6 shadow-xs space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="h-8 w-8 rounded-lg bg-secondary flex items-center justify-center text-foreground">
+                <Clock className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">Clock Appearance</h3>
+                <p className="text-xs text-muted-foreground">
+                  Customize the timer face, ring, glow, and labels for Standard and Zen modes.
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isDefaultClockAppearance}
+              onClick={resetClockAppearance}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset Clock
+            </Button>
+          </div>
+
+          <ClockAppearanceSettings
+            value={clockAppearance}
+            onChange={updateClockAppearance}
+            idPrefix="settings-focus-clock"
+          />
         </div>
 
         {/* Break Cadence Section */}

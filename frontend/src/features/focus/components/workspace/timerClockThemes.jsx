@@ -346,7 +346,7 @@ export function renderClockFace(rawProps = {}) {
   const ringBehavior = rawProps.ringBehavior === "fill" ? "fill" : "countdown";
   const ringThickness = rawProps.ringThickness || "standard";
   const showRingGlow = isThumbPreview ? false : rawProps.showRingGlow !== false;
-  const showAmbientGlow = isThumbPreview ? false : rawProps.showAmbientGlow !== false;
+  const showAmbientGlow = isThumbPreview ? false : rawProps.showAmbientGlow === true;
   const glowIntensity = rawProps.glowIntensity || "standard";
   const glowSpread = rawProps.glowSpread || "standard";
   const dialSize = rawProps.dialSize || "standard";

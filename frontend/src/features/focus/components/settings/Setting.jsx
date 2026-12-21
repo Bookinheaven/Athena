@@ -2,15 +2,15 @@ import React, { useEffect, useState } from "react";
 import {
   X,
   Volume2,
-  VolumeX,
-  SkipForward,
   Bell,
   RotateCcw,
   Sparkles,
   Timer,
   Sliders,
+  Clock,
 } from "lucide-react";
 import { InputStepper } from "./InputStepper.jsx";
+import { ClockAppearanceSettings } from "./ClockAppearanceSettings.jsx";
 import toast from "react-hot-toast";
 
 const Toggle = ({ checked, onChange, disabled = false, id }) => (
@@ -66,6 +66,9 @@ export const Settings = ({
   initialValues,
   plannedDuration = 1500,
   hideHeader = false,
+  clockAppearance = null,
+  onUpdateClockAppearance = null,
+  onResetClockAppearance = null,
 }) => {
   const [draft, setDraft] = useState(initialValues || {});
 
@@ -97,6 +100,9 @@ export const Settings = ({
       if (onReset) {
         const defaults = await onReset();
         if (defaults) setDraft(defaults);
+      }
+      if (onResetClockAppearance) {
+        onResetClockAppearance();
       }
       toast.success("Settings reset to defaults");
     } catch (err) {
@@ -137,6 +143,26 @@ export const Settings = ({
 
       {/* Settings Form */}
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6 custom-scrollbar">
+        {/* Clock Appearance section (applies to Standard & Zen modes) */}
+        {clockAppearance && onUpdateClockAppearance && (
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-muted-foreground uppercase tracking-wider">
+              <Clock size={13} className="text-primary" />
+              <span>Clock Appearance</span>
+            </div>
+
+            <div className="rounded-2xl bg-secondary/30 p-4 border border-border/40">
+              <ClockAppearanceSettings
+                compact={true}
+                idPrefix="drawer-focus-clock"
+                value={clockAppearance}
+                onChange={onUpdateClockAppearance}
+                onReset={onResetClockAppearance}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Audio section */}
         <div className="space-y-3">
           <div className="flex items-center gap-2 text-xs font-bold text-muted-foreground uppercase tracking-wider">

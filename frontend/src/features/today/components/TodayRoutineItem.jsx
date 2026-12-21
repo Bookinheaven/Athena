@@ -163,6 +163,13 @@ export default React.memo(function TodayRoutineItem({
                 </span>
               )}
 
+              {/* Estimated duration */}
+              {(singleStep.estimatedMinutes || occurrence.estimatedMinutes) > 0 && (
+                <span className="text-[11px] text-muted-foreground font-medium tabular-nums">
+                  ~{singleStep.estimatedMinutes || occurrence.estimatedMinutes}m
+                </span>
+              )}
+
               {/* Skipped Badge */}
               {isSkipped && (
                 <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/50">

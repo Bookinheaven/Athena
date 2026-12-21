@@ -43,10 +43,12 @@ export default function DayAtAGlance({
     : 0;
 
   return (
-    <section className="space-y-3" aria-label="Day at a Glance">
-      <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        Day at a Glance
-      </h2>
+    <section className="space-y-3.5" aria-label="Day at a Glance">
+      <div className="flex items-center min-h-8">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Day at a Glance
+        </h2>
+      </div>
 
       <Card className="border-border bg-card shadow-xs rounded-2xl">
         <CardContent className="p-5 space-y-4">
@@ -163,8 +165,8 @@ export default function DayAtAGlance({
           )}
 
           {/* 4. Focus Reflection */}
-          <div className="flex items-start gap-3">
-            <div className="p-2 bg-primary/10 text-primary rounded-xl shrink-0 mt-0.5">
+          <div className="flex items-center gap-3 pt-0.5">
+            <div className="flex size-8 items-center justify-center bg-primary/10 text-primary rounded-lg shrink-0">
               <Brain className="w-4 h-4" />
             </div>
 

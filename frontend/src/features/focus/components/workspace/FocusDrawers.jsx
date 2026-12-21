@@ -291,6 +291,9 @@ export const FocusDrawers = ({
                 initialValues={settingsProps.settings}
                 onSave={settingsProps.onSave}
                 onReset={settingsProps.onReset}
+                clockAppearance={settingsProps.clockAppearance}
+                onUpdateClockAppearance={settingsProps.onUpdateClockAppearance}
+                onResetClockAppearance={settingsProps.onResetClockAppearance}
                 show={true}
                 hideHeader={true}
                 onClose={() => closeDrawer("settings")}

@@ -224,7 +224,7 @@ export function renderTimerConfigPanel({
   const ringBehavior = draftConfig.ringBehavior === "fill" ? "fill" : "countdown";
   const ringThickness = draftConfig.ringThickness || "standard";
   const showRingGlow = draftConfig.showRingGlow !== false;
-  const showAmbientGlow = draftConfig.showAmbientGlow !== false;
+  const showAmbientGlow = draftConfig.showAmbientGlow === true;
   const glowIntensity = draftConfig.glowIntensity || "standard";
   const glowSpread = draftConfig.glowSpread || "standard";
   const showPhaseBadge = draftConfig.showPhaseBadge !== false;

@@ -20,6 +20,7 @@ export const ZenWorkspace = ({
   setSelectedDuration,
   toggleZenMode,
   onUpdateTodoTitle,
+  clockAppearance = {},
 }) => {
   const {
     phase,
@@ -120,6 +121,7 @@ export const ZenWorkspace = ({
         completedFocusSegments={completedFocusSegments}
         totalBreakSegments={totalBreakSegments}
         completedBreakSegments={completedBreakSegments}
+        config={clockAppearance}
       />
 
       <FocusControls

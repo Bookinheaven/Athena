@@ -9,6 +9,7 @@ import { FocusDrawers } from "./FocusDrawers.jsx";
 import { SessionReview } from "../review/SessionReview.jsx";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { createSegments } from "../../runtime/segmentUtils.js";
+import { useClockAppearance } from "../../hooks/useClockAppearance.js";
 import toast from "react-hot-toast";
 import {
   Dialog,
@@ -86,6 +87,11 @@ export const FocusWorkspace = ({
   navContext,
 }) => {
   const containerRef = useRef(null);
+  const {
+    clockAppearance,
+    updateClockAppearance,
+    resetClockAppearance,
+  } = useClockAppearance(userId);
 
   // Duration selection in IDLE state before start
   const hasExplicitDuration = Boolean(
@@ -556,6 +562,7 @@ export const FocusWorkspace = ({
             toggleZenMode={toggleZenMode}
             onDistractionToggle={onDistractionToggle}
             onUpdateTodoTitle={onUpdateTodoTitle}
+            clockAppearance={clockAppearance}
           />
         ) : workspaceMode === "custom" ? (
           <CustomWorkspace
@@ -594,6 +601,7 @@ export const FocusWorkspace = ({
             setShowQuotes={setShowQuotes}
             onDistractionToggle={onDistractionToggle}
             onUpdateTodoTitle={onUpdateTodoTitle}
+            clockAppearance={clockAppearance}
           />
         )}
       </main>
@@ -616,6 +624,9 @@ export const FocusWorkspace = ({
           settings,
           onSave: modifySettings,
           onReset: resetSettings,
+          clockAppearance,
+          onUpdateClockAppearance: updateClockAppearance,
+          onResetClockAppearance: resetClockAppearance,
         }}
         sessionReview={sessionReview}
         onDistractionToggle={onDistractionToggle}

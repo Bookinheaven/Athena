@@ -132,8 +132,8 @@ export default function TodayWork({
   };
 
   return (
-    <section className={`space-y-4 ${className}`}>
-      <div className="flex items-center justify-between gap-2">
+    <section className={`space-y-3.5 ${className}`}>
+      <div className="flex items-center justify-between gap-2 min-h-8">
         <div className="flex items-center gap-2.5">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Today's Work
@@ -148,28 +148,30 @@ export default function TodayWork({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          {!isAddingTask && (
+        {tasks.length > 0 && (
+          <div className="flex items-center gap-2">
+            {!isAddingTask && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 text-xs text-muted-foreground hover:text-foreground font-medium rounded-lg px-2.5"
+                onClick={() => setIsAddingTask(true)}
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" /> Add task
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
               size="sm"
               className="h-8 text-xs text-muted-foreground hover:text-foreground font-medium rounded-lg px-2.5"
-              onClick={() => setIsAddingTask(true)}
+              onClick={() => navigate("/planner")}
             >
-              <Plus className="w-3.5 h-3.5 mr-1" /> Add task
+              Planner <ArrowRight className="w-3 h-3 ml-1" />
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-8 text-xs text-muted-foreground hover:text-foreground font-medium rounded-lg px-2.5"
-            onClick={() => navigate("/planner")}
-          >
-            Planner <ArrowRight className="w-3 h-3 ml-1" />
-          </Button>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Inline Quick Add Task Input */}

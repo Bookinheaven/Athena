@@ -21,6 +21,7 @@ export const StandardWorkspace = ({
   showQuotes,
   setShowQuotes,
   onUpdateTodoTitle,
+  clockAppearance = {},
 }) => {
   const {
     phase,
@@ -104,6 +105,7 @@ export const StandardWorkspace = ({
         completedFocusSegments={completedFocusSegments}
         totalBreakSegments={totalBreakSegments}
         completedBreakSegments={completedBreakSegments}
+        config={clockAppearance}
       />
 
       <FocusControls

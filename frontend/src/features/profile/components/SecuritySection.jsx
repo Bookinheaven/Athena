@@ -1,11 +1,21 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { KeyRound, Eye, EyeOff, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
+import {
+  KeyRound,
+  Eye,
+  EyeOff,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  Check,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@contexts/AuthContext";
 import authService from "@services/authService";
 import { PLACEHOLDERS } from "@/constants/placeholders.js";
+
+const SPECIAL_REGEX = /[!@#$%^&*()_\-+=[{\]};:'",<.>/?\\|`~]/;
 
 export const SecuritySection = () => {
   const navigate = useNavigate();
@@ -22,6 +32,18 @@ export const SecuritySection = () => {
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(false);
 
+  const rules = useMemo(
+    () => [
+      { label: "8+ characters", met: newPassword.length >= 8 },
+      { label: "Upper & lowercase", met: /[a-z]/.test(newPassword) && /[A-Z]/.test(newPassword) },
+      { label: "At least one number", met: /\d/.test(newPassword) },
+      { label: "Special symbol", met: SPECIAL_REGEX.test(newPassword) },
+    ],
+    [newPassword]
+  );
+
+  const allRulesMet = rules.every((r) => r.met);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
@@ -32,15 +54,9 @@ export const SecuritySection = () => {
       return;
     }
 
-    if (newPassword.length < 8) {
-      setError("New password must be at least 8 characters long.");
-      return;
-    }
-
-    const complexityRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_\-+=[{\]};:'",<.>/?\\|`~]).+$/;
-    if (!complexityRegex.test(newPassword)) {
+    if (!allRulesMet) {
       setError(
-        "New password must contain at least one uppercase letter, one lowercase letter, one number, and one special character."
+        "New password must be at least 8 characters and include uppercase, lowercase, a number, and a special character."
       );
       return;
     }
@@ -82,32 +98,32 @@ export const SecuritySection = () => {
   };
 
   return (
-    <div className="rounded-2xl border border-border/60 bg-card p-6 shadow-xs space-y-5">
-      <div className="flex items-center gap-2.5">
-        <div className="h-8 w-8 rounded-lg bg-secondary flex items-center justify-center text-foreground">
-          <KeyRound className="h-4 w-4" />
-        </div>
+    <section className="rounded-2xl border border-border/70 bg-card overflow-hidden">
+      <div className="flex items-center gap-3 border-b border-border/60 px-6 py-4">
+        <span className="flex size-8 items-center justify-center rounded-lg bg-secondary text-foreground shrink-0">
+          <KeyRound className="size-4" />
+        </span>
         <div>
-          <h2 className="text-base font-semibold text-foreground tracking-tight">
-            Security & Password
+          <h2 className="text-sm font-semibold text-foreground tracking-tight">
+            Security &amp; Password
           </h2>
           <p className="text-xs text-muted-foreground">
-            Update your account password. Choose a strong, distinct combination.
+            Changing your password signs out other active devices.
           </p>
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4 max-w-xl">
+      <form onSubmit={handleSubmit} className="p-6 space-y-4">
         {error && (
-          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-destructive/10 text-destructive text-xs font-medium border border-destructive/20">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-destructive/10 text-destructive text-xs font-medium border border-destructive/25">
+            <AlertCircle className="size-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
 
         {success && (
-          <div className="flex items-center gap-2.5 p-3 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium border border-emerald-500/20">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <div className="flex items-center gap-2.5 p-3 rounded-xl bg-success/10 text-success text-xs font-medium border border-success/25">
+            <CheckCircle2 className="size-4 shrink-0" />
             <span>Password updated successfully!</span>
           </div>
         )}
@@ -124,7 +140,7 @@ export const SecuritySection = () => {
               onChange={(e) => setCurrentPassword(e.target.value)}
               placeholder={PLACEHOLDERS.auth.currentPassword}
               disabled={isLoading}
-              className="pr-10 text-sm font-mono"
+              className="pr-10 text-sm"
               autoComplete="current-password"
             />
             <button
@@ -133,7 +149,7 @@ export const SecuritySection = () => {
               className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
               aria-label={showCurrent ? "Hide current password" : "Show current password"}
             >
-              {showCurrent ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              {showCurrent ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
             </button>
           </div>
         </div>
@@ -151,7 +167,7 @@ export const SecuritySection = () => {
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder={PLACEHOLDERS.auth.newPassword}
                 disabled={isLoading}
-                className="pr-10 text-sm font-mono"
+                className="pr-10 text-sm"
                 autoComplete="new-password"
               />
               <button
@@ -160,7 +176,7 @@ export const SecuritySection = () => {
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 aria-label={showNew ? "Hide new password" : "Show new password"}
               >
-                {showNew ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showNew ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>
             </div>
           </div>
@@ -177,7 +193,7 @@ export const SecuritySection = () => {
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder={PLACEHOLDERS.auth.confirmPassword}
                 disabled={isLoading}
-                className="pr-10 text-sm font-mono"
+                className="pr-10 text-sm"
                 autoComplete="new-password"
               />
               <button
@@ -186,28 +202,49 @@ export const SecuritySection = () => {
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 aria-label={showConfirm ? "Hide confirmation password" : "Show confirmation password"}
               >
-                {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showConfirm ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>
             </div>
           </div>
         </div>
 
-        <p className="text-[11px] text-muted-foreground leading-relaxed">
-          Must be at least 8 characters with 1 uppercase, 1 lowercase, 1 number, and 1 special symbol.
-        </p>
+        {/* Live password requirement checklist */}
+        {newPassword.length > 0 && (
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
+            {rules.map((rule) => (
+              <div
+                key={rule.label}
+                className={`flex items-center gap-1.5 text-[11px] font-medium ${
+                  rule.met ? "text-success" : "text-muted-foreground"
+                }`}
+              >
+                <span
+                  className={`flex size-3.5 items-center justify-center rounded-full border ${
+                    rule.met
+                      ? "bg-success/15 border-success/40 text-success"
+                      : "border-border/80"
+                  }`}
+                >
+                  {rule.met && <Check className="size-2.5 stroke-[3]" />}
+                </span>
+                <span>{rule.label}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
-        <div className="pt-2">
+        <div className="pt-1 flex justify-end">
           <Button
             type="submit"
             size="sm"
             disabled={isLoading || !currentPassword || !newPassword || !confirmPassword}
           >
-            {isLoading && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-            {isLoading ? "Updating Password..." : "Update Password"}
+            {isLoading && <Loader2 className="mr-1.5 size-3.5 motion-safe:animate-spin" />}
+            {isLoading ? "Updating..." : "Update Password"}
           </Button>
         </div>
       </form>
-    </div>
+    </section>
   );
 };
 

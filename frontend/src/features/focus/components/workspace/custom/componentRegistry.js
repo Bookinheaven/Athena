@@ -188,7 +188,7 @@ export const COMPONENT_REGISTRY = {
       showPhaseBadge: true,
       showDurationPresets: true,
       showSegmentCounters: true,
-      showAmbientGlow: true,
+      showAmbientGlow: false,
       glowIntensity: "standard",
       glowSpread: "standard",
     },

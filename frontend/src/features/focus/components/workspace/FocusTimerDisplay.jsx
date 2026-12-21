@@ -46,7 +46,7 @@ export const FocusTimerDisplay = ({
   const showPhaseBadge = config?.showPhaseBadge !== false;
   const showDurationPresets = config?.showDurationPresets !== false;
   const showSegmentCounters = config?.showSegmentCounters !== false;
-  const showAmbientGlow = config?.showAmbientGlow !== false;
+  const showAmbientGlow = config?.showAmbientGlow === true;
   const glowIntensity = config?.glowIntensity || "standard";
   const glowSpread = config?.glowSpread || "standard";
 
