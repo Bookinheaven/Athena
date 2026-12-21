@@ -8,6 +8,7 @@ import {
   Settings,
   Shield,
   LogOut,
+  Users,
 } from "lucide-react";
 import { useAuth } from "@contexts/AuthContext";
 import { useUIStore } from "@/stores/uiStore";
@@ -19,9 +20,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { Separator } from "@/components/ui/separator";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
+import { useElectronWindowState } from "@/components/Desktop/WindowControls";
 
 const mainNavItems = [
   { to: "/dashboard", icon: LayoutDashboard, label: "Today" },
@@ -38,7 +39,7 @@ const getInitials = (name) => {
 export const Sidebar = ({ className }) => {
   const { user, logout } = useAuth();
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
-  const userId = user?.id;
+  const { isDesktop } = useElectronWindowState();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -64,6 +65,11 @@ export const Sidebar = ({ className }) => {
     }
   };
 
+  /**
+   * Fixed-anchor geometry so icons NEVER shift horizontally during collapse/expand:
+   * outer px-2.5 (10px) + w-10 (40px icon slot) + px-2.5 (10px) === w-[60px] collapsed.
+   * Text labels remain mounted and smoothly fade out as the rail clips closed.
+   */
   const renderNavItem = ({ to, icon: Icon, label, isSecondary }) => {
     const isActive =
       to === "/dashboard"
@@ -74,26 +80,34 @@ export const Sidebar = ({ className }) => {
       <NavLink
         to={to}
         aria-label={label}
+        aria-current={isActive ? "page" : undefined}
         className={cn(
-          "group relative flex items-center h-9 w-full rounded-md transition-all duration-150 ease-out active:scale-[0.98] cursor-pointer select-none overflow-hidden",
+          "group relative flex items-center h-9 w-full rounded-lg motion-safe:transition-colors motion-safe:duration-150 cursor-pointer select-none overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
           isActive
-            ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium shadow-2xs"
-            : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground font-normal"
+            ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
+            : "text-sidebar-foreground/65 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground font-medium"
         )}
       >
-        <div className="w-9 h-9 flex items-center justify-center shrink-0">
+        {isActive && (
+          <span
+            aria-hidden="true"
+            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-primary"
+          />
+        )}
+        <span className="w-10 h-9 flex items-center justify-center shrink-0">
           <Icon
             className={cn(
-              "h-4 w-4 shrink-0 transition-colors duration-150",
+              "h-[17px] w-[17px] shrink-0 motion-safe:transition-colors motion-safe:duration-150",
               isActive
-                ? "text-sidebar-accent-foreground"
-                : "text-sidebar-foreground/70 group-hover:text-sidebar-accent-foreground"
+                ? "text-primary"
+                : "text-sidebar-foreground/55 group-hover:text-sidebar-foreground"
             )}
           />
-        </div>
+        </span>
         <span
+          aria-hidden={sidebarCollapsed}
           className={cn(
-            "text-[13px] tracking-tight truncate whitespace-nowrap transition-opacity duration-150 ml-0.5",
+            "text-[13px] tracking-[-0.01em] truncate whitespace-nowrap pr-2.5 motion-safe:transition-opacity motion-safe:duration-150",
             sidebarCollapsed ? "opacity-0 pointer-events-none" : "opacity-100"
           )}
         >
@@ -120,135 +134,210 @@ export const Sidebar = ({ className }) => {
     <>
       <aside
         className={cn(
-          "relative h-full z-30 flex flex-col shrink-0 border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-in-out will-change-[width] select-none overflow-hidden",
-          sidebarCollapsed ? "w-14" : "w-56",
+          "relative h-full z-30 flex flex-col shrink-0 border-r border-sidebar-border/80 bg-sidebar motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out will-change-[width] select-none overflow-hidden",
+          sidebarCollapsed ? "w-[60px]" : "w-[232px]",
           className
         )}
       >
-        {/* Brand Header */}
-        <div className="h-12 flex items-center px-2.5 border-b border-sidebar-border shrink-0 overflow-hidden">
-          <div className="flex items-center w-full min-w-0">
-            <div className="w-9 h-9 flex items-center justify-center shrink-0">
-              <div className="w-6.5 h-6.5 rounded-md bg-sidebar-primary text-sidebar-primary-foreground font-semibold flex items-center justify-center text-[11px] tracking-tight shrink-0 select-none">
-                {APP_CONFIG.logoLetter}
-              </div>
-            </div>
-            <div
-              className={cn(
-                "flex flex-col truncate ml-1.5 transition-opacity duration-150 whitespace-nowrap",
-                sidebarCollapsed ? "opacity-0 pointer-events-none" : "opacity-100"
-              )}
+        {/* Brand Header (matches Topbar h-10 hairline; draggable in Electron) */}
+        <div
+          className="h-10 flex items-center px-2.5 border-b border-sidebar-border/70 shrink-0 overflow-hidden"
+          style={isDesktop ? { WebkitAppRegion: "drag" } : undefined}
+        >
+          <span className="w-10 h-10 flex items-center justify-center shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate("/dashboard")}
+              aria-label={`${APP_CONFIG.name} home`}
+              style={isDesktop ? { WebkitAppRegion: "no-drag" } : undefined}
+              className="w-6 h-6 rounded-md bg-sidebar-primary text-sidebar-primary-foreground font-bold flex items-center justify-center text-[11px] tracking-tight shrink-0 shadow-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
             >
-              <span className="font-semibold text-xs tracking-tight text-sidebar-foreground leading-none">
-                {APP_CONFIG.name}
-              </span>
-              <span className="text-[10px] text-sidebar-foreground/50 leading-none mt-1 font-normal">
-                {APP_CONFIG.version}
-              </span>
-            </div>
+              {APP_CONFIG.logoLetter}
+            </button>
+          </span>
+          <div
+            aria-hidden={sidebarCollapsed}
+            className={cn(
+              "flex items-baseline gap-1.5 min-w-0 pr-2 whitespace-nowrap motion-safe:transition-opacity motion-safe:duration-150",
+              sidebarCollapsed ? "opacity-0 pointer-events-none" : "opacity-100"
+            )}
+          >
+            <span className="font-semibold text-[13px] tracking-[-0.01em] text-sidebar-foreground leading-none truncate">
+              {APP_CONFIG.name}
+            </span>
+            <span className="text-[10px] text-sidebar-foreground/40 leading-none font-normal tabular-nums">
+              {APP_CONFIG.version}
+            </span>
           </div>
         </div>
 
-        {/* Primary Navigation */}
+        {/* Navigation Groups (constant px-2.5 keeps every icon anchored at x = 30px) */}
         <nav
           aria-label="Main Navigation"
-          className="flex-1 px-2.5 py-3 space-y-0.5 overflow-y-auto overflow-x-hidden custom-scrollbar"
+          className={cn(
+            "flex-1 px-2.5 pt-2.5 pb-3 overflow-y-auto overflow-x-hidden custom-scrollbar motion-safe:transition-[gap] motion-safe:duration-200 flex flex-col",
+            sidebarCollapsed ? "gap-1.5" : "gap-3"
+          )}
         >
-          {mainNavItems.map(renderNavItem)}
-
-          <div className="py-1.5">
-            <Separator className="bg-sidebar-border" />
+          <div className="space-y-0.5">
+            <div
+              className={cn(
+                "flex items-center overflow-hidden motion-safe:transition-all motion-safe:duration-200",
+                sidebarCollapsed ? "h-0 opacity-0 mb-0" : "h-5 opacity-100 mb-0.5"
+              )}
+            >
+              <span
+                aria-hidden={sidebarCollapsed}
+                className="px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/40 whitespace-nowrap"
+              >
+                Workspace
+              </span>
+            </div>
+            {mainNavItems.map(renderNavItem)}
           </div>
 
-          {secondaryNavItems.map(renderNavItem)}
+          <div className="space-y-0.5">
+            <div
+              className={cn(
+                "relative flex items-center overflow-hidden motion-safe:transition-all motion-safe:duration-200",
+                sidebarCollapsed ? "h-2.5 my-0.5" : "h-5 mb-0.5"
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "absolute left-2 right-2 h-px bg-sidebar-border/70 motion-safe:transition-opacity motion-safe:duration-150",
+                  sidebarCollapsed ? "opacity-100" : "opacity-0"
+                )}
+              />
+              <span
+                aria-hidden={sidebarCollapsed}
+                className={cn(
+                  "px-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/40 whitespace-nowrap motion-safe:transition-opacity motion-safe:duration-150",
+                  sidebarCollapsed ? "opacity-0" : "opacity-100"
+                )}
+              >
+                System
+              </span>
+            </div>
+            {secondaryNavItems.map(renderNavItem)}
+          </div>
         </nav>
 
-        {/* User Identity Footer */}
-        <div className="border-t border-sidebar-border shrink-0 overflow-hidden">
-          {sidebarCollapsed ? (
-            /* Collapsed: avatar + separator + logout icon */
-            <div className="flex flex-col items-center py-2 gap-0.5">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      onClick={() => navigate("/profile")}
-                      className="w-9 h-9 flex items-center justify-center rounded-md hover:bg-sidebar-accent/50 transition-colors cursor-pointer focus-visible:outline-none"
-                      aria-label="Profile"
-                    >
-                      <Avatar className="h-6 w-6 border border-sidebar-border/60 bg-sidebar-accent">
-                        <AvatarImage src={user?.avatar} alt={user?.fullName || "User"} />
-                        <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground font-semibold text-[9px]">
-                          {getInitials(user?.fullName || user?.username)}
-                        </AvatarFallback>
-                      </Avatar>
-                    </button>
-                  }
-                />
-                <TooltipContent side="right" className="font-medium text-xs">
-                  {user?.fullName || user?.username || "Profile"}
-                </TooltipContent>
-              </Tooltip>
-
-              <div className="w-5 h-px bg-sidebar-border/50 my-0.5" />
-
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      onClick={() => setShowLogoutModal(true)}
-                      aria-label="Log out"
-                      className="w-9 h-9 flex items-center justify-center rounded-md text-sidebar-foreground/40 hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer focus-visible:outline-none"
-                    >
-                      <LogOut className="h-4 w-4" />
-                    </button>
-                  }
-                />
-                <TooltipContent side="right" className="font-medium text-xs">
-                  Log out
-                </TooltipContent>
-              </Tooltip>
-            </div>
-          ) : (
-            /* Expanded: user card + always-visible labeled logout row */
-            <div className="p-2 space-y-0.5">
-              {/* User identity → profile */}
-              <button
-                onClick={() => navigate("/profile")}
-                aria-label="Go to profile"
-                className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-sidebar-accent/40 transition-colors cursor-pointer text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring group/card"
-              >
-                <Avatar className="h-7 w-7 border border-sidebar-border/60 bg-sidebar-accent shrink-0">
+        {/* Unified User Footer (avatar stays anchored at x = 30px in both states) */}
+        <div className="border-t border-sidebar-border/70 shrink-0 overflow-hidden px-2.5 py-2">
+          <div
+            className={cn(
+              "flex items-center rounded-xl border motion-safe:transition-colors motion-safe:duration-200 overflow-hidden",
+              sidebarCollapsed
+                ? "bg-transparent border-transparent"
+                : "bg-sidebar-accent/30 border-sidebar-border/50"
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => navigate("/profile")}
+              aria-label="Go to profile"
+              className="flex items-center min-w-0 flex-1 h-10 rounded-lg hover:bg-sidebar-accent/60 motion-safe:transition-colors cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring overflow-hidden"
+            >
+              <span className="w-10 h-10 flex items-center justify-center shrink-0">
+                <Avatar className="h-7 w-7 border border-sidebar-border/70 bg-sidebar-accent shrink-0">
                   <AvatarImage src={user?.avatar} alt={user?.fullName || "User"} />
                   <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground font-semibold text-[10px]">
                     {getInitials(user?.fullName || user?.username)}
                   </AvatarFallback>
                 </Avatar>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[12px] font-semibold text-sidebar-foreground leading-none truncate group-hover/card:text-sidebar-accent-foreground transition-colors">
-                    {user?.fullName || user?.username || "Account"}
-                  </p>
-                  <p className="text-[10px] text-sidebar-foreground/45 leading-none mt-1 truncate font-normal">
-                    {user?.email || "workspace"}
-                  </p>
-                </div>
-              </button>
-
-              {/* Logout — always visible, labeled, styled as destructive action */}
-              <button
-                onClick={() => setShowLogoutModal(true)}
-                aria-label="Log out"
-                className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-sidebar-foreground/45 hover:text-destructive hover:bg-destructive/10 transition-all duration-150 cursor-pointer group/logout focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-destructive/40"
+              </span>
+              <div
+                aria-hidden={sidebarCollapsed}
+                className={cn(
+                  "min-w-0 flex-1 pr-1 whitespace-nowrap motion-safe:transition-opacity motion-safe:duration-150",
+                  sidebarCollapsed ? "opacity-0 pointer-events-none" : "opacity-100"
+                )}
               >
-                <div className="w-7 h-7 flex items-center justify-center rounded-md group-hover/logout:bg-destructive/10 transition-colors shrink-0">
-                  <LogOut className="h-3.5 w-3.5 transition-transform duration-200 group-hover/logout:-translate-x-0.5" />
-                </div>
-                <span className="text-[12px] font-medium leading-none tracking-tight">
+                <p className="text-xs font-semibold text-sidebar-foreground leading-tight truncate">
+                  {user?.fullName || user?.username || "Account"}
+                </p>
+                <p className="text-[10px] text-sidebar-foreground/50 leading-tight mt-0.5 truncate">
+                  {user?.email || "workspace"}
+                </p>
+              </div>
+            </button>
+
+            <div
+              aria-hidden={sidebarCollapsed}
+              className={cn(
+                "flex items-center shrink-0 gap-0.5 pr-1 motion-safe:transition-opacity motion-safe:duration-150",
+                sidebarCollapsed ? "opacity-0 pointer-events-none w-0 overflow-hidden pr-0" : "opacity-100"
+              )}
+            >
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => setShowSwitcherModal(true)}
+                      tabIndex={sidebarCollapsed ? -1 : 0}
+                      aria-label="Switch account"
+                      className="h-7 w-7 flex items-center justify-center rounded-lg text-sidebar-foreground/50 hover:text-sidebar-foreground hover:bg-sidebar-accent motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" className="text-xs font-medium">
+                  Switch account
+                </TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => setShowLogoutModal(true)}
+                      tabIndex={sidebarCollapsed ? -1 : 0}
+                      aria-label="Log out"
+                      className="h-7 w-7 flex items-center justify-center rounded-lg text-sidebar-foreground/50 hover:text-destructive hover:bg-destructive/10 motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                    </button>
+                  }
+                />
+                <TooltipContent side="top" className="text-xs font-medium">
                   Log out
-                </span>
-              </button>
+                </TooltipContent>
+              </Tooltip>
             </div>
-          )}
+          </div>
+
+          {/* Collapsed logout icon smoothly reveals beneath the anchored avatar */}
+          <div
+            aria-hidden={!sidebarCollapsed}
+            className={cn(
+              "overflow-hidden motion-safe:transition-all motion-safe:duration-200",
+              sidebarCollapsed ? "h-9 opacity-100 mt-1" : "h-0 opacity-0 mt-0 pointer-events-none"
+            )}
+          >
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={() => setShowLogoutModal(true)}
+                    tabIndex={sidebarCollapsed ? 0 : -1}
+                    aria-label="Log out"
+                    className="w-10 h-9 flex items-center justify-center rounded-lg text-sidebar-foreground/50 hover:text-destructive hover:bg-destructive/10 motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
+                  >
+                    <LogOut className="h-4 w-4" />
+                  </button>
+                }
+              />
+              <TooltipContent side="right" className="font-medium text-xs">
+                Log out
+              </TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </aside>
 

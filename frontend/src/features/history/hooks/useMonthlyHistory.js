@@ -45,40 +45,81 @@ export function useMonthlyHistory(year, month) {
 
   const [statsMap, setStatsMap] = useState(() => initialCache?.map || new Map());
   const [isLoading, setIsLoading] = useState(() => Boolean(userId && !initialCache));
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [refreshError, setRefreshError] = useState(null);
 
+  const mountedRef = useRef(true);
   const activeRequestRef = useRef(0);
+  const activeKeyRef = useRef(cacheKey);
+  const hasLoadedRef = useRef(Boolean(initialCache));
   const debounceTimerRef = useRef(null);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeKeyRef.current !== cacheKey) {
+      activeKeyRef.current = cacheKey;
+      activeRequestRef.current += 1;
+      const cached = cacheKey ? monthlyCache.get(cacheKey) : null;
+      hasLoadedRef.current = Boolean(cached);
+      setStatsMap(cached?.map || new Map());
+      setError(null);
+      setRefreshError(null);
+      setIsLoading(Boolean(userId && !cached));
+      setIsRefreshing(false);
+    }
+  }, [cacheKey, userId]);
+
   const fetchStats = useCallback(async (force = false) => {
-    if (!userId) {
+    if (!userId || !cacheKey) {
       setStatsMap(new Map());
       setIsLoading(false);
+      setIsRefreshing(false);
       setError(null);
+      setRefreshError(null);
+      hasLoadedRef.current = false;
       return;
     }
 
-    const key = buildMonthlyCacheKey(userId, year, month);
-    const cached = key ? monthlyCache.get(key) : null;
+    const cached = monthlyCache.get(cacheKey);
 
     // If cache is valid and not forced, reuse cached result without sending network request
     if (!force && cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      hasLoadedRef.current = true;
       setStatsMap(cached.map);
       setIsLoading(false);
+      setIsRefreshing(false);
       setError(null);
+      setRefreshError(null);
       return;
     }
 
     const requestId = ++activeRequestRef.current;
-    if (!cached) {
+    const isInitialForKey = !hasLoadedRef.current && !cached;
+    if (isInitialForKey) {
       setStatsMap(new Map());
       setIsLoading(true);
+      setError(null);
+    } else {
+      if (cached && !hasLoadedRef.current) {
+        hasLoadedRef.current = true;
+        setStatsMap(cached.map);
+      }
+      setIsRefreshing(true);
     }
-    setError(null);
+    setRefreshError(null);
 
     try {
       const data = await streakService.fetchMonthly(year, month);
-      if (requestId !== activeRequestRef.current) return;
+      if (!mountedRef.current || requestId !== activeRequestRef.current || cacheKey !== activeKeyRef.current) {
+        return;
+      }
 
       const map = new Map();
       if (Array.isArray(data)) {
@@ -89,27 +130,36 @@ export function useMonthlyHistory(year, month) {
           }
         }
       }
-      if (key) {
-        monthlyCache.set(key, { map, timestamp: Date.now() });
-      }
+      monthlyCache.set(cacheKey, { map, timestamp: Date.now() });
+      hasLoadedRef.current = true;
       setStatsMap(map);
+      setError(null);
+      setRefreshError(null);
     } catch (err) {
-      if (requestId !== activeRequestRef.current) return;
+      if (!mountedRef.current || requestId !== activeRequestRef.current || cacheKey !== activeKeyRef.current) {
+        return;
+      }
       console.error("Failed to load monthly history:", err);
-      setError(err?.message || "Failed to load monthly streak stats");
+      const errMsg = err?.message || "Failed to load monthly streak stats";
+      if (!hasLoadedRef.current) {
+        setError(errMsg);
+      } else {
+        setRefreshError(errMsg);
+      }
     } finally {
-      if (requestId === activeRequestRef.current) {
+      if (mountedRef.current && requestId === activeRequestRef.current && cacheKey === activeKeyRef.current) {
         setIsLoading(false);
+        setIsRefreshing(false);
       }
     }
-  }, [userId, year, month]);
+  }, [userId, year, month, cacheKey]);
 
   useEffect(() => {
     fetchStats(false);
   }, [fetchStats]);
 
   useEffect(() => {
-    const handleTasksChanged = () => {
+    const handleHistoryInvalidation = () => {
       if (!userId) return;
       const key = buildMonthlyCacheKey(userId, year, month);
       if (key) monthlyCache.delete(key);
@@ -121,9 +171,11 @@ export function useMonthlyHistory(year, month) {
       }, 300);
     };
 
-    window.addEventListener(APP_EVENTS.TASKS_CHANGED, handleTasksChanged);
+    window.addEventListener(APP_EVENTS.TASKS_CHANGED, handleHistoryInvalidation);
+    window.addEventListener(APP_EVENTS.ROUTINES_CHANGED, handleHistoryInvalidation);
     return () => {
-      window.removeEventListener(APP_EVENTS.TASKS_CHANGED, handleTasksChanged);
+      window.removeEventListener(APP_EVENTS.TASKS_CHANGED, handleHistoryInvalidation);
+      window.removeEventListener(APP_EVENTS.ROUTINES_CHANGED, handleHistoryInvalidation);
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
@@ -132,8 +184,12 @@ export function useMonthlyHistory(year, month) {
 
   return {
     statsMap,
+    hasLoaded: hasLoadedRef.current,
     isLoading,
+    isRefreshing,
+    isError: Boolean(error),
     error,
+    refreshError,
     refetch: () => fetchStats(true),
   };
 }

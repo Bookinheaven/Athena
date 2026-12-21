@@ -1,5 +1,6 @@
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { cn } from "cn"
+import { useFullscreenElement } from "@/hooks/useFullscreenElement"
 
 function TooltipProvider({
   delay = 0,
@@ -48,10 +49,8 @@ function TooltipContent({
   container,
   ...props
 }) {
-  const resolvedContainer =
-    container ??
-    (typeof document !== "undefined" ? document.fullscreenElement : undefined) ??
-    undefined;
+  const fullscreenEl = useFullscreenElement();
+  const resolvedContainer = container ?? fullscreenEl ?? undefined;
   return (
     <TooltipPrimitive.Portal container={resolvedContainer}>
       <TooltipPrimitive.Positioner

@@ -20,6 +20,7 @@ export const ZenWorkspace = ({
   setSelectedDuration,
   toggleZenMode,
   onUpdateTodoTitle,
+  clockAppearance = {},
 }) => {
   const {
     phase,
@@ -68,12 +69,13 @@ export const ZenWorkspace = ({
   };
 
   return (
-    <div className="relative w-full flex-1 flex flex-col items-center justify-center px-4 py-8 max-w-2xl mx-auto select-none animate-in fade-in duration-500">
-      <div className="absolute top-0 right-4 z-40">
+    <div className="relative w-full flex-1 flex flex-col items-center justify-center px-3 sm:px-4 py-4 sm:py-8 max-w-2xl mx-auto select-none motion-safe:animate-in motion-safe:fade-in motion-safe:duration-500">
+      <div className="w-full flex justify-end mb-2 sm:mb-3 z-40">
         <button
           type="button"
           onClick={toggleZenMode}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-secondary/50 hover:bg-secondary border border-border/40 text-xs font-bold text-muted-foreground hover:text-foreground transition-all shadow-sm"
+          aria-label="Exit Zen Mode (Z)"
+          className="flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-full bg-secondary/70 hover:bg-secondary border border-border/60 text-xs font-bold text-muted-foreground hover:text-foreground motion-safe:transition-all shadow-sm cursor-pointer"
           title="Exit Zen Mode (Z)"
         >
           <Eye size={13} />
@@ -119,6 +121,7 @@ export const ZenWorkspace = ({
         completedFocusSegments={completedFocusSegments}
         totalBreakSegments={totalBreakSegments}
         completedBreakSegments={completedBreakSegments}
+        config={clockAppearance}
       />
 
       <FocusControls
@@ -135,6 +138,7 @@ export const ZenWorkspace = ({
         onSkipBreak={() => commands.skipBreak()}
         activePauseReason={activePauseReason}
         onSelectPauseReason={(reason) => commands.setPauseReason(reason)}
+        isZenMode={true}
       />
     </div>
   );

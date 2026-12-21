@@ -9,8 +9,10 @@ import {
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
-  Command,
+  Search,
   Shield,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { useAuth } from "@contexts/AuthContext";
 import { useTheme } from "@contexts/ThemeContext";
@@ -32,6 +34,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import AccountSwitcherModal from "@/components/AccountSwitcherModal";
+import { WindowControls, useElectronWindowState } from "@/components/Desktop/WindowControls";
 
 const ROUTE_TITLES = {
   "/dashboard": "Today",
@@ -43,30 +46,30 @@ const ROUTE_TITLES = {
   "/admin/dashboard": "Admin",
 };
 
+const SETTINGS_LABELS = {
+  appearance: "Appearance",
+  focus: "Focus",
+  notifications: "Audio & Alerts",
+};
+
 const getInitials = (name) => {
   if (!name) return "U";
   return name.split(" ").map((p) => p[0]).join("").toUpperCase().slice(0, 2);
 };
 
-const IconButton = ({ onClick, label, children, badge }) => (
-  <Tooltip>
-    <TooltipTrigger asChild>
-      <button
-        onClick={onClick}
-        aria-label={label}
-        className="relative p-1.5 rounded-md text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring"
-      >
-        {children}
-        {badge && (
-          <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-destructive ring-1 ring-sidebar" />
-        )}
-      </button>
-    </TooltipTrigger>
-    <TooltipContent side="bottom" className="text-xs font-medium">
-      {label}
-    </TooltipContent>
-  </Tooltip>
-);
+function resolveBreadcrumb(pathname) {
+  if (ROUTE_TITLES[pathname]) {
+    return { section: ROUTE_TITLES[pathname], sub: null };
+  }
+  if (pathname.startsWith("/settings/")) {
+    const slug = pathname.split("/")[2];
+    return { section: "Settings", sub: SETTINGS_LABELS[slug] || null };
+  }
+  if (pathname.startsWith("/settings")) {
+    return { section: "Settings", sub: null };
+  }
+  return { section: APP_CONFIG.shortName, sub: null };
+}
 
 export const Topbar = () => {
   const location = useLocation();
@@ -80,10 +83,9 @@ export const Topbar = () => {
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [showSwitcherModal, setShowSwitcherModal] = useState(false);
+  const { isDesktop } = useElectronWindowState();
 
-  const currentTitle =
-    ROUTE_TITLES[location.pathname] ||
-    (location.pathname.startsWith("/settings") ? "Settings" : APP_CONFIG.shortName);
+  const { section, sub } = resolveBreadcrumb(location.pathname);
 
   const handleLogoutConfirm = async () => {
     try {
@@ -100,13 +102,20 @@ export const Topbar = () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
 
   return (
-    <header className="h-12 border-b border-sidebar-border bg-sidebar text-sidebar-foreground flex items-center justify-between px-3 sm:px-4 shrink-0 z-20 select-none transition-colors">
-      {/* Left: sidebar toggle + page breadcrumb */}
-      <div className="flex items-center gap-1">
+    <header
+      className="h-10 border-b border-border/70 bg-background/90 backdrop-blur-md text-foreground flex items-center justify-between gap-2 pl-2.5 sm:pl-4 pr-0 shrink-0 z-20 select-none motion-safe:transition-colors"
+      style={isDesktop ? { WebkitAppRegion: "drag" } : undefined}
+    >
+      {/* Left: sidebar toggle + clean route breadcrumb */}
+      <div
+        className="flex items-center gap-1 min-w-0"
+        style={isDesktop ? { WebkitAppRegion: "no-drag" } : undefined}
+      >
         {/* Mobile menu button */}
         <button
+          type="button"
           onClick={toggleMobileNav}
-          className="lg:hidden p-1.5 -ml-0.5 rounded-md text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring"
+          className="lg:hidden h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/70 motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Open navigation menu"
         >
           <Menu className="h-4 w-4" />
@@ -115,67 +124,132 @@ export const Topbar = () => {
         {/* Desktop sidebar collapse toggle */}
         <Tooltip>
           <TooltipTrigger
-            onClick={() => toggleSidebarCollapsed(userId)}
-            className="hidden lg:inline-flex items-center justify-center p-1.5 -ml-0.5 rounded-md text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring"
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
-          </TooltipTrigger>
+            render={
+              <button
+                type="button"
+                onClick={() => toggleSidebarCollapsed(userId)}
+                className="hidden lg:inline-flex items-center justify-center h-7 w-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/70 motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              >
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                )}
+              </button>
+            }
+          />
           <TooltipContent side="bottom" className="text-xs font-medium">
             {sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           </TooltipContent>
         </Tooltip>
 
-        {/* Divider */}
-        <span className="hidden lg:block h-4 w-px bg-sidebar-border/70 mx-1" />
+        <span aria-hidden="true" className="hidden lg:block h-3.5 w-px bg-border/80 mx-1" />
 
-        {/* Page title */}
-        <span
-          key={currentTitle}
-          className="text-[13px] font-semibold text-sidebar-foreground tracking-tight animate-in fade-in-50 duration-150"
-        >
-          {currentTitle}
-        </span>
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1 min-w-0 text-xs">
+          <span
+            key={section}
+            className={
+              sub
+                ? "text-muted-foreground font-medium truncate"
+                : "text-foreground font-semibold tracking-[-0.01em] truncate motion-safe:animate-in motion-safe:fade-in-50 motion-safe:duration-150"
+            }
+          >
+            {section}
+          </span>
+          {sub && (
+            <>
+              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+              <span
+                key={sub}
+                className="text-foreground font-semibold tracking-[-0.01em] truncate motion-safe:animate-in motion-safe:fade-in-50 motion-safe:duration-150"
+              >
+                {sub}
+              </span>
+            </>
+          )}
+        </nav>
       </div>
 
-      {/* Right: action icons + account dropdown */}
-      <div className="flex items-center gap-0.5">
-        {/* Command palette */}
-        <IconButton onClick={openCommandPalette} label="Command palette (⌘K)">
-          <Command className="h-3.5 w-3.5" />
-        </IconButton>
+      {/* Right: compact command trigger, theme picker, account menu, Electron window controls */}
+      <div
+        className="flex items-center h-full shrink-0"
+        style={isDesktop ? { WebkitAppRegion: "no-drag" } : undefined}
+      >
+        <div className={isDesktop ? "flex items-center gap-1 pr-1.5" : "flex items-center gap-1 pr-2.5 sm:pr-4"}>
+        {/* Inline Command Palette Search Trigger */}
+        <button
+          type="button"
+          onClick={openCommandPalette}
+          aria-label="Search or jump to (⌘K)"
+          className="hidden sm:flex items-center gap-1.5 h-6.5 w-44 md:w-52 px-2 rounded-md border border-border/70 bg-secondary/40 hover:bg-secondary/75 hover:border-border text-muted-foreground hover:text-foreground motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Search className="h-3 w-3 shrink-0 opacity-75" />
+          <span className="text-[11px] truncate flex-1 text-left">Search...</span>
+          <kbd className="inline-flex items-center rounded border border-border/80 bg-background/80 px-1 py-px font-mono text-[9px] font-medium text-muted-foreground leading-none">
+            ⌘K
+          </kbd>
+        </button>
+
+        {/* Mobile search icon trigger */}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onClick={openCommandPalette}
+                aria-label="Search or command palette"
+                className="sm:hidden h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/70 motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+            }
+          />
+          <TooltipContent side="bottom" className="text-xs font-medium">
+            Search (⌘K)
+          </TooltipContent>
+        </Tooltip>
 
         {/* Theme picker */}
-        <IconButton onClick={() => setShowThemeModal(true)} label="Theme">
-          <Palette className="h-3.5 w-3.5" />
-        </IconButton>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onClick={() => setShowThemeModal(true)}
+                aria-label="Appearance & theme"
+                className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/70 motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Palette className="h-3.5 w-3.5" />
+              </button>
+            }
+          />
+          <TooltipContent side="bottom" className="text-xs font-medium">
+            Theme
+          </TooltipContent>
+        </Tooltip>
 
-        {/* Thin divider before avatar */}
-        <span className="h-4 w-px bg-sidebar-border/70 mx-1" />
+        <span aria-hidden="true" className="h-3.5 w-px bg-border/80 mx-0.5" />
 
         {/* Account dropdown */}
         <DropdownMenu>
           <DropdownMenuTrigger
-            className="flex items-center gap-2 pl-0.5 pr-1.5 py-1 rounded-lg hover:bg-sidebar-accent/60 transition-colors outline-none cursor-pointer group"
+            className="flex items-center gap-1.5 h-7 pl-1 pr-1.5 rounded-md hover:bg-secondary/70 motion-safe:transition-colors outline-none cursor-pointer group focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="User account menu"
           >
-            <Avatar className="h-6 w-6 border border-sidebar-border/60 bg-sidebar-accent shrink-0">
+            <Avatar className="h-5 w-5 border border-border/70 bg-secondary shrink-0">
               <AvatarImage src={user?.avatar} alt={user?.fullName || "User"} />
-              <AvatarFallback className="bg-sidebar-accent text-sidebar-accent-foreground font-semibold text-[9px]">
+              <AvatarFallback className="bg-secondary text-secondary-foreground font-semibold text-[8px]">
                 {getInitials(user?.fullName || user?.username)}
               </AvatarFallback>
             </Avatar>
-            <span className="hidden sm:block text-[12px] font-medium text-sidebar-foreground/80 group-hover:text-sidebar-foreground transition-colors max-w-[90px] truncate leading-none">
+            <span className="hidden md:block text-[11px] font-medium text-foreground/85 group-hover:text-foreground motion-safe:transition-colors max-w-[96px] truncate leading-none">
               {user?.fullName?.split(" ")[0] || user?.username || "Account"}
             </span>
+            <ChevronDown className="hidden md:block h-3 w-3 text-muted-foreground/70 group-hover:text-foreground motion-safe:transition-colors shrink-0" />
           </DropdownMenuTrigger>
 
           <DropdownMenuContent align="end" className="w-56">
-            {/* User identity */}
             <DropdownMenuLabel className="font-normal pb-2">
               <div className="flex items-center gap-2.5">
                 <Avatar className="h-8 w-8 border border-border/60 bg-secondary shrink-0">
@@ -236,6 +310,9 @@ export const Topbar = () => {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        </div>
+
+        <WindowControls className="border-l border-border/60" />
       </div>
 
       <ConfirmModal

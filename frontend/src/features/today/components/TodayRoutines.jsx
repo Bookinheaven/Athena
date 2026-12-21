@@ -39,7 +39,7 @@ export default function TodayRoutines({
           {!isLoading && totalCount > 0 && (
             <Badge
               variant="secondary"
-              className="text-[11px] font-medium px-2 py-0.5 rounded-md"
+              className="text-[11px] font-medium px-2 py-0.5 rounded-md tabular-nums"
             >
               {completedCount}/{totalCount} completed
             </Badge>
@@ -84,7 +84,7 @@ export default function TodayRoutines({
           {refreshError && (
             <div
               role="status"
-              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-foreground"
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-warning/30 bg-warning/10 text-xs text-foreground"
             >
               <span className="truncate">
                 Couldn't refresh routines — showing previously loaded items.
@@ -101,7 +101,7 @@ export default function TodayRoutines({
               )}
             </div>
           )}
-          <div className="space-y-2.5 max-h-[380px] sm:max-h-[460px] overflow-y-auto custom-scrollbar pr-1">
+          <div className="space-y-2.5">
             {activeOccurrences.map((occ) => (
               <TodayRoutineItem
                 key={occ.id || occ._id}
@@ -115,14 +115,18 @@ export default function TodayRoutines({
           </div>
         </div>
       ) : (
-        /* Empty state: No routines scheduled today */
-        <div className="p-4 rounded-xl border border-dashed border-border/80 bg-card/40 text-center space-y-1.5">
-          <p className="text-xs font-medium text-foreground">
-            No routines scheduled for today
-          </p>
-          <p className="text-[11px] text-muted-foreground">
-            Create recurring daily or scheduled routines to build lasting daily habits.
-          </p>
+        /* Compact empty state: No routines scheduled today */
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl border border-dashed border-border/80 bg-card/40 text-xs">
+          <span className="text-muted-foreground font-medium">
+            No routines scheduled for today.
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate("/planner?tab=routines")}
+            className="text-primary hover:underline font-medium inline-flex items-center gap-1 cursor-pointer"
+          >
+            Set up routines <ArrowRight className="w-3 h-3" />
+          </button>
         </div>
       )}
     </section>

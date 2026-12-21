@@ -5,10 +5,10 @@ import { APP_CONFIG } from "@/config/branding";
 
 export default function Settings() {
   return (
-    <PageContainer maxWidth="5xl" className="space-y-6">
+    <PageContainer maxWidth="6xl" className="space-y-6">
       <PageHeader
         title="Settings"
-        description={`Customize ${APP_CONFIG.shortName} workspace appearance, focus session cadence, and preferences.`}
+        description={`Customize ${APP_CONFIG.shortName} appearance, focus cadence, and audio alerts.`}
       />
 
       <SettingsLayout />

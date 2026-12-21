@@ -23,6 +23,10 @@ export function createAdminRouter(limiters = {}) {
   // Sessions
   router.get("/userSessions", AdminController.getSessions);
 
+  // User Sign-In Activity & Live Presence
+  router.get("/activity", AdminController.getActivity);
+  router.post("/activity/sessions/:sessionId/revoke", AdminController.revokeAuthSession);
+
   // Developer Data (expensive operations protected by dedicated admin limiter)
   router.get("/developer-data/datasets", AdminController.getDeveloperDatasets);
   router.post("/developer-data/preview", AdminController.previewDeveloperData);

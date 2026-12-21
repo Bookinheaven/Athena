@@ -32,6 +32,52 @@ class UserService extends RequestService {
       method: "POST"
     });
   }
+
+  async updatePresence({ state = "online", route = "", activeTaskTitle = "" } = {}) {
+    return this.request("/user/presence", {
+      method: "POST",
+      body: { state, route, activeTaskTitle }
+    });
+  }
+
+  async getWorkspace(workspaceKey = "focus_custom", options = {}) {
+    return this.request(`/user/workspaces/${encodeURIComponent(workspaceKey)}`, {
+      method: "GET",
+      ...options,
+    });
+  }
+
+  async saveWorkspace(
+    workspaceKey = "focus_custom",
+    { expectedRevision = 0, workspace } = {},
+    options = {}
+  ) {
+    return this.request(
+      `/user/workspaces/${encodeURIComponent(workspaceKey)}`,
+      {
+        method: "PUT",
+        body: { expectedRevision, workspace },
+        ...options,
+      },
+      { retries: 0 }
+    );
+  }
+
+  async resetWorkspace(
+    workspaceKey = "focus_custom",
+    { expectedRevision = 0 } = {},
+    options = {}
+  ) {
+    return this.request(
+      `/user/workspaces/${encodeURIComponent(workspaceKey)}/reset`,
+      {
+        method: "POST",
+        body: { expectedRevision },
+        ...options,
+      },
+      { retries: 0 }
+    );
+  }
 }
 
 export default new UserService();

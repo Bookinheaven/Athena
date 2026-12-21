@@ -1,6 +1,7 @@
 import * as React from "react"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { cn } from "cn"
+import { useFullscreenElement } from "@/hooks/useFullscreenElement"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
 
 function DropdownMenu({
@@ -13,10 +14,8 @@ function DropdownMenuPortal({
   container,
   ...props
 }) {
-  const resolvedContainer =
-    container ??
-    (typeof document !== "undefined" ? document.fullscreenElement : undefined) ??
-    undefined;
+  const fullscreenEl = useFullscreenElement();
+  const resolvedContainer = container ?? fullscreenEl ?? undefined;
   return <MenuPrimitive.Portal data-slot="dropdown-menu-portal" container={resolvedContainer} {...props} />
 }
 

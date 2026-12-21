@@ -1,8 +1,10 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@contexts/AuthContext";
 import { getPreferredFocusDurationSeconds } from "../../../features/focus/hooks/useFocusSettings.js";
 import { usePlannerStore } from "../../../stores/plannerStore.js";
+import { getTaskId } from "../../../features/planner/utils/taskHierarchy.js";
+import { ConfirmModal } from "@/components/ConfirmModal.jsx";
 import {
   usePlannerData,
   PlannerHeader,
@@ -24,14 +26,29 @@ import { Button } from "@/components/ui/button.jsx";
 import { Skeleton } from "@/components/ui/skeleton.jsx";
 import { APP_CONFIG } from "@/config/branding";
 
+const VALID_PLANNER_TABS = new Set([
+  "today",
+  "timeline",
+  "tasks",
+  "routines",
+  "goals",
+  "notes",
+]);
+
 export default function Planner() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const dateParam = searchParams.get("date");
   const tabParam = searchParams.get("tab");
+  const taskIdParam = searchParams.get("taskId");
+  const goalIdParam = searchParams.get("goalId");
+  const noteIdParam = searchParams.get("noteId");
 
   const plannerRootRef = useRef(null);
+  const [createRoutineTrigger, setCreateRoutineTrigger] = useState(0);
+  const lastRouteTabSyncRef = useRef("");
+  const lastDeepLinkSyncRef = useRef("");
   const activeTab = usePlannerStore((state) => state.activeTab);
   const setActiveTab = usePlannerStore((state) => state.setActiveTab);
   const selectedTaskId = usePlannerStore((state) => state.selectedTaskId);
@@ -54,6 +71,10 @@ export default function Planner() {
   const setTasksSortBy = usePlannerStore((state) => state.setTasksSortBy);
   const tasksSearch = usePlannerStore((state) => state.tasksSearch);
   const setTasksSearch = usePlannerStore((state) => state.setTasksSearch);
+  const goalsFilter = usePlannerStore((state) => state.goalsFilter);
+  const setGoalsFilter = usePlannerStore((state) => state.setGoalsFilter);
+  const goalsSearch = usePlannerStore((state) => state.goalsSearch);
+  const setGoalsSearch = usePlannerStore((state) => state.setGoalsSearch);
   const routinesFilter = usePlannerStore((state) => state.routinesFilter);
   const setRoutinesFilter = usePlannerStore((state) => state.setRoutinesFilter);
   const routinesSearch = usePlannerStore((state) => state.routinesSearch);
@@ -86,13 +107,35 @@ export default function Planner() {
   );
 
   useEffect(() => {
+    const validTabParam =
+      tabParam && VALID_PLANNER_TABS.has(tabParam) ? tabParam : null;
+    const routeTabKey = `${dateParam || ""}|${validTabParam || ""}|${
+      taskIdParam || ""
+    }|${goalIdParam || ""}|${noteIdParam || ""}`;
+    if (lastRouteTabSyncRef.current === routeTabKey) return;
+    lastRouteTabSyncRef.current = routeTabKey;
+
     if (dateParam) {
       setSelectedDate(dateParam);
-      setActiveTab(tabParam || "timeline");
-    } else if (tabParam) {
-      setActiveTab(tabParam);
+      setActiveTab(validTabParam || "timeline");
+    } else if (validTabParam) {
+      setActiveTab(validTabParam);
+    } else if (taskIdParam) {
+      setActiveTab("tasks");
+    } else if (goalIdParam) {
+      setActiveTab("goals");
+    } else if (noteIdParam) {
+      setActiveTab("notes");
     }
-  }, [dateParam, tabParam, setSelectedDate, setActiveTab]);
+  }, [
+    dateParam,
+    tabParam,
+    taskIdParam,
+    goalIdParam,
+    noteIdParam,
+    setSelectedDate,
+    setActiveTab,
+  ]);
 
   const {
     isLoading,
@@ -109,10 +152,49 @@ export default function Planner() {
     activeTasks,
     goals,
     notes,
+    routines,
     routinesCount,
     modals,
     actions,
   } = usePlannerData();
+
+  useEffect(() => {
+    if (isLoading || isError) return;
+    const deepLinkKey = `${taskIdParam || ""}|${goalIdParam || ""}|${noteIdParam || ""}`;
+    if (deepLinkKey === "||") {
+      lastDeepLinkSyncRef.current = "";
+      return;
+    }
+    if (lastDeepLinkSyncRef.current === deepLinkKey) return;
+    lastDeepLinkSyncRef.current = deepLinkKey;
+
+    if (taskIdParam) {
+      const matchedTask = tasks.find((t) => getTaskId(t) === taskIdParam);
+      setSelectedTaskId(matchedTask ? getTaskId(matchedTask) : null);
+    }
+    if (goalIdParam) {
+      const matchedGoal = goals.find((g) => g._id === goalIdParam);
+      setSelectedGoalId(matchedGoal ? matchedGoal._id : null);
+    }
+    if (noteIdParam) {
+      const matchedNote = notes.find((n) => (n._id || n.id) === noteIdParam);
+      setSelectedNoteId(
+        matchedNote ? matchedNote._id || matchedNote.id : null
+      );
+    }
+  }, [
+    isLoading,
+    isError,
+    taskIdParam,
+    goalIdParam,
+    noteIdParam,
+    tasks,
+    goals,
+    notes,
+    setSelectedTaskId,
+    setSelectedGoalId,
+    setSelectedNoteId,
+  ]);
 
   useEffect(() => {
     if (isError) return;
@@ -161,17 +243,17 @@ export default function Planner() {
 
   return (
     <div ref={plannerRootRef} className="flex-1 bg-background text-foreground">
-      <div className="max-w-6xl mx-auto px-6 sm:px-8 md:px-10 py-8 lg:py-10 space-y-8 pb-24">
+      <div className="w-full max-w-[1440px] mx-auto px-5 sm:px-7 md:px-10 2xl:px-14 py-6 sm:py-8 lg:py-10 space-y-8 pb-24">
         {/* Active Session Alert Banner */}
         {activeSession && (
-          <div className="flex items-center justify-between p-4 bg-primary/10 border border-primary/20 rounded-2xl">
-            <div className="flex items-center gap-3">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
+          <div className="flex items-center justify-between gap-4 p-4 bg-primary/10 border border-primary/20 rounded-2xl">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-primary"></span>
               </span>
-              <div>
-                <p className="text-sm font-semibold text-foreground">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-foreground truncate">
                   Focus Session in Progress: {activeSession.title}
                 </p>
                 <p className="text-xs text-muted-foreground">
@@ -182,7 +264,7 @@ export default function Planner() {
             <Button
               size="sm"
               onClick={() => navigate("/focus-page", { state: { resume: true } })}
-              className="gap-1.5 rounded-xl font-semibold text-xs shadow-xs"
+              className="gap-1.5 rounded-xl font-semibold text-xs shadow-xs shrink-0"
             >
               Resume Session <ArrowRight className="w-3.5 h-3.5" />
             </Button>
@@ -193,7 +275,7 @@ export default function Planner() {
         {isLoading ? (
           <div className="space-y-4">
             <Skeleton className="h-9 w-48 rounded-xl" />
-            <Skeleton className="h-10 w-96 rounded-xl" />
+            <Skeleton className="h-10 w-96 max-w-full rounded-xl" />
           </div>
         ) : (
           <>
@@ -208,15 +290,19 @@ export default function Planner() {
               onOpenCreateTask={() =>
                 actions.openCreateTask(null, activeTab === "today")
               }
+              onOpenCreateRoutine={() =>
+                setCreateRoutineTrigger((n) => n + 1)
+              }
               onOpenCreateGoal={actions.openCreateGoal}
+              onOpenCreateNote={actions.openCreateNote}
             />
             {showPlannerNotice && (
               <div
                 role="status"
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-foreground"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-warning/30 bg-warning/10 text-xs text-foreground"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                  <AlertCircle className="w-4 h-4 text-warning shrink-0" />
                   <span>
                     {refreshError
                       ? "Couldn't refresh planner data — showing previously loaded items."
@@ -231,7 +317,7 @@ export default function Planner() {
                   disabled={isRefreshing}
                   className="h-7 px-2.5 text-xs rounded-lg gap-1 shrink-0"
                 >
-                  <RefreshCw className={`w-3 h-3 ${isRefreshing ? "animate-spin" : ""}`} />
+                  <RefreshCw className={`w-3 h-3 ${isRefreshing ? "motion-safe:animate-spin" : ""}`} />
                   Retry
                 </Button>
               </div>
@@ -247,7 +333,12 @@ export default function Planner() {
             <Skeleton className="h-14 w-full rounded-xl" />
           </div>
         ) : (
-          <div key={activeTab}>
+          <div
+            key={activeTab}
+            id={`planner-panel-${activeTab}`}
+            role="tabpanel"
+            aria-labelledby={`planner-tab-${activeTab}`}
+          >
             {activeTab === "today" && (
               <TodayPlanView
                 tasks={tasks}
@@ -257,7 +348,7 @@ export default function Planner() {
                 onAddToToday={actions.addToToday}
                 onRemoveFromToday={actions.removeFromToday}
                 onEditTask={actions.openEditTask}
-                onDeleteTask={actions.deleteTask}
+                onDeleteTask={actions.requestDeleteTask}
                 onOpenCreateTask={() => actions.openCreateTask(null, true)}
                 unplannedSearch={todaySearch}
                 onUnplannedSearchChange={setTodaySearch}
@@ -284,7 +375,7 @@ export default function Planner() {
                 onAddToToday={actions.addToToday}
                 onRemoveFromToday={actions.removeFromToday}
                 onEditTask={actions.openEditTask}
-                onDeleteTask={actions.deleteTask}
+                onDeleteTask={actions.requestDeleteTask}
                 onCancelTask={actions.cancelTask}
                 onCreateSubtask={actions.createSubtask}
                 onOpenBreakdown={actions.openBreakdownModal}
@@ -308,16 +399,27 @@ export default function Planner() {
               <GoalsView
                 goals={goals}
                 tasks={tasks}
+                routines={routines}
                 selectedGoalId={selectedGoalId}
                 onSelectGoal={setSelectedGoalId}
                 onToggleTaskStatus={actions.toggleTaskStatus}
                 onStartFocus={actions.startFocus}
                 onEditGoal={actions.openEditGoal}
-                onDeleteGoal={actions.deleteGoal}
+                onDeleteGoal={actions.requestDeleteGoal}
                 onOpenCreateGoal={actions.openCreateGoal}
                 onOpenCreateTaskForGoal={(goalId) =>
                   actions.openCreateTask(goalId, false)
                 }
+                onCreateTask={actions.saveTask}
+                onSaveGoal={actions.saveGoal}
+                isLoading={isLoading}
+                isError={Boolean(partialErrors?.goals)}
+                error={partialErrors?.goals || null}
+                onRetry={refetch}
+                filter={goalsFilter}
+                onFilterChange={setGoalsFilter}
+                search={goalsSearch}
+                onSearchChange={setGoalsSearch}
               />
             )}
 
@@ -328,6 +430,7 @@ export default function Planner() {
                 onActiveFilterChange={setRoutinesFilter}
                 searchQuery={routinesSearch}
                 onSearchQueryChange={setRoutinesSearch}
+                createRoutineTrigger={createRoutineTrigger}
               />
             )}
 
@@ -340,7 +443,8 @@ export default function Planner() {
                 onSelectNote={setSelectedNoteId}
                 onCreateNote={actions.saveNote}
                 onUpdateNote={actions.saveNote}
-                onDeleteNote={actions.deleteNote}
+                onDeleteNote={actions.requestDeleteNote}
+                deletingNoteId={modals.deletingNoteId}
                 onOpenCreateNote={actions.openCreateNote}
                 searchQuery={notesSearch}
                 onSearchChange={setNotesSearch}
@@ -402,6 +506,29 @@ export default function Planner() {
         isSubmitting={modals.isHierarchyConfirmSubmitting}
         onCancel={actions.dismissHierarchyPrompt}
         onConfirm={actions.confirmHierarchyPrompt}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(modals.deleteConfirmPrompt)}
+        type="delete"
+        title={modals.deleteConfirmPrompt?.title || "Delete item permanently?"}
+        message={modals.deleteConfirmPrompt?.message || ""}
+        notice={modals.deleteConfirmPrompt?.notice || ""}
+        error={modals.deleteConfirmPrompt?.error || ""}
+        confirmLabel={modals.deleteConfirmPrompt?.confirmLabel || "Delete"}
+        isLoading={modals.isDeleteSubmitting}
+        secondaryLabel={
+          modals.deleteConfirmPrompt?.canCancelInstead
+            ? "Cancel Task Instead"
+            : null
+        }
+        onSecondary={
+          modals.deleteConfirmPrompt?.canCancelInstead
+            ? actions.resolveTaskDeleteConflictWithCancel
+            : null
+        }
+        onConfirm={actions.confirmDelete}
+        onCancel={actions.dismissDeleteConfirm}
       />
     </div>
   );

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback, useContext } from "react";
+import { useState, useMemo, useEffect, useCallback, useContext, useRef } from "react";
 import {
   Play,
   CheckCircle2,
@@ -30,6 +30,13 @@ import { AuthContext } from "../../../../contexts/AuthContext.jsx";
 import { Card, CardContent } from "@/components/ui/card.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import { Badge } from "@/components/ui/badge.jsx";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet.jsx";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -88,7 +95,7 @@ export default function TasksView({
   search: controlledSearch,
   onSearchChange,
 }) {
-  const [localFilter, setLocalFilter] = useState("all");
+  const [localFilter, setLocalFilter] = useState("active");
   const [localGoalFilter, setLocalGoalFilter] = useState("all");
   const [localPriorityFilter, setLocalPriorityFilter] = useState("all");
   const [localSortBy, setLocalSortBy] = useState("default");
@@ -110,9 +117,29 @@ export default function TasksView({
   const [taskBlocks, setTaskBlocks] = useState([]);
   const [selectedBatchIds, setSelectedBatchIds] = useState(new Set());
   const [isSelectionMode, setIsSelectionMode] = useState(false);
+  const [isBatchSubmitting, setIsBatchSubmitting] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return true;
+    }
+    return window.matchMedia("(min-width: 1024px)").matches;
+  });
 
   const authCtx = useContext(AuthContext);
   const currentUserId = authCtx?.user?.id ?? null;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return undefined;
+    }
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const updateMatch = (event) => setIsDesktop(event.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener?.("change", updateMatch);
+    return () => {
+      mq.removeEventListener?.("change", updateMatch);
+    };
+  }, []);
 
   const [frictionSignal, setFrictionSignal] = useState(null);
   const [expandedParentIds, setExpandedParentIds] = useState(() => new Set());
@@ -126,6 +153,52 @@ export default function TasksView({
   const [subtaskPlannedDate, setSubtaskPlannedDate] = useState("");
   const [isCreatingSubtask, setIsCreatingSubtask] = useState(false);
   const [subtaskError, setSubtaskError] = useState(null);
+
+  const taskMap = useMemo(() => buildTaskMap(tasks), [tasks]);
+  const taskMapRef = useRef(taskMap);
+  taskMapRef.current = taskMap;
+
+  const selectedHierarchySignature = useMemo(() => {
+    if (!selectedTaskId) return "";
+    const targetId = String(selectedTaskId);
+    const selected = taskMap.get(targetId);
+    if (!selected) return `missing:${targetId}`;
+    const childParts = tasks
+      .filter((t) => getParentTaskId(t) === targetId)
+      .map(
+        (c) =>
+          `${getTaskId(c)}:${c.status}:${c.estimatedMinutes ?? ""}:${c.updatedAt || ""}`
+      )
+      .sort()
+      .join("|");
+    return [
+      targetId,
+      selected.status,
+      selected.parentTaskId || "",
+      selected.estimatedMinutes ?? "",
+      selected.updatedAt || "",
+      selected.hasChildren ? 1 : 0,
+      childParts,
+    ].join("::");
+  }, [selectedTaskId, taskMap, tasks]);
+
+  const selectedFrictionSignature = useMemo(() => {
+    if (!selectedTaskId) return "";
+    const selected = taskMap.get(String(selectedTaskId));
+    if (!selected) return "";
+    if (selected.status === "completed" || selected.status === "cancelled") {
+      return `closed:${selectedTaskId}`;
+    }
+    return [
+      selectedTaskId,
+      selected.status,
+      selected.plannedProductDate ||
+        selected.customPlannedDate ||
+        selected.plannedDate ||
+        "",
+      selected.updatedAt || "",
+    ].join("::");
+  }, [selectedTaskId, taskMap]);
 
   useEffect(() => {
     setFrictionSignal(null);
@@ -151,7 +224,7 @@ export default function TasksView({
       return;
     }
 
-    const taskObj = tasks.find((t) => getTaskId(t) === selectedTaskId);
+    const taskObj = taskMapRef.current.get(String(selectedTaskId));
     if (!taskObj) {
       setTaskHierarchy(null);
       return;
@@ -174,7 +247,7 @@ export default function TasksView({
     return () => {
       isMounted = false;
     };
-  }, [selectedTaskId, tasks, currentUserId]);
+  }, [selectedTaskId, selectedHierarchySignature, currentUserId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -204,7 +277,7 @@ export default function TasksView({
       return;
     }
 
-    const taskObj = tasks.find((t) => (t._id || t.id) === selectedTaskId);
+    const taskObj = taskMapRef.current.get(String(selectedTaskId));
     if (!taskObj || taskObj.status === "completed" || taskObj.status === "cancelled") {
       setFrictionSignal(null);
       return;
@@ -228,7 +301,7 @@ export default function TasksView({
     return () => {
       isMounted = false;
     };
-  }, [selectedTaskId, tasks, currentUserId]);
+  }, [selectedTaskId, selectedFrictionSignature, currentUserId]);
 
   const handleDismissFriction = useCallback(async () => {
     const taskId = selectedTaskId;
@@ -260,8 +333,6 @@ export default function TasksView({
     }
   }, [selectedTaskId, frictionSignal]);
 
-  const todayStr = useMemo(() => new Date().toDateString(), []);
-
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
       // Status filter
@@ -275,7 +346,7 @@ export default function TasksView({
         return false;
       }
       if (filter === "today") {
-        if (!isTaskPlannedForToday(t)) return false;
+        if (!isTaskPlannedForToday(t) || t.status === "cancelled") return false;
       }
 
       // Priority filter
@@ -285,21 +356,24 @@ export default function TasksView({
 
       // Goal filter
       if (goalFilter !== "all") {
-        if (goalFilter === "none" && t.goal) return false;
-        if (goalFilter !== "none" && t.goal !== goalFilter) return false;
+        const taskGoalId = typeof t.goal === "object" ? t.goal?._id : t.goal;
+        if (goalFilter === "none" && taskGoalId) return false;
+        if (goalFilter !== "none" && String(taskGoalId || "") !== String(goalFilter)) {
+          return false;
+        }
       }
 
       // Search
       if (search.trim()) {
         const q = search.toLowerCase();
-        const matchesTitle = t.title.toLowerCase().includes(q);
+        const matchesTitle = (t.title || "").toLowerCase().includes(q);
         const matchesDesc = t.description?.toLowerCase().includes(q);
         if (!matchesTitle && !matchesDesc) return false;
       }
 
       return true;
     });
-  }, [tasks, filter, goalFilter, priorityFilter, search, todayStr]);
+  }, [tasks, filter, goalFilter, priorityFilter, search]);
 
   const sortedTasks = useMemo(() => {
     const list = [...filteredTasks];
@@ -330,7 +404,6 @@ export default function TasksView({
     return list;
   }, [filteredTasks, sortBy]);
 
-  const taskMap = useMemo(() => buildTaskMap(tasks), [tasks]);
   const goalsById = useMemo(() => {
     const map = new Map();
     for (const g of goals) {
@@ -452,12 +525,11 @@ export default function TasksView({
     selectedTask?.status === "completed" || selectedTask?.status === "cancelled";
 
   const activeSelectedIds = useMemo(() => {
-    const taskMap = new Map(tasks.map((t) => [t._id, t]));
     return Array.from(selectedBatchIds).filter((id) => {
-      const t = taskMap.get(id);
+      const t = taskMap.get(String(id));
       return t && t.status !== "completed" && t.status !== "cancelled";
     });
-  }, [selectedBatchIds, tasks]);
+  }, [selectedBatchIds, taskMap]);
 
   const activeBlockTime = useMemo(() => {
     if (!taskBlocks || taskBlocks.length === 0) return null;
@@ -493,14 +565,19 @@ export default function TasksView({
 
   const areAllFilteredSelected = useMemo(() => {
     if (sortedTasks.length === 0) return false;
-    return sortedTasks.every((t) => selectedBatchIds.has(t._id));
+    return sortedTasks.every((t) => {
+      const id = getTaskId(t);
+      return id ? selectedBatchIds.has(id) : false;
+    });
   }, [sortedTasks, selectedBatchIds]);
 
   const handleToggleSelectAll = () => {
     if (areAllFilteredSelected) {
       setSelectedBatchIds(new Set());
     } else {
-      setSelectedBatchIds(new Set(sortedTasks.map((t) => t._id)));
+      setSelectedBatchIds(
+        new Set(sortedTasks.map((t) => getTaskId(t)).filter(Boolean))
+      );
     }
   };
 
@@ -509,47 +586,64 @@ export default function TasksView({
     setIsSelectionMode(false);
   };
 
+  const runBatchAction = async (targetIds, payload, successMsg) => {
+    if (!targetIds || targetIds.length === 0 || isBatchSubmitting) return;
+    setIsBatchSubmitting(true);
+    try {
+      const result = await onBatchUpdateTasks?.(targetIds, payload, successMsg);
+      if (!result || result.ok !== false) {
+        handleClearSelection();
+        return;
+      }
+      const updatedSet = new Set(result.updatedIds || []);
+      const remaining = targetIds.filter((id) => !updatedSet.has(id));
+      if (remaining.length === 0) {
+        handleClearSelection();
+      } else {
+        setSelectedBatchIds(new Set(remaining));
+      }
+    } finally {
+      setIsBatchSubmitting(false);
+    }
+  };
+
   const handleBatchMoveToToday = () => {
     if (activeSelectedIds.length === 0) return;
     const todayProduct = getTodayProductDate();
-    onBatchUpdateTasks?.(
+    void runBatchAction(
       activeSelectedIds,
       { plannedDate: todayProduct },
       `${activeSelectedIds.length} ${activeSelectedIds.length === 1 ? "task" : "tasks"} scheduled for Today (${formatDisplayDate(todayProduct)})`
     );
-    handleClearSelection();
   };
 
   const handleBatchMoveToTomorrow = () => {
     if (activeSelectedIds.length === 0) return;
     const tomorrowProduct = getTomorrowProductDate();
-    onBatchUpdateTasks?.(
+    void runBatchAction(
       activeSelectedIds,
       { plannedDate: tomorrowProduct },
       `${activeSelectedIds.length} ${activeSelectedIds.length === 1 ? "task" : "tasks"} scheduled for Tomorrow (${formatDisplayDate(tomorrowProduct)})`
     );
-    handleClearSelection();
   };
 
   const handleBatchMoveToBacklog = () => {
     if (activeSelectedIds.length === 0) return;
-    onBatchUpdateTasks?.(
+    void runBatchAction(
       activeSelectedIds,
       { plannedDate: null },
       `${activeSelectedIds.length} ${activeSelectedIds.length === 1 ? "task" : "tasks"} moved to Backlog`
     );
-    handleClearSelection();
   };
 
   const handleBatchComplete = () => {
     const ids = Array.from(selectedBatchIds);
     if (ids.length === 0) return;
-    onBatchUpdateTasks?.(
+    void runBatchAction(
       ids,
       { status: "completed" },
       `${ids.length} ${ids.length === 1 ? "task" : "tasks"} marked as completed`
     );
-    handleClearSelection();
   };
 
   return (
@@ -608,7 +702,7 @@ export default function TasksView({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="w-56 p-1.5 bg-popover/95 backdrop-blur-xl border border-border/80 shadow-xl rounded-2xl"
+              className="w-56 p-1.5 bg-popover border border-border shadow-xl rounded-2xl"
             >
               <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                 Priority
@@ -728,7 +822,7 @@ export default function TasksView({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="w-48 p-1.5 bg-popover/95 backdrop-blur-xl border border-border/80 shadow-xl rounded-2xl"
+              className="w-48 p-1.5 bg-popover border border-border shadow-xl rounded-2xl"
             >
               <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                 Sort By
@@ -782,31 +876,27 @@ export default function TasksView({
               </>
             )}
           </Button>
-
-          <Button
-            size="sm"
-            onClick={onOpenCreateTask}
-            className="gap-1.5 rounded-xl font-semibold shadow-xs h-9 shrink-0 text-xs"
-          >
-            <Plus className="w-4 h-4" />
-            New Task
-          </Button>
         </div>
       </div>
 
       {/* 2-Column Master Detail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Column: Task List */}
-        <div className="lg:col-span-7 xl:col-span-8 space-y-2.5">
+        <div
+          data-testid="tasks-list-scroll"
+          className="lg:col-span-7 xl:col-span-8 min-w-0 space-y-2.5 max-h-[65vh] lg:max-h-[calc(100vh-var(--titlebar-height,0px)-17.5rem)] overflow-y-auto custom-scrollbar p-0.5 pr-1.5"
+        >
           {hierarchyNodes.length > 0 ? (
             hierarchyNodes.map((node) => {
               const renderTaskRow = (
                 task,
                 {
                   isChild = false,
-                  hasChildren = false,
+                  hasChildrenMeta = false,
+                  hasVisibleChildren = false,
                   isExpanded = false,
                   visibleChildrenCount = 0,
+                  matchedViaChild = false,
                 } = {}
               ) => {
                 const taskId = getTaskId(task);
@@ -815,23 +905,28 @@ export default function TasksView({
                 const isSelected = taskId === selectedTaskId;
                 const isBatchSelected = selectedBatchIds.has(taskId);
                 const scheduleInfo = getTaskScheduleInfo(task);
-                const goalObj = task.goal ? goalsById.get(String(task.goal)) || null : null;
+                const taskGoalId =
+                  typeof task.goal === "object" ? task.goal?._id : task.goal;
+                const goalObj = taskGoalId
+                  ? goalsById.get(String(taskGoalId)) || null
+                  : null;
                 const summary = task.subtaskSummary;
                 const progressDenom = summary
                   ? summary.completedCount + summary.activeCount
                   : visibleChildrenCount;
 
+                const handleSelectRow = () => {
+                  if (isSelectionMode || selectedBatchIds.size > 0) {
+                    toggleBatchSelection(taskId);
+                  } else {
+                    onSelectTask?.(taskId);
+                  }
+                };
+
                 return (
                   <div
                     key={taskId}
-                    onClick={() => {
-                      if (isSelectionMode || selectedBatchIds.size > 0) {
-                        toggleBatchSelection(taskId);
-                      } else {
-                        onSelectTask(taskId);
-                      }
-                    }}
-                    className={`group flex items-center justify-between gap-3 rounded-xl border cursor-pointer transition-all duration-200 ${
+                    className={`group flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 rounded-xl border transition-all duration-200 ${
                       isChild ? "p-3 sm:p-3.5" : "p-3.5 sm:p-4"
                     } ${
                       isBatchSelected
@@ -839,24 +934,22 @@ export default function TasksView({
                         : isSelected
                           ? "ring-2 ring-primary border-primary bg-primary/5 shadow-xs"
                           : isCompleted || isCancelled
-                            ? "bg-secondary/30 border-transparent opacity-65 hover:opacity-100"
+                            ? "bg-secondary/30 border-transparent opacity-70 hover:opacity-100"
                             : "bg-card border-border hover:border-border/80 shadow-2xs"
                     }`}
                   >
-                    {/* Left: Checkbox (Multi-select) + Expand chevron (if parent) + Complete + Title */}
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    {/* Left: Checkbox (Multi-select) + Expand chevron (if parent) + Complete + Selectable Title/Meta */}
+                    <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleBatchSelection(taskId);
-                        }}
-                        className={`shrink-0 transition-opacity focus-visible:outline-none ${
-                          isSelectionMode || selectedBatchIds.size > 0
+                        onClick={() => toggleBatchSelection(taskId)}
+                        className={`mt-0.5 sm:mt-0 shrink-0 transition-opacity rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 cursor-pointer ${
+                          isSelectionMode || selectedBatchIds.size > 0 || isBatchSelected
                             ? "opacity-100 text-muted-foreground hover:text-foreground"
-                            : "opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground"
+                            : "opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100 text-muted-foreground hover:text-foreground"
                         }`}
-                        aria-label={isBatchSelected ? "Deselect task" : "Select task"}
+                        aria-label={isBatchSelected ? `Deselect ${task.title}` : `Select ${task.title}`}
+                        aria-pressed={isBatchSelected}
                       >
                         {isBatchSelected ? (
                           <CheckSquare className="w-4 h-4 text-primary" />
@@ -865,17 +958,16 @@ export default function TasksView({
                         )}
                       </button>
 
-                      {!isChild && hasChildren && (
+                      {!isChild && hasVisibleChildren && (
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleExpandParent(taskId);
-                          }}
-                          className="shrink-0 p-0.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-colors"
+                          onClick={() => toggleExpandParent(taskId)}
+                          className="mt-0.5 sm:mt-0 shrink-0 p-0.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                           aria-expanded={isExpanded}
                           aria-label={
-                            isExpanded ? "Collapse subtasks" : "Expand subtasks"
+                            isExpanded
+                              ? `Collapse subtasks for ${task.title}`
+                              : `Expand subtasks for ${task.title}`
                           }
                         >
                           {isExpanded ? (
@@ -888,15 +980,12 @@ export default function TasksView({
 
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleStatus(taskId, task.status);
-                        }}
-                        className="shrink-0 text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none"
+                        onClick={() => onToggleStatus(taskId, task.status)}
+                        className="mt-0.5 sm:mt-0 shrink-0 text-muted-foreground hover:text-foreground transition-colors rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 cursor-pointer"
                         aria-label={
                           isCompleted
-                            ? "Mark task as incomplete"
-                            : "Mark task as complete"
+                            ? `Mark ${task.title} as incomplete`
+                            : `Mark ${task.title} as complete`
                         }
                       >
                         {isCompleted ? (
@@ -906,55 +995,65 @@ export default function TasksView({
                         )}
                       </button>
 
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <p
-                            className={`text-sm font-medium truncate ${
+                      <button
+                        type="button"
+                        onClick={handleSelectRow}
+                        aria-pressed={isSelectionMode || selectedBatchIds.size > 0 ? isBatchSelected : isSelected}
+                        className="min-w-0 flex-1 text-left space-y-1 cursor-pointer rounded-lg px-1 py-0.5 -mx-1 -my-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span
+                            className={`text-sm font-medium leading-snug break-words ${
                               isCompleted || isCancelled
                                 ? "line-through text-muted-foreground"
                                 : "text-card-foreground"
                             }`}
                           >
                             {task.title}
-                          </p>
-                          {!isChild && hasChildren && summary && (
+                          </span>
+                          {!isChild && hasChildrenMeta && summary && (
                             <Badge
                               variant="outline"
-                              className="text-[10px] font-medium px-1.5 py-0 rounded-md shrink-0 text-muted-foreground"
+                              className="text-[10px] font-medium px-1.5 py-0 rounded-md shrink-0 text-muted-foreground tabular-nums"
                               title={`${summary.completedCount} completed, ${summary.activeCount} active`}
                             >
                               {summary.completedCount}/{progressDenom} · {summary.activeCount} active
                             </Badge>
                           )}
+                          {matchedViaChild && (
+                            <Badge
+                              variant="secondary"
+                              className="text-[10px] font-medium px-1.5 py-0 rounded-md shrink-0 text-muted-foreground"
+                            >
+                              Parent
+                            </Badge>
+                          )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                           {goalObj && (
-                            <span className="font-medium text-foreground/80 truncate max-w-[140px]">
+                            <span className="font-medium text-foreground/80 truncate max-w-[240px] sm:max-w-xs">
                               {goalObj.title}
                             </span>
                           )}
-                          {goalObj && task.priority === "high" && <span>·</span>}
+                          {goalObj && task.priority === "high" && <span aria-hidden="true">·</span>}
                           {task.priority === "high" && (
                             <span className="text-destructive font-medium">High</span>
                           )}
                           {(task.effectiveEstimatedMinutes ?? task.estimatedMinutes) != null && (
                             <>
-                              {(goalObj || task.priority === "high") && <span>·</span>}
-                              <span className="font-mono text-[11px] text-muted-foreground">
+                              {(goalObj || task.priority === "high") && <span aria-hidden="true">·</span>}
+                              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                                 ~{task.effectiveEstimatedMinutes ?? task.estimatedMinutes}m
                               </span>
                             </>
                           )}
                         </div>
-                      </div>
+                      </button>
                     </div>
 
                     {/* Right: Schedule Badge / Action + Focus Button */}
-                    <div
-                      className="flex items-center gap-2 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
+                    <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0 pl-8 sm:pl-0">
                       {scheduleInfo.isToday && (
                         <Badge
                           variant="secondary"
@@ -967,7 +1066,7 @@ export default function TasksView({
                       {scheduleInfo.isTomorrow && (
                         <Badge
                           variant="secondary"
-                          className="text-[11px] font-medium px-2 py-0.5 rounded-md text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/20"
+                          className="text-[11px] font-medium px-2 py-0.5 rounded-md text-info bg-info/10 border-info/20"
                         >
                           Tomorrow
                         </Badge>
@@ -985,7 +1084,7 @@ export default function TasksView({
                       {scheduleInfo.isOverdue && (
                         <Badge
                           variant="secondary"
-                          className="text-[11px] font-medium px-2 py-0.5 rounded-md text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20"
+                          className="text-[11px] font-medium px-2 py-0.5 rounded-md text-warning bg-warning/10 border-warning/20"
                         >
                           {scheduleInfo.compactLabel}
                         </Badge>
@@ -1008,8 +1107,9 @@ export default function TasksView({
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="h-7 px-2 text-xs font-semibold gap-1 text-primary hover:bg-primary/10 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity"
+                          className="h-7 px-2 text-xs font-semibold gap-1 text-primary hover:bg-primary/10 rounded-lg opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100 transition-opacity"
                           onClick={() => onStartFocus(task)}
+                          aria-label={`Focus on ${task.title}`}
                         >
                           <Play className="w-3 h-3 fill-current" />
                           Focus
@@ -1021,24 +1121,27 @@ export default function TasksView({
               };
 
               const parentId = getTaskId(node.task);
-              const hasChildren =
+              const hasChildrenMeta =
                 Boolean(node.task.hasChildren) || node.allChildren.length > 0;
+              const hasVisibleChildren = node.visibleChildren.length > 0;
               const isExpanded =
-                hasChildren &&
+                hasVisibleChildren &&
                 (expandedParentIds.has(parentId) || node.matchedViaChild);
 
               return (
                 <div key={parentId} className="space-y-1.5">
                   {renderTaskRow(node.task, {
                     isChild: false,
-                    hasChildren,
+                    hasChildrenMeta,
+                    hasVisibleChildren,
                     isExpanded,
                     visibleChildrenCount: node.allChildren.length,
+                    matchedViaChild: node.matchedViaChild,
                   })}
-                  {isExpanded && node.visibleChildren.length > 0 && (
+                  {isExpanded && (
                     <div
                       data-testid={`subtasks-${parentId}`}
-                      className="ml-6 pl-3 border-l border-border/70 space-y-1.5"
+                      className="ml-5 sm:ml-6 pl-3 border-l-2 border-border/70 space-y-1.5"
                     >
                       {node.visibleChildren.map((child) =>
                         renderTaskRow(child, { isChild: true })
@@ -1052,16 +1155,18 @@ export default function TasksView({
             <Card className="border-border bg-card shadow-xs rounded-2xl">
               <CardContent className="p-8 text-center space-y-3">
                 <p className="text-sm font-medium text-muted-foreground">
-                  {search ||
-                  filter !== "all" ||
+                  {tasks.length > 0 ||
+                  search ||
+                  filter !== "active" ||
                   goalFilter !== "all" ||
                   priorityFilter !== "all" ||
                   sortBy !== "default"
                     ? "No tasks match your filters."
                     : "No tasks created yet."}
                 </p>
-                {search ||
-                filter !== "all" ||
+                {tasks.length > 0 ||
+                search ||
+                filter !== "active" ||
                 goalFilter !== "all" ||
                 priorityFilter !== "all" ||
                 sortBy !== "default" ? (
@@ -1094,60 +1199,59 @@ export default function TasksView({
         </div>
 
         {/* Right Column: Selected Task Detail Inspector */}
-        <div className="lg:col-span-5 xl:col-span-4 space-y-4">
-          {selectedTask ? (
-            <Card className="border-border bg-card shadow-xs rounded-2xl sticky top-6">
-              <CardContent className="p-5 sm:p-6 space-y-5">
-                {/* Header with Goal badge and action icons */}
-                <div className="flex items-center justify-between">
-                  {selectedTask.goal ? (
-                    <Badge
-                      variant="secondary"
-                      className="rounded-md font-medium"
+        {(() => {
+          const renderInspectorHeader = () =>
+            selectedTask ? (
+              <div className="flex items-center justify-between gap-2">
+                {selectedTask.goal ? (
+                  <Badge variant="secondary" className="rounded-md font-medium truncate">
+                    {(selectedTask.goal && goalsById.get(String(selectedTask.goal))?.title) ||
+                      "Goal Task"}
+                  </Badge>
+                ) : (
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Task Details
+                  </span>
+                )}
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 px-2 text-muted-foreground hover:text-foreground rounded-lg"
+                    onClick={() => onEditTask(selectedTask)}
+                    aria-label="Edit task"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                  </Button>
+                  {!isSelectedTaskClosed && onCancelTask && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 px-2 text-muted-foreground hover:text-warning rounded-lg"
+                      onClick={() => onCancelTask(getTaskId(selectedTask))}
+                      aria-label="Cancel task"
+                      title="Cancel task"
                     >
-                      {(selectedTask.goal && goalsById.get(String(selectedTask.goal))?.title) ||
-                        "Goal Task"}
-                    </Badge>
-                  ) : (
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      Task Details
-                    </span>
+                      <Ban className="w-3.5 h-3.5" />
+                    </Button>
                   )}
-
-                  <div className="flex items-center gap-1">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 px-2 text-muted-foreground hover:text-foreground rounded-lg"
-                      onClick={() => onEditTask(selectedTask)}
-                      aria-label="Edit task"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </Button>
-                    {!isSelectedTaskClosed && onCancelTask && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 px-2 text-muted-foreground hover:text-amber-500 rounded-lg"
-                        onClick={() => onCancelTask(getTaskId(selectedTask))}
-                        aria-label="Cancel task"
-                        title="Cancel task"
-                      >
-                        <Ban className="w-3.5 h-3.5" />
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 px-2 text-muted-foreground hover:text-destructive rounded-lg"
-                      onClick={() => onDeleteTask(getTaskId(selectedTask))}
-                      aria-label="Delete task"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 px-2 text-muted-foreground hover:text-destructive rounded-lg"
+                    onClick={() => onDeleteTask(getTaskId(selectedTask))}
+                    aria-label="Delete task"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
                 </div>
+              </div>
+            ) : null;
 
+          const renderInspectorBody = () =>
+            selectedTask ? (
+              <>
                 {/* Task Title & Parent Breadcrumb */}
                 <div className="space-y-2">
                   {getParentTaskId(selectedTask) && (
@@ -1166,7 +1270,7 @@ export default function TasksView({
                     </div>
                   )}
 
-                  <h3 className="text-lg font-semibold text-card-foreground leading-snug">
+                  <h3 className="text-lg font-semibold text-card-foreground leading-snug break-words">
                     {selectedTask.title}
                   </h3>
 
@@ -1275,8 +1379,8 @@ export default function TasksView({
                               variant="outline"
                               className={`text-[10px] font-medium ${
                                 coverageInfo.isComplete
-                                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
-                                  : "border-amber-500/30 bg-amber-500/10 text-amber-500"
+                                  ? "border-success/30 bg-success/10 text-success"
+                                  : "border-warning/30 bg-warning/10 text-warning"
                               }`}
                             >
                               {coverageInfo.label}
@@ -1525,8 +1629,8 @@ export default function TasksView({
 
                     {selectedTaskHierarchy?.readyToCompleteParent &&
                       !isSelectedTaskClosed && (
-                        <div className="p-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-emerald-500 font-medium">
+                        <div className="p-2.5 rounded-xl border border-success/30 bg-success/10 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-success font-medium">
                             All subtasks completed
                           </span>
                           <Button
@@ -1539,7 +1643,7 @@ export default function TasksView({
                                 selectedTask.status
                               )
                             }
-                            className="h-7 px-2.5 text-[11px] rounded-lg border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/15"
+                            className="h-7 px-2.5 text-[11px] rounded-lg border-success/40 text-success hover:bg-success/15"
                           >
                             Complete Parent
                           </Button>
@@ -1671,57 +1775,130 @@ export default function TasksView({
                       )}
                     </div>
                   )}
+              </>
+            ) : null;
 
-                {/* Primary Focus Action */}
-                <div className="pt-3 border-t border-border/50">
-                  <Button
-                    className="w-full gap-2 font-semibold h-11 rounded-xl shadow-xs"
-                    disabled={isSelectedTaskClosed}
-                    onClick={() => onStartFocus(selectedTask)}
+          const renderInspectorFooter = () =>
+            selectedTask ? (
+              <Button
+                className="w-full gap-2 font-semibold h-11 rounded-xl shadow-xs"
+                disabled={isSelectedTaskClosed}
+                onClick={() => onStartFocus(selectedTask)}
+              >
+                <Play className="w-4 h-4 fill-current" />
+                {selectedTask.status === "completed"
+                  ? "Task Completed"
+                  : selectedTask.status === "cancelled"
+                  ? "Task Cancelled"
+                  : "Start Focus Session"}
+              </Button>
+            ) : null;
+
+          return (
+            <>
+              {/* Desktop Viewport-Bounded Sticky Inspector */}
+              <div className="hidden lg:block lg:col-span-5 xl:col-span-4 min-w-0 space-y-4">
+                {selectedTask ? (
+                  <Card
+                    data-testid="desktop-task-inspector"
+                    className="border-border bg-card shadow-xs rounded-2xl sticky top-6 max-h-[calc(100vh-var(--titlebar-height,0px)-3rem)] flex flex-col overflow-hidden"
                   >
-                    <Play className="w-4 h-4 fill-current" />
-                    {selectedTask.status === "completed"
-                      ? "Task Completed"
-                      : selectedTask.status === "cancelled"
-                      ? "Task Cancelled"
-                      : "Start Focus Session"}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          ) : (
-            <Card className="border-border/60 bg-card/40 border-dashed rounded-2xl">
-              <CardContent className="p-8 text-center text-xs text-muted-foreground space-y-1">
-                <Target className="w-6 h-6 mx-auto mb-2 text-muted-foreground/60" />
-                <p className="font-medium text-foreground">No task selected</p>
-                <p>Click on any task to view details or start focus.</p>
-              </CardContent>
-            </Card>
-          )}
-        </div>
+                    <div className="px-5 sm:px-6 pt-5 pb-3 border-b border-border/40 shrink-0">
+                      {renderInspectorHeader()}
+                    </div>
+                    <CardContent className="px-5 sm:px-6 py-4 space-y-5 overflow-y-auto flex-1 min-h-0">
+                      {renderInspectorBody()}
+                    </CardContent>
+                    <div className="px-5 sm:px-6 pb-5 pt-3 border-t border-border/50 shrink-0 bg-card">
+                      {renderInspectorFooter()}
+                    </div>
+                  </Card>
+                ) : (
+                  <Card className="border-border/60 bg-card/40 border-dashed rounded-2xl">
+                    <CardContent className="p-8 text-center text-xs text-muted-foreground space-y-1">
+                      <Target className="w-6 h-6 mx-auto mb-2 text-muted-foreground/60" />
+                      <p className="font-medium text-foreground">No task selected</p>
+                      <p>Click on any task to view details or start focus.</p>
+                    </CardContent>
+                  </Card>
+                )}
+              </div>
+
+              {/* Mobile & Tablet Task Detail Sheet */}
+              {!isDesktop && Boolean(selectedTask) && !isSelectionMode && (
+                <Sheet
+                  open={true}
+                  onOpenChange={(nextOpen) => {
+                    if (!nextOpen) {
+                      onSelectTask?.(null);
+                    }
+                  }}
+                >
+                  <SheetContent
+                    side="right"
+                    data-testid="mobile-task-inspector-sheet"
+                    className="w-full sm:max-w-md p-0 flex flex-col max-h-[100dvh] bg-card border-border"
+                  >
+                    <SheetHeader className="px-5 pt-5 pb-3 pr-12 border-b border-border/50 text-left shrink-0">
+                      <SheetTitle className="sr-only">
+                        {selectedTask?.title || "Task Details"}
+                      </SheetTitle>
+                      <SheetDescription className="sr-only">
+                        Task inspector details and focus actions
+                      </SheetDescription>
+                      {renderInspectorHeader()}
+                    </SheetHeader>
+                    <div className="px-5 py-4 space-y-5 overflow-y-auto flex-1 min-h-0">
+                      {renderInspectorBody()}
+                    </div>
+                    <div className="px-5 pb-5 pt-3 border-t border-border/50 shrink-0 bg-card">
+                      {renderInspectorFooter()}
+                    </div>
+                  </SheetContent>
+                </Sheet>
+              )}
+            </>
+          );
+        })()}
       </div>
 
       {/* Floating Bulk Action Bar */}
       {selectedBatchIds.size > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 bg-card/95 backdrop-blur-md border border-border rounded-2xl shadow-xl animate-in fade-in slide-in-from-bottom-3 duration-200">
-          <div className="flex items-center gap-2 pr-2 border-r border-border/60">
-            <Badge variant="secondary" className="font-semibold text-xs px-2 py-0.5 rounded-lg">
-              {selectedBatchIds.size} selected
-            </Badge>
-            <button
-              type="button"
-              onClick={handleToggleSelectAll}
-              className="text-xs text-muted-foreground hover:text-foreground font-medium underline px-1"
-            >
-              {areAllFilteredSelected ? "Deselect all" : "Select all"}
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1">
+        <div
+          data-testid="tasks-bulk-action-bar"
+          className="fixed bottom-4 sm:bottom-6 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-50 flex flex-wrap items-center justify-between sm:justify-center gap-2 px-3 py-2 sm:px-4 max-w-[calc(100vw-1.5rem)] sm:max-w-max bg-card border border-border rounded-2xl shadow-xl motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-3 duration-200"
+        >
+          <div className="flex items-center justify-between gap-2 w-full sm:w-auto sm:pr-2 sm:border-r sm:border-border/60">
+            <div className="flex items-center gap-2">
+              <Badge variant="secondary" className="font-semibold text-xs px-2 py-0.5 rounded-lg tabular-nums">
+                {selectedBatchIds.size} selected
+              </Badge>
+              <button
+                type="button"
+                disabled={isBatchSubmitting}
+                onClick={handleToggleSelectAll}
+                className="text-xs text-muted-foreground hover:text-foreground font-medium underline px-1 disabled:opacity-50"
+              >
+                {areAllFilteredSelected ? "Deselect all" : "Select all"}
+              </button>
+            </div>
             <Button
               size="sm"
               variant="ghost"
-              disabled={activeSelectedIds.length === 0}
+              disabled={isBatchSubmitting}
+              className="sm:hidden h-7 w-7 p-0 rounded-lg text-muted-foreground hover:text-foreground"
+              onClick={handleClearSelection}
+              aria-label="Clear selection"
+            >
+              <X className="w-4 h-4" />
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 flex-1 sm:flex-initial">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={activeSelectedIds.length === 0 || isBatchSubmitting}
               className="h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-xl hover:bg-primary/10 hover:text-primary"
               onClick={handleBatchMoveToToday}
             >
@@ -1732,18 +1909,18 @@ export default function TasksView({
             <Button
               size="sm"
               variant="ghost"
-              disabled={activeSelectedIds.length === 0}
-              className="h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-xl hover:bg-sky-500/10 hover:text-sky-600 dark:hover:text-sky-400"
+              disabled={activeSelectedIds.length === 0 || isBatchSubmitting}
+              className="h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-xl hover:bg-info/10 hover:text-info"
               onClick={handleBatchMoveToTomorrow}
             >
-              <CalendarDays className="w-3.5 h-3.5 text-sky-500" />
+              <CalendarDays className="w-3.5 h-3.5 text-info" />
               Tomorrow
             </Button>
 
             <Button
               size="sm"
               variant="ghost"
-              disabled={activeSelectedIds.length === 0}
+              disabled={activeSelectedIds.length === 0 || isBatchSubmitting}
               className="h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-xl hover:bg-secondary text-muted-foreground hover:text-foreground"
               onClick={handleBatchMoveToBacklog}
             >
@@ -1754,18 +1931,20 @@ export default function TasksView({
             <Button
               size="sm"
               variant="ghost"
-              className="h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-xl hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400"
+              disabled={isBatchSubmitting}
+              className="h-8 px-2.5 text-xs font-semibold gap-1.5 rounded-xl hover:bg-success/10 hover:text-success"
               onClick={handleBatchComplete}
             >
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-success" />
               Complete
             </Button>
           </div>
 
-          <div className="pl-1 border-l border-border/60">
+          <div className="hidden sm:block pl-1 border-l border-border/60">
             <Button
               size="sm"
               variant="ghost"
+              disabled={isBatchSubmitting}
               className="h-7 w-7 p-0 rounded-lg text-muted-foreground hover:text-foreground"
               onClick={handleClearSelection}
               aria-label="Clear selection"

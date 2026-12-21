@@ -91,22 +91,11 @@ export default function TodayPlanView({
               } planned · ${completedTodayTasks.length} completed`}
           </p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            onClick={onOpenCreateTask}
-            className="gap-1.5 rounded-xl font-semibold shadow-xs"
-          >
-            <Plus className="w-4 h-4" />
-            Add Task for Today
-          </Button>
-        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Column: Today's Tasks List */}
-        <div className="lg:col-span-7 xl:col-span-8 space-y-3">
+        <div className="lg:col-span-7 xl:col-span-8 min-w-0 space-y-3">
           {todayTasks.length > 0 ? (
             todayTasks.map((task) => {
               const isCompleted = task.status === "completed";
@@ -126,7 +115,7 @@ export default function TodayPlanView({
                     <button
                       type="button"
                       onClick={() => onToggleStatus(task._id, task.status)}
-                      className="shrink-0 text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none"
+                      className="shrink-0 text-muted-foreground hover:text-foreground transition-colors rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card cursor-pointer"
                       aria-label={
                         isCompleted ? "Mark task as incomplete" : "Mark task as complete"
                       }
@@ -257,17 +246,17 @@ export default function TodayPlanView({
         </div>
 
         {/* Right Column: Add from Tasks Inventory */}
-        <div className="lg:col-span-5 xl:col-span-4 space-y-3">
-          <Card className="border-border bg-card shadow-xs rounded-2xl">
-            <CardContent className="p-5 space-y-4">
-              <div className="flex items-center justify-between">
+        <div className="lg:col-span-5 xl:col-span-4 min-w-0">
+          <Card className="lg:sticky lg:top-6 border-border bg-card shadow-xs rounded-2xl flex flex-col max-h-[520px] lg:max-h-[calc(100vh-var(--titlebar-height,0px)-16.5rem)] overflow-hidden">
+            <CardContent className="p-5 flex flex-col gap-4 flex-1 min-h-0">
+              <div className="flex items-center justify-between shrink-0">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Task Inventory ({unplannedTasks.length})
                 </h3>
               </div>
 
               {/* Search unplanned */}
-              <div className="relative">
+              <div className="relative shrink-0">
                 <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <Input
                   placeholder={PLACEHOLDERS.tasks.filterAvailable}
@@ -278,7 +267,10 @@ export default function TodayPlanView({
               </div>
 
               {/* Available tasks list */}
-              <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+              <div
+                data-testid="task-inventory-scroll"
+                className="space-y-2 flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-1"
+              >
                 {unplannedTasks.length > 0 ? (
                   unplannedTasks.map((task) => {
                     const goalObj = task.goal ? goalsById.get(String(task.goal)) || null : null;
@@ -310,9 +302,9 @@ export default function TodayPlanView({
                                 variant="secondary"
                                 className={`text-[10px] font-medium px-1.5 py-0 h-4 rounded ${
                                   scheduleInfo.isTomorrow
-                                    ? "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20"
+                                    ? "bg-info/10 text-info border-info/20"
                                     : scheduleInfo.isOverdue
-                                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
+                                    ? "bg-warning/10 text-warning border-warning/20"
                                     : "bg-secondary text-muted-foreground border-border"
                                 }`}
                               >

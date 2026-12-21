@@ -77,24 +77,36 @@ export function FocusProvider({ children, initialContext }) {
     routineStepOutcome: null,
   });
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [reviewError, setReviewError] = useState(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Clear review state when transitioning to IDLE or a new active session
   const lastSessionIdRef = useRef(runtime.sessionId);
   useEffect(() => {
-    if (runtime.sessionId !== lastSessionIdRef.current) {
+    if (runtime.sessionId !== lastSessionIdRef.current || runtime.phase === PHASES.IDLE) {
       lastSessionIdRef.current = runtime.sessionId;
       if (runtime.phase === PHASES.IDLE || runtime.phase === PHASES.RUNNING) {
         setSessionReview({ mood: null, focus: null, distractions: '', taskOutcome: null, taskOutcomes: {}, routineStepOutcome: null });
         setIsSubmittingReview(false);
+        setReviewError(null);
       }
     }
   }, [runtime.sessionId, runtime.phase]);
 
   const updateReview = useCallback((field, value) => {
+    setReviewError(null);
     setSessionReview((p) => ({ ...p, [field]: value }));
   }, []);
 
   const toggleReviewDistraction = useCallback((distraction) => {
+    setReviewError(null);
     setSessionReview((p) => {
       const current = (p.distractions || '')
         .split(',')
@@ -116,45 +128,58 @@ export function FocusProvider({ children, initialContext }) {
   runtimeRef.current = runtime;
 
   const submitSessionReview = useCallback(async () => {
-    if (isSubmittingReviewRef.current) return;
+    if (isSubmittingReviewRef.current) return { success: false, duplicate: true };
     isSubmittingReviewRef.current = true;
     setIsSubmittingReview(true);
+    setReviewError(null);
     const activeRuntime = runtimeRef.current;
     const activeReview = sessionReviewRef.current;
     try {
       await activeRuntime.commands.forceSave();
       if (activeRuntime.sessionId) {
+        await sessionService.sessionFeedback({
+          sessionId: activeRuntime.sessionId,
+          feedback: activeReview,
+        });
         try {
-          await sessionService.sessionFeedback({
-            sessionId: activeRuntime.sessionId,
-            feedback: activeReview,
-          });
-          try {
-            window.dispatchEvent(
-              new CustomEvent(APP_EVENTS.TASKS_CHANGED, {
-                detail: {
-                  taskOutcome: activeReview.taskOutcome,
-                  taskOutcomes: activeReview.taskOutcomes,
-                },
-              })
-            );
-            window.dispatchEvent(
-              new CustomEvent(APP_EVENTS.ROUTINES_CHANGED, {
-                detail: {
-                  routineStepOutcome: activeReview.routineStepOutcome || activeReview.taskOutcome,
-                },
-              })
-            );
-          } catch { }
-        } catch (err) {
-          console.error('[FocusContext] Feedback save failed:', err);
+          window.dispatchEvent(
+            new CustomEvent(APP_EVENTS.TASKS_CHANGED, {
+              detail: {
+                taskOutcome: activeReview.taskOutcome,
+                taskOutcomes: activeReview.taskOutcomes,
+              },
+            })
+          );
+          window.dispatchEvent(
+            new CustomEvent(APP_EVENTS.ROUTINES_CHANGED, {
+              detail: {
+                routineStepOutcome: activeReview.routineStepOutcome || activeReview.taskOutcome,
+              },
+            })
+          );
+        } catch {
+          // Ignore CustomEvent dispatch errors in non-browser environments
         }
       }
       activeRuntime.commands.stop();
-      setSessionReview({ mood: null, focus: null, distractions: '', taskOutcome: null, taskOutcomes: {}, routineStepOutcome: null });
+      if (isMountedRef.current) {
+        setSessionReview({ mood: null, focus: null, distractions: '', taskOutcome: null, taskOutcomes: {}, routineStepOutcome: null });
+        setReviewError(null);
+      }
+      return { success: true };
+    } catch (err) {
+      console.error('[FocusContext] Feedback save failed:', err);
+      if (isMountedRef.current) {
+        setReviewError(
+          err?.message || 'Unable to save your reflection right now. Your inputs are preserved—please retry.'
+        );
+      }
+      return { success: false, error: err };
     } finally {
       isSubmittingReviewRef.current = false;
-      setIsSubmittingReview(false);
+      if (isMountedRef.current) {
+        setIsSubmittingReview(false);
+      }
     }
   }, []);
 
@@ -197,6 +222,7 @@ export function FocusProvider({ children, initialContext }) {
       toggleReviewDistraction,
       submitSessionReview,
       isSubmittingReview,
+      reviewError,
     }),
     [
       runtime,
@@ -211,6 +237,7 @@ export function FocusProvider({ children, initialContext }) {
       toggleReviewDistraction,
       submitSessionReview,
       isSubmittingReview,
+      reviewError,
     ]
   );
 

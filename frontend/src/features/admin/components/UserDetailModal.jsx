@@ -38,6 +38,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogClose } from '@/components/ui/dialog';
+import { PresenceBadge, PresenceDot } from './PresenceBadge';
 import adminService from '../../../../services/adminService';
 import { normalizeAdminSession } from '../utils/formatters';
 import toast from 'react-hot-toast';
@@ -82,7 +83,7 @@ const DetailRow = ({ label, value, valueClass, copyable }) => {
             className="text-muted-foreground/50 hover:text-foreground transition-colors p-0.5 rounded cursor-pointer"
             title="Copy to clipboard"
           >
-            {copied ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
+            {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
           </button>
         )}
       </div>
@@ -186,12 +187,13 @@ export function UserDetailModal({
         {/* ── Top Header ── */}
         <div className="flex items-center gap-3.5 border-b border-border/30 bg-muted/20 px-6 py-4 shrink-0">
           <div className="relative">
-            <div className="flex size-11 items-center justify-center rounded-xl bg-gradient-to-br from-primary/70 to-primary font-mono text-xl font-black text-primary-foreground shadow-sm ring-1 ring-primary/20">
+            <div className="flex size-11 items-center justify-center rounded-xl bg-primary/15 border border-primary/25 font-bold text-lg text-primary">
               {displayUser.fullName?.charAt(0).toUpperCase() || displayUser.username?.charAt(0).toUpperCase() || '?'}
             </div>
-            {displayUser.isActive && (
-              <span className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-card bg-emerald-500" />
-            )}
+            <PresenceDot
+              status={user?.presenceStatus || (displayUser.isActive ? 'offline' : 'offline')}
+              className="absolute -bottom-0.5 -right-0.5 size-3"
+            />
           </div>
 
           <div className="min-w-0 flex-1">
@@ -201,14 +203,20 @@ export function UserDetailModal({
               </p>
               <span
                 className={cn(
-                  'font-mono text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border',
+                  'text-[10px] font-semibold capitalize px-2 py-0.5 rounded-full border',
                   displayUser.accountType === 'admin' || displayUser.type === 'admin'
-                    ? 'border-violet-500/30 bg-violet-500/10 text-violet-400'
-                    : 'border-border/40 bg-muted/30 text-muted-foreground'
+                    ? 'border-primary/30 bg-primary/10 text-primary'
+                    : 'border-border/60 bg-secondary text-muted-foreground'
                 )}
               >
                 {displayUser.accountType || displayUser.type || 'user'}
               </span>
+              {user?.presenceStatus && (
+                <PresenceBadge
+                  status={user.presenceStatus}
+                  detail={user.activeTaskTitle || user.routeLabel}
+                />
+              )}
             </div>
             <p className="font-mono text-[11px] text-muted-foreground truncate flex items-center gap-1.5 mt-0.5">
               <span>@{displayUser.username}</span>
@@ -231,12 +239,12 @@ export function UserDetailModal({
               </Button>
             )}
             {displayUser.isEmailVerified ? (
-              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-md">
-                <CheckCircle className="size-3" /> verified
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-success bg-success/10 border border-success/25 px-2 py-0.5 rounded-full">
+                <CheckCircle className="size-3" /> Verified
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-md">
-                <XCircle className="size-3" /> unverified
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-warning bg-warning/10 border border-warning/25 px-2 py-0.5 rounded-full">
+                <XCircle className="size-3" /> Unverified
               </span>
             )}
           </div>

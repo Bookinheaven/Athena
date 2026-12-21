@@ -21,8 +21,14 @@ const DISTRACTION_OPTIONS = [
   { label: "Mind", icon: CloudRain },
 ];
 
-export const DistractionsWidget = ({ sessionReview, onDistractionToggle }) => {
+export const DistractionsWidget = ({ sessionReview, onDistractionToggle, config = {} }) => {
   const [customInput, setCustomInput] = useState("");
+  const showHeader = config?.showHeader !== false;
+  const heading = config?.customTitle?.trim() || "Distraction Log";
+  const showPresets = config?.showPresets !== false;
+  const presetColsClass = config?.presetColumns === "2" ? "grid-cols-2" : "grid-cols-3";
+  const showCustomInput = config?.showCustomInput !== false;
+  const showCounter = config?.showCounter !== false;
 
   const distractionsList = (sessionReview?.distractions || "")
     .split(",")
@@ -37,69 +43,78 @@ export const DistractionsWidget = ({ sessionReview, onDistractionToggle }) => {
   };
 
   return (
-    <div className="p-4 sm:p-5 flex flex-col h-full bg-transparent">
-      <div className="flex items-center justify-between mb-4 pb-2 border-b border-border/40">
-        <div className="flex items-center gap-2">
-          <AlertCircle size={16} className="text-amber-500" />
-          <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            Distraction Log
-          </span>
+    <div className="flex flex-col h-full bg-transparent">
+      {showHeader && (
+        <div className="flex items-center justify-between mb-3 pb-2 border-b border-border/40 shrink-0">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={15} className="text-amber-500" />
+            <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              {heading}
+            </span>
+          </div>
+          {showCounter && (
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-secondary text-foreground">
+              {distractionsList.length} logged
+            </span>
+          )}
         </div>
-        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-secondary text-foreground">
-          {distractionsList.length} logged
-        </span>
-      </div>
+      )}
 
       {/* Preset Quick Chips */}
-      <div className="grid grid-cols-3 gap-2 mb-3">
-        {DISTRACTION_OPTIONS.map(({ label, icon: Icon }) => {
-          const isTagged = distractionsList.some(
-            (d) => d.toLowerCase() === label.toLowerCase()
-          );
+      {showPresets && (
+        <div className={`grid ${presetColsClass} gap-2 mb-3`}>
+          {DISTRACTION_OPTIONS.map(({ label, icon: Icon }) => {
+            const isTagged = distractionsList.some(
+              (d) => d.toLowerCase() === label.toLowerCase()
+            );
 
-          return (
-            <button
-              key={label}
-              type="button"
-              onClick={() => {
-                onDistractionToggle(label);
-                toast.success(isTagged ? `Removed ${label}` : `Logged ${label}`);
-              }}
-              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-semibold transition-all border ${
-                isTagged
-                  ? "bg-amber-500/10 border-amber-500/40 text-amber-500 shadow-sm"
-                  : "bg-secondary/40 border-border/40 text-muted-foreground hover:text-foreground hover:bg-secondary"
-              }`}
-            >
-              <Icon size={13} />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </div>
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  onDistractionToggle(label);
+                  toast.success(isTagged ? `Removed ${label}` : `Logged ${label}`);
+                }}
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-semibold transition-all border ${
+                  isTagged
+                    ? "bg-amber-500/10 border-amber-500/40 text-amber-500 shadow-sm"
+                    : "bg-secondary/40 border-border/40 text-muted-foreground hover:text-foreground hover:bg-secondary"
+                }`}
+              >
+                <Icon size={13} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Custom Distraction Input */}
-      <div className="flex items-center gap-2 mt-auto pt-2">
-        <input
-          type="text"
-          value={customInput}
-          onChange={(e) => setCustomInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") handleAddCustom();
-          }}
-          placeholder={PLACEHOLDERS.focus.logDistraction}
-          className="flex-1 px-3 py-1.5 rounded-xl bg-secondary/40 border border-border/50 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none focus:ring-1 focus:ring-primary"
-        />
-        <button
-          type="button"
-          onClick={handleAddCustom}
-          disabled={!customInput.trim()}
-          className="p-2 bg-primary text-primary-foreground rounded-xl disabled:opacity-40 hover:opacity-90 transition-opacity"
-          title="Add distraction"
-        >
-          <Plus size={14} />
-        </button>
-      </div>
+      {showCustomInput && (
+        <div className="flex items-center gap-2 mt-auto pt-2">
+          <input
+            type="text"
+            value={customInput}
+            onChange={(e) => setCustomInput(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") handleAddCustom();
+            }}
+            placeholder={PLACEHOLDERS.focus.logDistraction}
+            className="flex-1 px-3 py-1.5 rounded-xl bg-secondary/40 border border-border/50 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none focus:ring-1 focus:ring-primary"
+          />
+          <button
+            type="button"
+            onClick={handleAddCustom}
+            disabled={!customInput.trim()}
+            className="p-2 bg-primary text-primary-foreground rounded-xl disabled:opacity-40 hover:opacity-90 transition-opacity"
+            title="Add distraction"
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

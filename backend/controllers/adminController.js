@@ -1,9 +1,11 @@
 import userRepository, { parseAdminUsersPagination } from "../repositories/userRepository.js";
 import streakRepository from "../repositories/streakRepository.js";
-import authSessionRepository from "../repositories/authSessionRepository.js";
+import authSessionRepository, { normalizeSessionUuid } from "../repositories/authSessionRepository.js";
 import sessionStore from "../infrastructure/redis/sessionStore.js";
+import presenceService, { computePresenceStatus } from "../services/presenceService.js";
 import { getDrizzleDb } from "../db/index.js";
 import { sessions } from "../db/schema/sessions.js";
+import { authSessions } from "../db/schema/authSessions.js";
 import { users } from "../db/schema/users.js";
 import { tasks } from "../db/schema/tasks.js";
 import { goals } from "../db/schema/goals.js";
@@ -11,7 +13,7 @@ import { scheduleBlocks } from "../db/schema/scheduleBlocks.js";
 import { sessionFeedback } from "../db/schema/sessionFeedback.js";
 import { dailyStats } from "../db/schema/dailyStats.js";
 import { taskOccurrences } from "../db/schema/taskOccurrences.js";
-import { count, desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { validationResult } from "express-validator";
 import DeveloperDataService from "../services/developerDataService.js";
 import { sendSafeError } from "../utils/httpError.js";
@@ -201,6 +203,9 @@ class adminController {
         await sessionStore.revokeAllForUser(id).catch((err) => {
           console.error("[AdminController] Non-fatal Redis cleanup error during updateUser:", err?.message);
         });
+        if (deactivated) {
+          await presenceService.markOffline(id).catch(() => null);
+        }
       }
 
       const { password: _p, passwordHash: _ph, ...userObj } = updated;
@@ -298,7 +303,7 @@ class adminController {
       const db = getDrizzleDb();
       const whereClause = userId ? eq(sessions.userId, userId) : undefined;
 
-      const [countResult, rows] = await Promise.all([
+      const [countResult, rows, aggregateRows, feedbackAvgRows, recentDayRows] = await Promise.all([
         whereClause
           ? db.select({ count: count() }).from(sessions).where(whereClause)
           : db.select({ count: count() }).from(sessions),
@@ -315,9 +320,45 @@ class adminController {
           .orderBy(desc(sessions.createdAt))
           .offset(skip)
           .limit(limit),
+        db
+          .select({
+            totalSessions: count(),
+            activeSessions: sql`coalesce(count(case when ${sessions.status} = 'active' then 1 end), 0)`,
+            abandonedSessions: sql`coalesce(count(case when ${sessions.status} != 'active' and ${sessions.completionType} = 'abandoned' then 1 end), 0)`,
+            completedSessions: sql`coalesce(count(case when ${sessions.status} != 'active' and coalesce(${sessions.completionType}::text, 'completed') != 'abandoned' then 1 end), 0)`,
+            totalFocusSeconds: sql`coalesce(sum(coalesce(nullif(${sessions.durationSeconds}, 0), ${sessions.totalFocusMinutes} * 60, 0)), 0)`,
+          })
+          .from(sessions)
+          .where(whereClause),
+        db
+          .select({
+            avgFocus: sql`avg(${sessionFeedback.focusRating})`,
+          })
+          .from(sessionFeedback)
+          .innerJoin(sessions, eq(sessionFeedback.sessionId, sessions.id))
+          .where(whereClause),
+        db
+          .select({
+            day: sql`to_char(${sessions.startedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
+            count: count(),
+            totalSeconds: sql`coalesce(sum(coalesce(nullif(${sessions.durationSeconds}, 0), ${sessions.totalFocusMinutes} * 60, 0)), 0)`,
+          })
+          .from(sessions)
+          .where(
+            whereClause
+              ? and(whereClause, gte(sessions.startedAt, sql`now() - interval '14 days'`))
+              : gte(sessions.startedAt, sql`now() - interval '14 days'`)
+          )
+          .groupBy(sql`to_char(${sessions.startedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`),
       ]);
 
       const total = Number(countResult[0]?.count || 0);
+      const agg = aggregateRows[0] || {};
+      const avgFocusRaw = Number(feedbackAvgRows[0]?.avgFocus);
+      const avgFocusRating =
+        Number.isFinite(avgFocusRaw) && avgFocusRaw > 0
+          ? Number(avgFocusRaw.toFixed(1))
+          : null;
 
       const formatted = rows.map(({ session, userFullName, username, userEmail }) => ({
         ...session,
@@ -328,6 +369,19 @@ class adminController {
       res.status(200).json({
         success: true,
         sessions: formatted,
+        summary: {
+          totalSessions: Number(agg.totalSessions || total),
+          activeSessions: Number(agg.activeSessions || 0),
+          completedSessions: Number(agg.completedSessions || 0),
+          abandonedSessions: Number(agg.abandonedSessions || 0),
+          totalFocusSeconds: Number(agg.totalFocusSeconds || 0),
+          avgFocusRating,
+          dailyCounts: recentDayRows.map((r) => ({
+            day: r.day,
+            count: Number(r.count || 0),
+            minutes: Math.round(Number(r.totalSeconds || 0) / 60),
+          })),
+        },
         pagination: {
           page,
           limit,
@@ -471,6 +525,295 @@ class adminController {
       sendSafeError(res, error, {
         context: "AdminController.getUserFullData",
         fallbackMessage: "Failed to fetch user data.",
+      });
+    }
+  }
+
+  static async getActivity(req, res) {
+    try {
+      const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 40));
+      const skip = (page - 1) * limit;
+      const statusFilter = String(req.query.status || "all").toLowerCase();
+      const clientFilter = String(req.query.clientType || "all").toLowerCase();
+      const userIdFilter = req.query.userId ? String(req.query.userId).trim() : null;
+
+      const now = new Date();
+      const nowMs = now.getTime();
+      const startOfToday = new Date(now);
+      startOfToday.setUTCHours(0, 0, 0, 0);
+
+      const db = getDrizzleDb();
+
+      // Build filter conditions for sign-in history (auth_sessions)
+      const historyConds = [];
+      if (userIdFilter) {
+        historyConds.push(eq(authSessions.userId, userIdFilter));
+      }
+      if (clientFilter === "web" || clientFilter === "electron") {
+        historyConds.push(eq(authSessions.clientType, clientFilter));
+      }
+      if (statusFilter === "active") {
+        historyConds.push(isNull(authSessions.revokedAt));
+        historyConds.push(gte(authSessions.expiresAt, now));
+      } else if (statusFilter === "signed_out") {
+        historyConds.push(eq(authSessions.revokeReason, "logout"));
+      } else if (statusFilter === "revoked") {
+        historyConds.push(isNotNull(authSessions.revokedAt));
+      } else if (statusFilter === "expired") {
+        historyConds.push(
+          or(
+            lte(authSessions.expiresAt, now),
+            eq(authSessions.revokeReason, "expired")
+          )
+        );
+      }
+
+      const historyWhere = historyConds.length > 0 ? and(...historyConds) : undefined;
+
+      const [
+        allUsers,
+        activeFocusRows,
+        activeAuthRows,
+        historyCountRows,
+        historyRows,
+        signInsTodayRows,
+      ] = await Promise.all([
+        userRepository.findAll(),
+        db
+          .select({
+            userId: sessions.userId,
+            sessionId: sessions.id,
+            title: sessions.title,
+            startedAt: sessions.startedAt,
+            plannedDurationSeconds: sessions.plannedDurationSeconds,
+            durationSeconds: sessions.durationSeconds,
+          })
+          .from(sessions)
+          .where(eq(sessions.status, "active")),
+        db
+          .select({
+            userId: authSessions.userId,
+            id: authSessions.id,
+            clientType: authSessions.clientType,
+            deviceLabel: authSessions.deviceLabel,
+            createdAt: authSessions.createdAt,
+            lastActiveAt: authSessions.lastActiveAt,
+          })
+          .from(authSessions)
+          .where(and(isNull(authSessions.revokedAt), gte(authSessions.expiresAt, now)))
+          .orderBy(desc(authSessions.lastActiveAt)),
+        historyWhere
+          ? db.select({ count: count() }).from(authSessions).where(historyWhere)
+          : db.select({ count: count() }).from(authSessions),
+        db
+          .select({
+            session: authSessions,
+            userFullName: users.fullName,
+            username: users.username,
+            userEmail: users.email,
+            accountType: users.accountType,
+          })
+          .from(authSessions)
+          .leftJoin(users, eq(authSessions.userId, users.id))
+          .where(historyWhere)
+          .orderBy(desc(authSessions.createdAt))
+          .offset(skip)
+          .limit(limit),
+        db
+          .select({ count: count() })
+          .from(authSessions)
+          .where(gte(authSessions.createdAt, startOfToday)),
+      ]);
+
+      const heartbeats = await presenceService.getAllHeartbeats(allUsers.map((u) => u.id));
+
+      const focusByUser = new Map();
+      for (const row of activeFocusRows) {
+        if (!focusByUser.has(row.userId)) {
+          focusByUser.set(row.userId, row);
+        }
+      }
+
+      const authByUser = new Map();
+      for (const row of activeAuthRows) {
+        const list = authByUser.get(row.userId) || [];
+        list.push(row);
+        authByUser.set(row.userId, list);
+      }
+
+      const summary = {
+        working: 0,
+        online: 0,
+        idle: 0,
+        offline: 0,
+        activeDevices: activeAuthRows.length,
+        signInsToday: Number(signInsTodayRows[0]?.count || 0),
+      };
+
+      const STATUS_ORDER = { working: 0, online: 1, idle: 2, offline: 3 };
+
+      const enrichedUsers = allUsers
+        .map((u) => {
+          const hb = heartbeats.get(u.id) || null;
+          const activeFocus = focusByUser.get(u.id) || null;
+          const userAuths = authByUser.get(u.id) || [];
+          const latestAuth = userAuths[0] || null;
+
+          const presenceStatus = computePresenceStatus({
+            heartbeat: hb,
+            hasActiveFocusSession: Boolean(activeFocus),
+            lastAuthActiveAt: latestAuth?.lastActiveAt || null,
+            nowMs,
+          });
+
+          summary[presenceStatus] += 1;
+
+          const lastSeenCandidates = [
+            hb?.lastHeartbeatAt ? new Date(hb.lastHeartbeatAt).getTime() : 0,
+            latestAuth?.lastActiveAt ? new Date(latestAuth.lastActiveAt).getTime() : 0,
+            u.lastLogin ? new Date(u.lastLogin).getTime() : 0,
+          ].filter((ts) => Number.isFinite(ts) && ts > 0);
+          const lastSeenAt =
+            lastSeenCandidates.length > 0
+              ? new Date(Math.max(...lastSeenCandidates)).toISOString()
+              : null;
+
+          return {
+            ...u,
+            presenceStatus,
+            currentRoute: hb?.route || (activeFocus ? "/focus-page" : ""),
+            routeLabel: hb?.routeLabel || (activeFocus ? "Focus" : ""),
+            activeTaskTitle: activeFocus?.title || hb?.activeTaskTitle || "",
+            hasActiveFocusSession: Boolean(activeFocus),
+            activeFocusStartedAt: activeFocus?.startedAt || null,
+            clientType: hb?.clientType || latestAuth?.clientType || null,
+            deviceLabel: hb?.deviceLabel || latestAuth?.deviceLabel || "",
+            activeDeviceCount: userAuths.length,
+            lastSeenAt,
+          };
+        })
+        .sort((a, b) => {
+          const rankDiff = (STATUS_ORDER[a.presenceStatus] ?? 3) - (STATUS_ORDER[b.presenceStatus] ?? 3);
+          if (rankDiff !== 0) return rankDiff;
+          const aTs = a.lastSeenAt ? new Date(a.lastSeenAt).getTime() : 0;
+          const bTs = b.lastSeenAt ? new Date(b.lastSeenAt).getTime() : 0;
+          return bTs - aTs;
+        });
+
+      const totalHistory = Number(historyCountRows[0]?.count || 0);
+      const signInHistory = historyRows.map(
+        ({ session, userFullName, username, userEmail, accountType }) => {
+          let sessionState = "active";
+          if (session.revokedAt) {
+            sessionState =
+              session.revokeReason === "logout" || session.revokeReason === "logout_all"
+                ? "signed_out"
+                : session.revokeReason === "expired"
+                ? "expired"
+                : "revoked";
+          } else if (session.expiresAt && new Date(session.expiresAt).getTime() <= nowMs) {
+            sessionState = "expired";
+          }
+
+          return {
+            id: session.id,
+            userId: session.userId,
+            userName: userFullName || username || "Unknown User",
+            username: username || "",
+            userEmail: userEmail || "",
+            accountType: accountType || "user",
+            clientType: session.clientType,
+            deviceLabel: session.deviceLabel,
+            rememberMe: Boolean(session.rememberMe),
+            createdAt: session.createdAt,
+            lastActiveAt: session.lastActiveAt,
+            expiresAt: session.expiresAt,
+            revokedAt: session.revokedAt || null,
+            revokeReason: session.revokeReason || null,
+            state: sessionState,
+          };
+        }
+      );
+
+      res.status(200).json({
+        success: true,
+        presenceSummary: summary,
+        users: enrichedUsers,
+        signInHistory,
+        pagination: {
+          page,
+          limit,
+          total: totalHistory,
+          totalPages: Math.max(1, Math.ceil(totalHistory / limit)),
+          hasNextPage: skip + limit < totalHistory,
+          hasPrevPage: page > 1,
+        },
+        generatedAt: now.toISOString(),
+      });
+    } catch (error) {
+      sendSafeError(res, error, {
+        context: "AdminController.getActivity",
+        fallbackMessage: "Failed to fetch user activity.",
+      });
+    }
+  }
+
+  static async revokeAuthSession(req, res) {
+    try {
+      const cleanSessionId = normalizeSessionUuid(req.params?.sessionId);
+      if (!cleanSessionId) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid session ID format.",
+        });
+      }
+
+      const existing = await authSessionRepository.findById(cleanSessionId);
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: "Auth session not found.",
+        });
+      }
+
+      if (existing.revokedAt) {
+        return res.status(200).json({
+          success: true,
+          message: "Session was already revoked.",
+          sessionId: cleanSessionId,
+        });
+      }
+
+      await sessionStore.revokeBySessionId(cleanSessionId, existing.userId).catch((err) => {
+        console.error("[AdminController] Non-fatal Redis revoke error:", err?.message);
+      });
+      await authSessionRepository.markRevoked(
+        cleanSessionId,
+        existing.userId,
+        "admin_revoked",
+        new Date()
+      );
+
+      // Clear live presence if the user has no remaining active sessions
+      const remaining = await authSessionRepository.listByUser(existing.userId, {
+        page: 1,
+        limit: 1,
+        includeRevoked: false,
+      });
+      if (!remaining?.sessions || remaining.sessions.length === 0) {
+        await presenceService.markOffline(existing.userId).catch(() => null);
+      }
+
+      res.status(200).json({
+        success: true,
+        message: "Device session revoked.",
+        sessionId: cleanSessionId,
+      });
+    } catch (error) {
+      sendSafeError(res, error, {
+        context: "AdminController.revokeAuthSession",
+        fallbackMessage: "Failed to revoke auth session.",
       });
     }
   }

@@ -85,7 +85,7 @@ export default function TimelineHeader({
                   headerInfo.relative === "Today"
                     ? "bg-primary/10 text-primary border-primary/20"
                     : headerInfo.relative === "Tomorrow"
-                    ? "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20"
+                    ? "bg-info/10 text-info border-info/20"
                     : "bg-muted text-muted-foreground"
                 }`}
               >
@@ -100,7 +100,7 @@ export default function TimelineHeader({
       {/* Stats and Capacity Indicator */}
       <div className="flex flex-wrap items-center gap-2.5">
         {isSaving && (
-          <span className="text-[11px] text-muted-foreground animate-pulse font-medium">
+          <span className="text-[11px] text-muted-foreground motion-safe:animate-pulse font-medium">
             Saving changes...
           </span>
         )}
@@ -111,9 +111,9 @@ export default function TimelineHeader({
             data-testid="planner-capacity-indicator"
             className={`flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-xl border transition-colors ${
               capacityAlert.status === "overloaded"
-                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25"
+                ? "bg-warning/10 text-warning border-warning/25"
                 : capacityAlert.status === "realistic"
-                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25"
+                ? "bg-success/10 text-success border-success/25"
                 : "bg-secondary/40 text-muted-foreground border-border/40"
             }`}
             title={
@@ -126,13 +126,13 @@ export default function TimelineHeader({
           >
             {capacityAlert.status === "overloaded" && (
               <>
-                <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <AlertCircle className="w-3.5 h-3.5 text-warning shrink-0" />
                 <span>Heavier than usual</span>
               </>
             )}
             {capacityAlert.status === "realistic" && (
               <>
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
                 <span>Plan looks realistic</span>
               </>
             )}

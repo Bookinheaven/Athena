@@ -1,19 +1,29 @@
-# Focus Productivity Platform
+<div align="center">
 
-![React](https://img.shields.io/badge/React-19-blue?logo=react)
-![Vite](https://img.shields.io/badge/Vite-7-yellow?logo=vite)
-![Electron](https://img.shields.io/badge/Electron-43-9cf?logo=electron)
-![Tailwind](https://img.shields.io/badge/TailwindCSS-v4-38bdf8?logo=tailwindcss)
-![shadcn/ui](https://img.shields.io/badge/shadcn%2Fui-Components-black?logo=shadcnui)
-![Node.js](https://img.shields.io/badge/Node.js-Express%205-green?logo=node.js)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%7C%20Drizzle%20ORM-336791?logo=postgresql)
-![Redis](https://img.shields.io/badge/Redis-Sessions%20%26%20Rate%20Limit-dc382d?logo=redis)
-![Auth](https://img.shields.io/badge/Auth-Opaque%20Sessions%20%2B%20CSRF-orange)
-![License](https://img.shields.io/badge/License-MIT-lightgrey)
+# Athena
 
-The platform is an advanced **focus, planning, and behavioral productivity platform** designed to understand how people actually work — moving beyond basic timers to track real execution, schedule alignment, and sustainable cognitive habits.
+**A calm, behavioral focus, planning, and deep-work platform for Web and Desktop.**
 
-Available both as a **Native Desktop Application** (built with Electron) and a **Modern Web Application**, it bridges daily planning with real-time execution, recurring routines, historical telemetry, and adaptive intelligence.
+[![React](https://img.shields.io/badge/React-19-18181b?style=flat-square&logo=react&logoColor=61DAFB&labelColor=09090b)](https://react.dev)
+[![Vite](https://img.shields.io/badge/Vite-7-18181b?style=flat-square&logo=vite&logoColor=BD34FE&labelColor=09090b)](https://vite.dev)
+[![Electron](https://img.shields.io/badge/Electron-43-18181b?style=flat-square&logo=electron&logoColor=9FEAF9&labelColor=09090b)](https://www.electronjs.org)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-v4-18181b?style=flat-square&logo=tailwindcss&logoColor=38BDF8&labelColor=09090b)](https://tailwindcss.com)
+[![Node.js](https://img.shields.io/badge/Node.js-Express%205.1-18181b?style=flat-square&logo=nodedotjs&logoColor=5FA04E&labelColor=09090b)](https://expressjs.com)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-18181b?style=flat-square&logo=postgresql&logoColor=4169E1&labelColor=09090b)](https://www.postgresql.org)
+[![Drizzle ORM](https://img.shields.io/badge/Drizzle-ORM-18181b?style=flat-square&logo=drizzle&logoColor=C5F74F&labelColor=09090b)](https://orm.drizzle.team)
+[![Redis](https://img.shields.io/badge/Redis-7%20%7C%20Upstash-18181b?style=flat-square&logo=redis&logoColor=FF4438&labelColor=09090b)](https://redis.io)
+[![Security](https://img.shields.io/badge/Auth-Opaque%20Sessions%20%2B%20CSRF-18181b?style=flat-square&logo=owasp&logoColor=F59E0B&labelColor=09090b)](#security--data-ownership)
+[![License](https://img.shields.io/badge/License-MIT-18181b?style=flat-square&logo=opensourceinitiative&logoColor=22C55E&labelColor=09090b)](#license)
+
+[Features](#key-features) • [Screenshots](#screenshots) • [Architecture](#architecture) • [Getting Started](#getting-started) • [Testing](#testing) • [Documentation](#documentation)
+
+</div>
+
+---
+
+Athena connects daily planning, time-blocking, recurring routines, drift-corrected focus sessions, and honest historical review in one unified workspace. Instead of gamified streaks or intrusive chatbots, it relies on **deterministic, explainable intelligence** grounded in persisted execution telemetry.
+
+Available as a **native Electron desktop app** and a **modern React web app**, backed by **Express 5**, **PostgreSQL 17**, and **Redis 7**.
 
 ---
 
@@ -27,16 +37,16 @@ Available both as a **Native Desktop Application** (built with Electron) and a *
 | :---: | :---: |
 | ![Daily Planner](Documentation/images/planner.png) | ![Session History](Documentation/images/history.png) |
 
-| **Workspace Theme Engine** | **Profile & Habit Streaks** |
+| **Workspace Theme Engine (14 Themes)** | **Profile & Account Security** |
 | :---: | :---: |
-| ![Themes](Documentation/images/themes.png) | ![Profile & Streaks](Documentation/images/profile.png) |
+| ![Themes](Documentation/images/themes.png) | ![Profile & Security](Documentation/images/profile.png) |
 
-| **Settings & Preferences** | **Planner Multi-View Triage** |
+| **Settings & Focus Preferences** | **Tasks Inspector & Hierarchy** |
 | :---: | :---: |
-| ![Settings](Documentation/images/settings.png) | ![Planner Timeline Detail](Documentation/images/planner-1.png) |
+| ![Settings](Documentation/images/settings.png) | ![Tasks Inspector](Documentation/images/planner-1.png) |
 
 <details>
-<summary> <b>View More Planner Workflows (Timeline, Backlog & Schedule Blocks)</b></summary>
+<summary><b>View more Planner & Timeline screenshots</b></summary>
 
 | **Backlog Inbox & Task Allocation** | **Schedule Block Configuration** |
 | :---: | :---: |
@@ -52,167 +62,263 @@ Available both as a **Native Desktop Application** (built with Electron) and a *
 
 ## Key Features
 
-### 1. Recurring Routines V1 & Step-Level Execution
-* **Structured Multi-Step Routines:** Define recurring routines (e.g., Morning Kickoff, Deep Work Prep, Evening Wind Down) composed of ordered, timed steps.
-* **Flexible Recurrence Scheduling:** Schedule routines daily, on weekdays, or on specific days of the week with strict start-date boundaries.
-* **Direct Step-Level Focus Launch:** Launch a dedicated Focus session directly from any individual routine step on the Today dashboard with full context tracking (`routineOccurrenceId` & `routineStepOccurrenceId`).
-* **Planner Timeline Integration:** Schedule routine occurrences directly into the Planner timeline alongside tasks with collision avoidance, duration adjustments, and drag-and-drop support.
-* **Routine-Aware Session Review:** Post-session review automatically updates step progress atomically (`pending` → `in_progress` → `completed`), handles skips/unskips, and evaluates overall routine completion.
-* **Unified Commitment Tracking:** Daily streaks and evaluation models cleanly combine task commitments and routine commitments with denominator safety on skipped routines.
+### Today Dashboard
+- **Day at a Glance & Next Action:** Prioritizes the next incomplete task with inline **Start Focus** and **Mark Done** actions, active-first grouping with collapsible completed items, and hierarchy-aware completion confirmations.
+- **Daily Closeout:** End-of-day rollover modal to carry over, defer, complete, or cancel remaining commitments.
+- **Compact Adaptive Target Callout:** Inline daily focus target recommendation (`±5m`) with quick presets, custom steppers, and server-persisted accept/dismiss telemetry.
 
-### 2. Focus Workspaces & Execution Engine
-* **Pure Drift-Free Clock (`WallClockTimer`):** Hardware-accurate wall clock timing that eliminates background tab throttling and frame loss.
-* **Three Workspace Modes:**
-  * **Standard Workspace:** Full ambient control, segment indicators, and task context.
-  * **Zen Workspace:** Zero-distraction minimalist mode focusing purely on the work in front of you.
-  * **Custom Workspace:** Configurable layout tailored to personal preferences.
-* **Ambient Soundscapes:** Integrated audio environments (Rain, White Noise, Cafe, Forest) to maintain flow state.
-* **Distraction Logging & Pause Accounting:** Log interruptions on the fly with categorized reasons to build awareness of focus leaks.
-* **Session Continuity & Recovery:** Seamlessly recover active sessions across browser tabs, reloads, or different devices.
-* **Empathetic Session Review:** Post-session reflections capturing mood ratings, focus depth, and qualitative notes.
+### Planner, Tasks, Goals & Timeline
+- **Six URL-Synced Tabs:** `Today`, `Timeline`, `Tasks`, `Routines`, `Goals`, and `Notes` with per-tab scroll preservation and confirmation guards before permanent deletions.
+- **Single-Level Task Hierarchy:** Database-enforced parent/subtask hierarchy (`trg_tasks_single_level_hierarchy`) with estimate rollups, idempotent subtask breakdown (`Idempotency-Key`), and goal progress synchronization.
+- **Contextual Timeline Scheduling:** Click any empty slot to assign an existing task, create a new task, or place a schedule block with collision clamping and pointer-event resizing (single-commit persistence on release).
+- **Capacity & Friction Advisories:** Warns when scheduled work exceeds 130% of the 14-day rolling median focus capacity ($C_{14}$) and flags unfinished tasks with repeated deferrals (`≥ 3` reschedules, `< 10m` focus).
 
-### 3. Interactive Planner & Timeline
-* **Time-Blocked Scheduling:** Drag-and-drop schedule blocks onto a visual day timeline with collision detection and duration snapping.
-* **Task & Schedule Binding:** Schedule blocks maintain immutable snapshots of linked tasks or routines (`snapshotTaskTitle`, priority, and planned duration).
-* **Backlog Triage & Prioritization:** Easily categorize incoming work into Priority tiers (P1 to P4), estimate durations, and allocate to specific calendar dates.
-* **Strategic Goals:** Group related tasks into high-level Goal containers with target milestones and progress tracking.
+### Recurring Routines
+- **Multi-Step Routines:** Daily or selected-weekday routines with ordered, timed steps and strict start-date boundaries.
+- **Step-Level Focus Integration:** Launch Focus sessions directly from a routine step; post-session review updates step and occurrence completion atomically and unifies routine/task streak tracking.
 
-### 4. History V2 & Journal Records
-* **Deterministic Calendar Grid:** Monday-first calendar operating on canonical product dates (`YYYY-MM-DD`) without browser timezone boundary shifts.
-* **Day State Evaluation:** Automatically classifies days into **All done** (green), **Partial** (amber), **Missed** (rose), or **Neutral** (rest days) based on planned vs. executed work.
-* **Interactive Day Tooltips & Ambient Tints:** Visual status indicators with hover tooltips detailing completed tasks, routines, and focus minutes.
-* **Monthly Overview KPI Banner:** Live aggregate statistics tracking total focus time, tasks completed, sessions executed, and active days.
-* **Human-Centric Session Breakdown:** Clean, readable format displaying actual vs. planned duration, interval counts, pause records, and qualitative reflection notes without developer jargon or raw timestamps.
-* **Zero-Jitter In-Memory Caching:** Built-in client-side request deduplication and debounce mechanisms that prevent 429/4xx retry storms during fast date navigation.
-* **Compact Pagination:** Clean 5-item pagination without awkward inner scrollbars.
+### Focus Workspaces & Execution Engine
+- **Drift-Corrected Timing:** Authoritative wall-clock countdown synchronized on `visibilitychange`, `focus`, and `pageshow` without continuous `requestAnimationFrame` polling. Timer re-renders stay isolated from sibling panels.
+- **Three Workspace Modes (Fullscreen-Safe):**
+  - **Standard:** Balanced timer, task card, transport controls, and collapsible drawers.
+  - **Zen:** Distraction-free countdown centered on the active task.
+  - **Custom Builder:** Registry-driven multi-instance workspace (`Checklist` / `Notes` up to 4 instances; `Timer` / `Metrics` up to 2 instances sharing one timer channel; single-instance blocks for `Task`, `Controls`, `Progress`, `Distractions`, `Quotes`) with RAF-coalesced drag/resize snapping and normalized horizontal anchors across fullscreen and restored window widths.
+- **Account-Scoped Cloud Persistence:** Custom layouts persist to PostgreSQL (`user_workspace_layouts`) with Zod validation, optimistic revision concurrency (`409` conflict resolution dialog), local boot cache, and offline dirty recovery.
+- **4 Clock Themes & Per-Instance Config:** `Classic`, `Digital`, `Minimal`, and `Segmented` faces (showing `Done` on completion), a visual `ClockThemePicker`, live timer customization studio, and fullscreen-safe `WidgetConfigDialog`.
+- **Reliability & Cues:** Sequential `PersistenceQueue` with crash/reload recovery, autoplay-safe transition sounds (`/focus_ended.wav`, `/break_ended.wav`), permission-aware notifications, pause-reason reconciliation, and reflection review.
 
-### 5. Adaptive Intelligence & Capacity Engines
-* **Adaptive Daily Focus Target Engine:** Analyzes a rolling 7-day window (`TARGET_WINDOW_DAYS = 7`, requiring at least 5 active days) to suggest calibrated daily focus target adjustments (`+5m` or `-5m`, clamped to `[minTargetMinutes, maxTargetMinutes]`) while recording shadow candidate evaluations (`adaptive_shadow_recommendations`).
-* **Capacity & Overload Engine:** Computes a 14-day rolling median focus capacity ($C_{14}$) and warns when scheduled work exceeds 130% (`OVERLOAD_THRESHOLD = 1.30`) of typical capacity.
-* **Task Friction Detection:** Identifies unfinished tasks with repeated deferrals (`>= 3` reschedules and `< 10m` focus invested) via `GET /api/task/:id/friction`.
-* **Audit & Simulation Suite:** Built-in developer dataset generator and validation suite for historical telemetry consistency checks.
+### History V2
+- **Canonical `YYYY-MM-DD` Calendar:** Monday-first grid free of browser timezone shifts, with keyboard navigation and distinct future-day empty states.
+- **Resilient Partial-Error Handling:** Independent per-resource caches and retry actions for task occurrences, routine occurrences, session history, and monthly KPIs.
+- **Integrated Journal Breakdown:** Displays `Routine Outcomes` alongside `Planned Tasks` and expandable `Focus Sessions` with actual vs. planned durations, pause reasons, and reflection notes.
 
-### 6. Streaks & Habit Resilience
-* **Meaningful Streak Tracking:** Evaluates streaks against daily focus targets and behavior metrics rather than mere binary logins.
-* **Freeze Credit Protection:** Automatically uses freeze balances on designated rest days or off-days to preserve hard-earned momentum.
-* **Risk Detection:** Alerts users when streaks are at risk so they can take action before losing momentum.
+### Deterministic Adaptive Intelligence
+- **Adaptive Daily Target Engine (`targetEngine.js`):** 7-day rolling window (`≥ 5` active days) proposing bounded `±5m` adjustments within `[minTargetMinutes, maxTargetMinutes]` with cooldown backoff (`3d` / `7d`) and server-persisted opt-in/out.
+- **Counterfactual Shadow Telemetry (`shadowTargetEngine.js`):** Evaluates candidate policies silently in `adaptive_shadow_recommendations` without mutating user targets or UI.
+- **Capacity & Task Friction Engines (`capacityEngine.js`, `taskFrictionEngine.js`):** Rolling $C_{14}$ overload alerts and repeated-deferral diagnostics with persistent snooze/dismiss suppression (`behavioral_advisories`).
 
-### 7. 14 Curated Workspace Themes
-* **Standard Collection:**
-  * *System Default* (Adaptive split preview syncing with OS light/dark mode)
-  * *Light Mode* (Clean slate aesthetic)
-  * *Vercel Monochrome* (High-contrast stark developer dark mode)
-  * *Obsidian Dark* (Deep carbon background with vibrant violet accents)
-* **Pro Collection:**
-  * *Midnight Cyber* (Electric cyan & deep blue)
-  * *Cyberpunk Neon* (Futuristic synthwave magenta)
-  * *Nordic Frost* (Arctic slate with teal accents)
-  * *Emerald Forest* (Pine canopy with emerald glow)
-  * *Sunset Rose* (Warm maroon with rose gold)
-  * *Solarized Amber* (Warm charcoal with golden amber)
-  * *Dracula Velvet* (Vampire violet with lavender glow)
-  * *Monokai Matrix* (Forest charcoal with neon lime)
-  * *Galactic Amethyst* (Cosmic ultramarine with vivid purple)
-  * *Mocha Espresso* (Roasted dark brown with caramel highlights)
-* **Instant Switching:** Zero-FOUC (Flash of Unstyled Content) styling with real-time CSS variable injection and user-scoped account persistence.
-
-### 8. Rich Notes & Scratchpad
-* **Tiptap Rich-Text Editor:** Interactive editing with task checklists, blockquotes, code blocks, and embedded images.
-* **Contextual Linking:** Link notes directly to tasks, goals, or individual focus sessions.
-* **Focus Scratchpad:** Jot down thoughts during a focus session without breaking concentration.
-
-### 9. Desktop Native & Multi-Account Switcher
-* **Electron Desktop Application:** Native desktop performance, window controls, and OS tray support.
-* **Multi-Account Switching:** Instantly switch between personal, work, and student profiles without logging out.
-* **Global Command Palette:** Keyboard-driven navigation (⌘K / Ctrl+K) for rapid action execution.
+### Rich Notes, Themes, Admin & Desktop Shell
+- **TipTap Rich-Text Notes:** Formatting, checklists, code blocks, embedded images, task/goal linking (protected by composite ownership FKs), and autosave-safe deletions.
+- **14 Themes (13 CSS + System Default):** Pre-paint initialization (zero FOUC), `color-scheme` support, semantic tokens across auth screens and Electron titlebar, and `prefers-reduced-motion` support.
+- **Admin Console & Live Presence:** Full-width themed dashboard with user CRUD, device revocation, session outcome metrics, synthetic dev dataset generator, and Redis-backed live sign-in activity (`working`, `online`, `idle`, `offline`).
+- **Electron Desktop & Multi-Account Switching:** Unified `40px` draggable top bar with integrated window controls, smooth collapsible sidebar, global `⌘K` command palette, and instant multi-account switching with strict transient cache isolation.
 
 ---
 
-# Architecture & Tech Stack
+## Architecture
 
-The platform follows a strictly layered, decoupled architecture ensuring security, testability, and deterministic data flow.
+### System Architecture
 
-![Platform Architecture](Documentation/images/architecture.png)
+```mermaid
+flowchart TB
+    subgraph Clients["Clients"]
+        Web["React 19 Web App\n(Vite 7 · Tailwind v4 · Zustand)"]
+        Desktop["Electron 43 Desktop\n(Sandboxed Renderer · IPC Auth Broker)"]
+    end
 
-### Frontend
-* **Core:** React 19, Vite 7
-* **Desktop Shell:** Electron 43 with Electron Builder
-* **UI Components:** shadcn/ui, `@base-ui/react`
-* **Styling & Animation:** Tailwind CSS v4, Framer Motion, Lucide Icons
-* **State Management:** Zustand, React Context API
-* **Rich Editing:** Tiptap Editor
+    subgraph API["Express 5 API (Node.js ESM)"]
+        MW["Middleware Layer\nCORS · Helmet-style Headers · Rate Limiters\nOpaque Session Auth · CSRF · x-account-id Guard"]
+        Ctrl["Controllers\n(Validation · Safe Error Mapping)"]
+        Svc["Domain Services\n(Task · Goal · Routine · Schedule\nSession · Streak · Notes · Workspace · Presence)"]
+        Det["Deterministic Engines\n(targetEngine · shadowTargetEngine\ncapacityEngine · taskFrictionEngine\nadvisorySuppression · generateInsights)"]
+        Repo["Drizzle Repositories\n(Strict user_id Scoping · Row Locking)"]
+    end
 
-### Backend
-* **Runtime:** Node.js (ES modules), Express 5.1 (`Controller → Service → Repository` layers)
-* **Database & ORM:** PostgreSQL 17, Drizzle ORM (`drizzle-orm`, `drizzle-kit`)
-* **Cache, Sessions & Rate Limiting:** Redis 7 (`node-redis` in local dev, `@upstash/redis` + `@upstash/ratelimit` in serverless production)
-* **Authentication & Security:** Opaque Redis-backed sessions with HMAC-SHA256 verification (`HttpOnly` web cookies + desktop Bearer tokens), PostgreSQL `auth_sessions` registry, double-submit CSRF protection, Bcrypt password hashing
-* **Communications:** Brevo Email API (`@getbrevo/brevo`)
-* **Validation:** Zod, Express Validator
+    subgraph Data["Managed Data & Services"]
+        PG[("PostgreSQL 17\n23 Tables · Migrations 0000–0011\nComposite Ownership FKs")]
+        Redis[("Redis 7 / Upstash\nOpaque Sessions · OTPs\nLua Rate Limits · Live Presence")]
+        Brevo["Brevo Email API\n(Verification & Reset OTPs)"]
+    end
+
+    Web -->|"HTTPS + HttpOnly Cookie + X-CSRF-Token"| MW
+    Desktop -->|"IPC Broker → Authorization: Bearer"| MW
+    MW --> Ctrl --> Svc
+    Svc --> Det
+    Svc --> Repo
+    Repo --> PG
+    MW --> Redis
+    Svc --> Redis
+    Svc --> Brevo
+```
+
+### Daily Execution & Adaptive Loop
+
+```mermaid
+flowchart LR
+    Plan["Plan\n(Tasks · Goals · Routines)"] --> Sched["Schedule\n(Timeline Blocks · C₁₄ Capacity Check)"]
+    Sched --> Focus["Focus Runtime\n(WallClockTimer · PersistenceQueue)"]
+    Focus --> Review["Session Review\n(Outcomes · Mood · Focus · Distractions)"]
+    Review --> Stats["Streaks & Daily Stats\n(Incremental Replay · Freeze Balance)"]
+    Stats --> Adapt["Deterministic Adaptation\n(±5m Target · Friction · Overload Alerts)"]
+    Adapt -.->|"User-Confirmed Only"| Plan
+```
+
+### Authentication & Multi-Account Flow
+
+```mermaid
+sequenceDiagram
+    participant C as Client (Web / Electron)
+    participant A as Express Auth Middleware
+    participant R as Redis (Session Store)
+    participant P as PostgreSQL (auth_sessions)
+
+    C->>A: Request (Cookie __Host-app_sid or Bearer token + x-account-id)
+    A->>R: Lookup HMAC-SHA256(token)
+    R-->>A: Session record { userId, authVersion, clientType }
+    A->>A: Verify user.isActive, authVersion match, x-account-id match
+    alt Unsafe Web Request (POST/PUT/PATCH/DELETE)
+        A->>A: Verify Sec-Fetch-Site, Origin allowlist & constant-time X-CSRF-Token
+    end
+    A-->>C: Authorized (req.user, req.timezone) or 401 / 403 / 409
+    Note over R,P: PostgreSQL tracks active device metadata for revocation & audit
+```
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend** | React 19, Vite 7, Tailwind CSS v4, `@base-ui/react`, shadcn/ui, Framer Motion, Lucide Icons, Zustand, React Router 7, TipTap 3 |
+| **Desktop** | Electron 43, Electron Builder, sandboxed IPC auth broker (`contextIsolation: true`) |
+| **Backend** | Node.js (ESM), Express 5.1, `zod` v4, `express-validator`, `bcryptjs`, `@getbrevo/brevo` |
+| **Database** | PostgreSQL 17, Drizzle ORM (`0.45.3`), Drizzle Kit migrations (`0000`–`0011`, 23 tables) |
+| **Cache & Limits** | Redis 7 (`node-redis` locally), `@upstash/redis` + `@upstash/ratelimit` in production |
+| **Testing** | Node.js native test runner (`node --test`, real scratch PostgreSQL + Redis), Vitest (`vitest run`) |
+
+---
+
+## Project Structure
+
+```text
+Athena/
+├── backend/
+│   ├── config/              # Env validation, session policy, workspace contract
+│   ├── controllers/         # HTTP handlers & safe error mapping
+│   ├── db/
+│   │   ├── migrations/      # Sequential Drizzle SQL migrations (0000–0011)
+│   │   └── schema/          # 23 PostgreSQL table definitions
+│   ├── infrastructure/
+│   │   ├── redis/           # Redis/Upstash clients, session store, OTP store, rate limiters
+│   │   └── security/        # HMAC session crypto & credential redaction
+│   ├── middlewares/         # appSessionAuth, CSRF, admin guard, validation
+│   ├── repositories/        # User-scoped Drizzle repositories
+│   ├── routes/              # Express 5 route modules (/api/*)
+│   ├── services/            # Business logic & transactional workflows
+│   ├── tests/               # 29 backend unit & PostgreSQL/Redis integration suites
+│   └── utils/               # Adaptive, capacity, friction, hygiene & insight engines
+├── frontend/
+│   ├── electron/            # Main process, preload bridge, IPC auth broker
+│   ├── public/              # App icon & transition audio cues (focus_ended.wav, break_ended.wav)
+│   ├── services/            # RequestService & domain API clients
+│   └── src/
+│       ├── components/      # Shell, CommandPalette, Topbar, Sidebar, shadcn/ui primitives
+│       ├── contexts/        # Auth, MultiAccount, Theme contexts
+│       ├── features/        # today, planner, focus, history, settings, profile, admin, insights
+│       ├── pages/           # Lazy-loaded route pages
+│       ├── stores/          # Zustand stores (uiStore, plannerStore)
+│       └── styles/themes/   # 13 CSS theme definitions + System Default
+├── docs/architecture/       # Deployment & session authentication specifications
+├── Documentation/           # Product, architecture, feature, security, testing & AI audit vault
+└── docker-compose.yml       # Local PostgreSQL 17 (port 5433) + Redis 7 (port 6379)
+```
+
+---
+
+## Security & Data Ownership
+
+- **Opaque Sessions (Zero JWTs):** 256-bit random tokens hashed with HMAC-SHA256 before Redis storage; `HttpOnly`, `SameSite=Lax` host-only cookies on web and `Authorization: Bearer` on Electron (browser-origin headers rejected on `/api/auth/desktop`).
+- **CSRF & Account Isolation:** Constant-time double-submit `X-CSRF-Token`, `Sec-Fetch-Site` + `ALLOWED_ORIGINS` verification, and `x-account-id` mismatch detection (`409 ACCOUNT_CONTEXT_MISMATCH`).
+- **Database-Enforced Ownership:** Composite `(id, user_id)` foreign keys prevent cross-user links across task hierarchies (`fk_tasks_parent_owner`), breakdown idempotency (`fk_task_breakdown_parent_owner`), behavioral advisories (`fk_behavioral_adv_task_owner`), and notes (`fk_notes_goal_owner`, `fk_notes_task_owner` using column-level `ON DELETE SET NULL`).
+- **Strict Repository Contracts:** Explicit `(userId, entityId)` scoping across task occurrences, routine occurrences, notes, and session schedule blocks prevents IDOR and status probing.
+- **Distributed Rate Limiting:** Fail-closed Redis sliding-window limiters on auth, session-heavy, insights, and admin routes.
 
 ---
 
 ## Getting Started
 
 ### Prerequisites
-* **Node.js:** v20+ recommended
-* **Docker & Docker Compose** (recommended for local PostgreSQL 17 + Redis 7), or standalone PostgreSQL 15+ and Redis 7 instances
+- **Node.js** `20+`
+- **Docker & Docker Compose** (recommended for local PostgreSQL 17 + Redis 7), or standalone PostgreSQL 15+ and Redis 7
 
-### 1. Clone Repository & Start Infrastructure
+### 1. Clone & Start Infrastructure
 ```bash
 git clone https://github.com/Bookinheaven/Athena.git
 cd Athena
 docker compose up -d
 ```
 
-### 2. Backend Setup
+### 2. Configure & Start Backend
 ```bash
 cd backend
 npm install
 cp .env.example .env
 ```
 
-Update `backend/.env` as needed (defaults align with `docker-compose.yml` on PostgreSQL port `5433` and Redis port `6379`):
+Key environment variables in `backend/.env` (defaults match `docker-compose.yml`):
 ```env
 PORT=5000
 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/app_dev
 REDIS_URL=redis://127.0.0.1:6379
+CLIENT_URL=http://localhost:5173
 OTP_HMAC_SECRET=<32-byte-base64url-secret>
 SESSION_HMAC_SECRET=<distinct-32-byte-base64url-secret>
-CLIENT_URL=http://localhost:5173
-BREVO_API_KEY=your_brevo_key_here
+BREVO_API_KEY=<your-brevo-key>
 BREVO_SENDER_EMAIL=noreply@yourdomain.com
 ```
-*(In `development`, omitted HMAC secrets fall back to ephemeral process secrets; distinct 43-char `base64url` secrets are strictly required in `production`.)*
+> In `development`, omitted HMAC secrets fall back to ephemeral per-process values. Distinct 43-character `base64url` secrets are required in `production`.
 
-Apply database migrations:
+Run migrations and start the API:
 ```bash
 npm run db:migrate
-```
-
-Start the backend server:
-```bash
 npm run dev
 ```
 
-### 3. Frontend Setup
-In a new terminal:
+### 3. Start Frontend (Web or Electron Desktop)
+In a second terminal:
 ```bash
 cd frontend
 npm install
+npm run dev          # Web app → http://localhost:5173
 ```
-
-Start the web application:
-```bash
-npm run dev
-```
-
-Or start the desktop Electron application:
+Or launch the native Electron desktop shell:
 ```bash
 npm run dev:desktop
 ```
 
 ---
 
-## 📄 License
+## Testing
+
+```bash
+# Backend: schema check + unit & real PostgreSQL/Redis integration tests (29 suites)
+cd backend
+npm run db:check
+npm test
+
+# Frontend: Vitest suite (55 test files) + production Vite build
+cd frontend
+npm test -- --run
+npm run build
+```
+
+See [Testing Documentation](Documentation/05%20-%20Engineering/Testing.md) for a full breakdown of suites.
+
+---
+
+## Documentation
+
+- [Documentation Index (MOC)](Documentation/00%20-%20Platform%20MOC.md)
+- [Frontend Architecture](Documentation/02%20-%20Architecture/Frontend%20Architecture.md) & [Backend Architecture](Documentation/02%20-%20Architecture/Backend%20Architecture.md)
+- [Data Model](Documentation/02%20-%20Architecture/Data%20Model.md) & [API Architecture](Documentation/02%20-%20Architecture/API%20Architecture.md)
+- [Security](Documentation/05%20-%20Engineering/Security.md) & [Session Authentication Design](docs/architecture/session-authentication-design.md)
+- [Deployment Configuration](docs/architecture/deployment-configuration.md)
+- [Adaptive Intelligence Architecture](Documentation/02%20-%20Architecture/Adaptive%20Intelligence%20Architecture.md)
+- [AI Product & Architecture Audit](Documentation/AI/AI_PRODUCT_AND_ARCHITECTURE_AUDIT.md)
+- [Roadmap](Documentation/06%20-%20Roadmap/Roadmap.md) & [Testing](Documentation/05%20-%20Engineering/Testing.md)
+
+---
+
+## License
+
 This project is licensed under the **MIT License**.

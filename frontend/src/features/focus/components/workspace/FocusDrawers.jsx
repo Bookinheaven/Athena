@@ -47,8 +47,6 @@ export const FocusDrawers = ({
   portalContainer,
   // Todos & Progress
   todos,
-  newTodo,
-  setNewTodo,
   onAddTodo,
   onUpdateTodoStatus,
   onDeleteTodo,
@@ -131,8 +129,6 @@ export const FocusDrawers = ({
               <div className="flex-1 min-h-0 flex flex-col">
                 <TodoList
                   todos={todos}
-                  newTodo={newTodo}
-                  setNewTodo={setNewTodo}
                   onAddTodo={onAddTodo}
                   onUpdateStatus={onUpdateTodoStatus}
                   onDeleteTodo={onDeleteTodo}
@@ -295,6 +291,9 @@ export const FocusDrawers = ({
                 initialValues={settingsProps.settings}
                 onSave={settingsProps.onSave}
                 onReset={settingsProps.onReset}
+                clockAppearance={settingsProps.clockAppearance}
+                onUpdateClockAppearance={settingsProps.onUpdateClockAppearance}
+                onResetClockAppearance={settingsProps.onResetClockAppearance}
                 show={true}
                 hideHeader={true}
                 onClose={() => closeDrawer("settings")}

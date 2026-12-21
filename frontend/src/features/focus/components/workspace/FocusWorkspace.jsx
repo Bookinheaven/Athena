@@ -9,6 +9,17 @@ import { FocusDrawers } from "./FocusDrawers.jsx";
 import { SessionReview } from "../review/SessionReview.jsx";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { createSegments } from "../../runtime/segmentUtils.js";
+import { useClockAppearance } from "../../hooks/useClockAppearance.js";
+import toast from "react-hot-toast";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 
 export function resolveFocusWorkspaceShortcutAction(
   e,
@@ -24,6 +35,7 @@ export function resolveFocusWorkspaceShortcutAction(
     Boolean(target?.closest?.(".ProseMirror"));
 
   if (isTyping) return null;
+  if (target?.closest?.("[role='dialog'], [role='alertdialog']")) return null;
 
   const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
 
@@ -71,9 +83,15 @@ export const FocusWorkspace = ({
   onDistractionToggle,
   onFinalSaveAndStartNew,
   isSubmittingReview = false,
+  reviewError = null,
   navContext,
 }) => {
   const containerRef = useRef(null);
+  const {
+    clockAppearance,
+    updateClockAppearance,
+    resetClockAppearance,
+  } = useClockAppearance(userId);
 
   // Duration selection in IDLE state before start
   const hasExplicitDuration = Boolean(
@@ -107,6 +125,31 @@ export const FocusWorkspace = ({
       setSelectedDurationState(settings.focusDuration);
     }
   }, [runtime.isIdle, hasExplicitDuration, hasCustomDurationSelected, settings?.focusDuration]);
+
+  // Notify global PresenceReporter when a focus session is actively running
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.dispatchEvent !== "function" ||
+      typeof CustomEvent !== "function"
+    ) {
+      return undefined;
+    }
+    const isWorking = Boolean(runtime?.isRunning);
+    const title = isWorking ? (runtime?.state?.sessionTitle || "Focus Session") : "";
+    window.dispatchEvent(
+      new CustomEvent("athena:focus-presence", {
+        detail: { active: isWorking, title },
+      })
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent("athena:focus-presence", {
+          detail: { active: false, title: "" },
+        })
+      );
+    };
+  }, [runtime?.isRunning, runtime?.state?.sessionTitle]);
 
   const effectiveNavContext = useMemo(() => {
     const rs = runtime?.state;
@@ -172,6 +215,24 @@ export const FocusWorkspace = ({
   const lastNonZenModeRef = useRef(
     workspaceMode === "zen" ? "standard" : workspaceMode
   );
+  const mountedModeKeyRef = useRef(modeKey);
+
+  // Sync workspaceMode cleanly on account switch without leaking previous user's mode
+  useEffect(() => {
+    if (mountedModeKeyRef.current === modeKey) return;
+    mountedModeKeyRef.current = modeKey;
+    let next = "standard";
+    try {
+      const saved = localStorage.getItem(modeKey);
+      if (saved === "standard" || saved === "zen" || saved === "custom") {
+        next = saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    lastNonZenModeRef.current = next === "zen" ? "standard" : next;
+    setWorkspaceModeState(next);
+  }, [modeKey]);
 
   const setWorkspaceMode = useCallback(
     (newMode) => {
@@ -192,21 +253,46 @@ export const FocusWorkspace = ({
     );
   }, [workspaceMode, setWorkspaceMode]);
 
-  // Fullscreen support
+  // Fullscreen support with safe rejection/error handling and browser state sync
   const [isDeepFocus, setIsDeepFocus] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState(null);
 
-  const toggleDeepFocus = useCallback(() => {
-    if (!document.fullscreenElement) {
-      containerRef.current?.requestFullscreen().catch(console.error);
-    } else {
-      document.exitFullscreen().catch(console.error);
+  const toggleDeepFocus = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        const el = containerRef.current;
+        if (!el || typeof el.requestFullscreen !== "function") {
+          toast.error("Fullscreen mode is not supported in this browser.");
+          return;
+        }
+        await el.requestFullscreen();
+      } else if (typeof document.exitFullscreen === "function") {
+        await document.exitFullscreen();
+      }
+    } catch (err) {
+      console.error("Fullscreen transition failed:", err);
+      setIsDeepFocus(Boolean(document.fullscreenElement));
+      toast.error("Fullscreen mode was blocked or unavailable.");
     }
   }, []);
 
   useEffect(() => {
-    const onFSChange = () => setIsDeepFocus(!!document.fullscreenElement);
+    const onFSChange = () => {
+      const fsEl = document.fullscreenElement;
+      setIsDeepFocus(
+        Boolean(fsEl && (!containerRef.current || fsEl === containerRef.current))
+      );
+    };
+    const onFSError = () => {
+      setIsDeepFocus(Boolean(document.fullscreenElement));
+      toast.error("Fullscreen mode could not be enabled.");
+    };
     document.addEventListener("fullscreenchange", onFSChange);
-    return () => document.removeEventListener("fullscreenchange", onFSChange);
+    document.addEventListener("fullscreenerror", onFSError);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFSChange);
+      document.removeEventListener("fullscreenerror", onFSError);
+    };
   }, []);
 
   // Quotes banner toggle
@@ -301,7 +387,14 @@ export const FocusWorkspace = ({
   const handleStop = useCallback(() => {
     if (isRunning || isPaused) {
       if (settings.confirmReset) {
-        if (!window.confirm("Stop current session and reflect on your focus?")) return;
+        setPendingConfirm({
+          type: "stop",
+          title: "Stop current session?",
+          description: "Stop the active focus session and move to reflection.",
+          confirmLabel: "Stop Session",
+          onConfirm: () => commands.discard(),
+        });
+        return;
       }
       commands.discard();
     } else {
@@ -311,10 +404,27 @@ export const FocusWorkspace = ({
 
   const handleReset = useCallback(() => {
     if (settings.confirmReset && (isRunning || isPaused)) {
-      if (!window.confirm("Reset the current session back to start?")) return;
+      setPendingConfirm({
+        type: "reset",
+        title: "Reset current session?",
+        description: "Reset the timer back to the start of this session.",
+        confirmLabel: "Reset Timer",
+        onConfirm: () => commands.reset(),
+      });
+      return;
     }
     commands.reset();
   }, [settings.confirmReset, isRunning, isPaused, commands]);
+
+  const requestExitConfirm = useCallback((onLeave) => {
+    setPendingConfirm({
+      type: "leave",
+      title: "Leave active focus session?",
+      description: "You have an active Focus session running. Are you sure you want to leave this page?",
+      confirmLabel: "Leave Page",
+      onConfirm: onLeave,
+    });
+  }, []);
 
   // Global Keyboard shortcuts
   useEffect(() => {
@@ -367,7 +477,9 @@ export const FocusWorkspace = ({
   return (
     <div
       ref={containerRef}
-      className="relative min-h-screen w-full flex flex-col bg-background text-foreground overflow-x-hidden select-none"
+      className={`relative w-full flex flex-col bg-background text-foreground overflow-x-hidden select-none ${
+        isDeepFocus ? "h-screen overflow-y-auto" : "min-h-screen"
+      }`}
     >
       {/* Header hidden in Zen mode */}
       {workspaceMode !== "zen" && (
@@ -386,13 +498,20 @@ export const FocusWorkspace = ({
           saveStatus={saveStatus}
           todoCount={todoCount}
           portalContainer={isDeepFocus ? containerRef.current : undefined}
+          onRequestExitConfirm={requestExitConfirm}
         />
       )}
 
-      <main className="flex-1 flex flex-col items-center justify-center px-2 sm:px-4 py-4 w-full relative z-10">
+      <main
+        className={
+          workspaceMode === "custom"
+            ? "flex-1 flex flex-col items-stretch justify-start w-full relative z-10"
+            : "flex-1 flex flex-col items-center justify-center px-2 sm:px-4 py-4 w-full relative z-10"
+        }
+      >
         {/* Completion review */}
         {isCompleted || isCompleting ? (
-          <div className="w-full max-w-xl mx-auto p-4 sm:p-6 md:p-8 rounded-3xl bg-card border border-border shadow-2xl animate-in zoom-in-95 duration-300 max-h-[92vh] overflow-y-auto custom-scrollbar">
+          <div className="w-full max-w-xl mx-auto p-4 sm:p-6 md:p-8 rounded-2xl bg-card border border-border shadow-lg motion-safe:animate-in motion-safe:zoom-in-95 motion-safe:duration-300 max-h-[92vh] overflow-y-auto custom-scrollbar">
             {isCompleting && completionError ? (
               <div className="flex flex-col items-center gap-4 py-8 text-center">
                 <AlertCircle className="text-destructive w-10 h-10" />
@@ -412,6 +531,7 @@ export const FocusWorkspace = ({
                 onDistractionToggle={onDistractionToggle}
                 onNewSession={onFinalSaveAndStartNew}
                 isSubmitting={isSubmittingReview}
+                reviewError={reviewError}
                 isDiscarded={runtime.state.completionType === "abandoned"}
                 onSkipReview={() => commands.stop()}
                 isSingleTask={linkedTasks.length === 1}
@@ -442,6 +562,7 @@ export const FocusWorkspace = ({
             toggleZenMode={toggleZenMode}
             onDistractionToggle={onDistractionToggle}
             onUpdateTodoTitle={onUpdateTodoTitle}
+            clockAppearance={clockAppearance}
           />
         ) : workspaceMode === "custom" ? (
           <CustomWorkspace
@@ -464,6 +585,7 @@ export const FocusWorkspace = ({
             handleReset={handleReset}
             selectedDuration={selectedDuration}
             setSelectedDuration={setSelectedDuration}
+            portalContainer={isDeepFocus ? containerRef.current : undefined}
           />
         ) : (
           <StandardWorkspace
@@ -479,6 +601,7 @@ export const FocusWorkspace = ({
             setShowQuotes={setShowQuotes}
             onDistractionToggle={onDistractionToggle}
             onUpdateTodoTitle={onUpdateTodoTitle}
+            clockAppearance={clockAppearance}
           />
         )}
       </main>
@@ -501,10 +624,51 @@ export const FocusWorkspace = ({
           settings,
           onSave: modifySettings,
           onReset: resetSettings,
+          clockAppearance,
+          onUpdateClockAppearance: updateClockAppearance,
+          onResetClockAppearance: resetClockAppearance,
         }}
         sessionReview={sessionReview}
         onDistractionToggle={onDistractionToggle}
       />
+
+      {/* Fullscreen-safe confirmation dialog for stop/reset/navigation */}
+      <Dialog
+        open={Boolean(pendingConfirm)}
+        onOpenChange={(open) => {
+          if (!open) setPendingConfirm(null);
+        }}
+      >
+        <DialogContent
+          container={isDeepFocus ? containerRef.current : undefined}
+          className="sm:max-w-sm"
+        >
+          <DialogHeader>
+            <DialogTitle>{pendingConfirm?.title}</DialogTitle>
+            <DialogDescription>{pendingConfirm?.description}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setPendingConfirm(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const action = pendingConfirm?.onConfirm;
+                setPendingConfirm(null);
+                action?.();
+              }}
+            >
+              {pendingConfirm?.confirmLabel || "Confirm"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

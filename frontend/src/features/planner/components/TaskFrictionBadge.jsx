@@ -33,11 +33,11 @@ export default function TaskFrictionBadge({
   return (
     <div
       data-testid="task-friction-badge"
-      className="rounded-xl border border-amber-500/30 bg-amber-500/8 dark:bg-amber-950/25 p-3.5 space-y-2.5 text-xs transition-all"
+      className="rounded-xl border border-warning/30 bg-warning/10 p-3.5 space-y-2.5 text-xs transition-colors"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400">
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-warning/20 text-warning">
             <RefreshCw className="h-3 w-3" />
           </span>
           <div>
@@ -47,7 +47,7 @@ export default function TaskFrictionBadge({
             <div className="flex items-center gap-1.5 mt-0.5">
               <span
                 data-testid="task-friction-evidence"
-                className="text-[11px] font-medium text-amber-700 dark:text-amber-400/90"
+                className="text-[11px] font-medium text-warning"
               >
                 {`${rescheduleCount} reschedules · ${focusMinutes}m Focus`}
               </span>
@@ -77,7 +77,7 @@ export default function TaskFrictionBadge({
         <button
           type="button"
           onClick={() => setShowWhy((prev) => !prev)}
-          className="text-[11px] font-medium text-amber-600 dark:text-amber-400/90 hover:underline inline-flex items-center gap-1 cursor-pointer"
+          className="text-[11px] font-medium text-warning hover:underline inline-flex items-center gap-1 cursor-pointer"
         >
           <HelpCircle className="h-3 w-3" />
           Why am I seeing this?
@@ -93,12 +93,12 @@ export default function TaskFrictionBadge({
       </div>
 
       {/* Safe Non-judgmental Actions */}
-      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-500/20">
+      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-warning/20">
         <Button
           type="button"
           size="sm"
           variant="outline"
-          className="h-7 text-[11px] font-medium border-amber-500/30 hover:bg-amber-500/10 rounded-lg cursor-pointer"
+          className="h-7 text-[11px] font-medium border-warning/30 hover:bg-warning/10 rounded-lg cursor-pointer"
           onClick={onBreakDown}
         >
           Break into smaller task

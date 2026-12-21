@@ -1,19 +1,89 @@
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Play, Check, Target, Calendar, Plus } from "lucide-react";
+import {
+  Play,
+  Check,
+  Target,
+  Calendar,
+  Plus,
+  Loader2,
+  AlertCircle,
+} from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card.jsx";
 import { Button } from "@/components/ui/button.jsx";
 import { Badge } from "@/components/ui/badge.jsx";
 import { APP_CONFIG } from "@/config/branding";
+import { buildTaskMap, getParentTitle } from "../../planner/utils/taskHierarchy.js";
+import { buildGoalsMap, resolveGoalObject } from "../utils/daySummary.js";
+
+const PRIORITY_BADGE_STYLES = {
+  high: "bg-destructive/10 text-destructive border-destructive/25",
+  medium: "bg-warning/10 text-warning border-warning/25",
+  low: "bg-info/10 text-info border-info/25",
+};
+
+const PRIORITY_LABELS = {
+  high: "High Priority",
+  medium: "Medium Priority",
+  low: "Low Priority",
+};
 
 export default function NextAction({
   nextTask,
   todayTasks = [],
+  allTasks = null,
   completedTasks = [],
   goals = [],
   onStartFocus,
+  onToggleStatus = null,
   onOpenQuickAdd,
 }) {
   const navigate = useNavigate();
+  const [isMarkingDone, setIsMarkingDone] = useState(false);
+  const [completeError, setCompleteError] = useState("");
+
+  const nextTaskId = nextTask?._id || nextTask?.id || null;
+
+  useEffect(() => {
+    setCompleteError("");
+    setIsMarkingDone(false);
+  }, [nextTaskId]);
+
+  const goalsById = useMemo(() => buildGoalsMap(goals), [goals]);
+  const taskMap = useMemo(
+    () => buildTaskMap(Array.isArray(allTasks) ? allTasks : todayTasks),
+    [allTasks, todayTasks]
+  );
+
+  const resolvedGoal = useMemo(
+    () => (nextTask ? resolveGoalObject(nextTask.goal, goalsById) : null),
+    [nextTask, goalsById]
+  );
+  const parentTitle = useMemo(() => {
+    if (!nextTask) return null;
+    return getParentTitle(nextTask, taskMap) || nextTask.parentTitle || null;
+  }, [nextTask, taskMap]);
+
+  const handleMarkDone = async () => {
+    if (!nextTask || !onToggleStatus || isMarkingDone) return;
+    setCompleteError("");
+    setIsMarkingDone(true);
+    try {
+      const result = await onToggleStatus(nextTaskId, nextTask.status);
+      if (
+        result &&
+        result.ok === false &&
+        !result.duplicate &&
+        !result.pendingConfirmation
+      ) {
+        setCompleteError(result.error || "Could not mark task as completed.");
+      }
+    } catch (err) {
+      setCompleteError(err?.message || "Could not mark task as completed.");
+    } finally {
+      setIsMarkingDone(false);
+    }
+  };
 
   const allCompleted =
     todayTasks.length > 0 && completedTasks.length === todayTasks.length;
@@ -34,40 +104,63 @@ export default function NextAction({
       {nextTask ? (
         <Card className="border-border bg-card hover:border-primary/40 transition-colors shadow-xs rounded-2xl">
           <CardContent className="p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="space-y-2.5 max-w-2xl">
+            <div className="space-y-2.5 max-w-3xl min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 {nextTask.goal && (
                   <Badge
                     variant="secondary"
                     className="rounded-md px-2.5 py-0.5 text-xs font-medium"
                   >
-                    {goals.find((g) => g._id === nextTask.goal)?.title ||
-                      "Project Task"}
+                    {resolvedGoal?.title || "Project Task"}
                   </Badge>
                 )}
-                {nextTask.priority === "high" && (
+                {nextTask.priority && PRIORITY_LABELS[nextTask.priority] && (
                   <Badge
-                    variant="destructive"
-                    className="rounded-md px-2 py-0.5 text-xs font-medium"
+                    variant="outline"
+                    className={`rounded-md px-2.5 py-0.5 text-xs font-medium ${
+                      PRIORITY_BADGE_STYLES[nextTask.priority]
+                    }`}
                   >
-                    High Priority
+                    {PRIORITY_LABELS[nextTask.priority]}
                   </Badge>
+                )}
+                {nextTask.estimatedMinutes != null && (
+                  <span className="text-xs font-mono font-medium text-muted-foreground tabular-nums">
+                    ~{nextTask.estimatedMinutes}m
+                  </span>
                 )}
               </div>
+
+              {parentTitle && (
+                <p className="text-xs text-muted-foreground truncate">
+                  {parentTitle} › <span className="sr-only">{nextTask.title}</span>
+                </p>
+              )}
 
               <h3 className="text-xl sm:text-2xl font-semibold tracking-tight text-card-foreground leading-snug">
                 {nextTask.title}
               </h3>
 
               {nextTask.description && (
-                <p className="text-sm text-muted-foreground line-clamp-2">
+                <p className="text-sm text-muted-foreground line-clamp-2 max-w-2xl">
                   {nextTask.description}
                 </p>
               )}
+
+              {completeError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-1.5 text-xs font-medium text-destructive pt-1"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{completeError}</span>
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <Button
+                type="button"
                 size="lg"
                 className="gap-2.5 font-semibold px-7 h-12 rounded-xl text-base shadow-sm"
                 onClick={() => onStartFocus(nextTask)}
@@ -75,6 +168,24 @@ export default function NextAction({
                 <Play className="w-4 h-4 fill-current" />
                 Start Focus
               </Button>
+              {onToggleStatus && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  disabled={isMarkingDone}
+                  className="gap-2 font-medium px-4 h-12 rounded-xl text-sm"
+                  onClick={handleMarkDone}
+                  aria-label={`Mark ${nextTask.title} done`}
+                >
+                  {isMarkingDone ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Check className="w-4 h-4" />
+                  )}
+                  Mark Done
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -83,14 +194,14 @@ export default function NextAction({
         <Card className="border-border bg-card shadow-xs rounded-2xl">
           <CardContent className="p-8 flex flex-col sm:flex-row items-center justify-between gap-6 text-center sm:text-left">
             <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-success/10 text-success flex items-center justify-center shrink-0">
                 <Check className="w-6 h-6 stroke-[2.5]" />
               </div>
               <div className="space-y-1">
                 <h3 className="text-lg font-semibold text-foreground">
                   All today's tasks completed
                 </h3>
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground tabular-nums">
                   You've completed all {todayTasks.length} planned tasks for today.
                 </p>
               </div>

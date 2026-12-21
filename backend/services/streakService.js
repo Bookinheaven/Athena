@@ -809,9 +809,17 @@ class StreakService {
 
   /**
    * Read-only single streak field lookup (zero database writes).
+   * Projects live rollover values for currentStreak / longestStreak / lastCountedDate
+   * so /streak/:type stays strictly consistent with /streak/summary.
    */
-  async getSpecificField(userId, type) {
+  async getSpecificField(userId, type, asOfDate = new Date(), timezone = null) {
     const pgStreak = await streakRepository.findByUserId(userId).catch(() => null);
+    if (type === "currentStreak" || type === "longestStreak" || type === "lastCountedDate") {
+      const tz = timezone || (await resolveUserTimezone(userId));
+      const todayProductDate = getProductDate(asOfDate, tz);
+      const view = await this._projectSummaryReadView(userId, todayProductDate, pgStreak);
+      return { [type]: view[type] };
+    }
     if (pgStreak && pgStreak[type] !== undefined) {
       return { [type]: pgStreak[type] };
     }

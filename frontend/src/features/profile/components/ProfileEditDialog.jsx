@@ -65,7 +65,7 @@ export const ProfileEditDialog = ({ isOpen, onClose, currentName, onUpdated }) =
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !isLoading && onClose()}>
+    <Dialog open={isOpen} onOpenChange={() => !isLoading && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="text-base font-semibold">Edit Profile</DialogTitle>
@@ -83,7 +83,7 @@ export const ProfileEditDialog = ({ isOpen, onClose, currentName, onUpdated }) =
           )}
 
           {success && (
-            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium border border-emerald-500/20">
+            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-success/10 text-success text-xs font-medium border border-success/25">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>Profile updated successfully!</span>
             </div>
@@ -103,9 +103,10 @@ export const ProfileEditDialog = ({ isOpen, onClose, currentName, onUpdated }) =
               className="text-sm"
               autoFocus
             />
-            <p className="text-[11px] text-muted-foreground">
-              Between 2 and 50 characters.
-            </p>
+            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+              <span>Between 2 and 50 characters.</span>
+              <span className="tabular-nums">{fullName.length} / 50</span>
+            </div>
           </div>
 
           <DialogFooter className="gap-2 sm:gap-0 pt-2">

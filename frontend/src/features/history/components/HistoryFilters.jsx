@@ -1,12 +1,23 @@
 import React from "react";
-import { Filter, X } from "lucide-react";
+import { Check, ChevronDown, Filter, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
-const OUTCOME_LABELS = {
-  all: "All Outcomes",
-  completed: "Completed",
-  partial: "Partial",
-  abandoned: "Abandoned",
-};
+const OUTCOME_OPTIONS = [
+  { id: "all", label: "All Outcomes" },
+  { id: "completed", label: "Completed" },
+  { id: "partial", label: "Partial" },
+  { id: "abandoned", label: "Abandoned" },
+];
+
+const OUTCOME_LABELS = Object.fromEntries(
+  OUTCOME_OPTIONS.map((opt) => [opt.id, opt.label])
+);
 
 export function getOutcomeFilterLabel(completionType = "all") {
   return OUTCOME_LABELS[completionType] || completionType;
@@ -14,15 +25,16 @@ export function getOutcomeFilterLabel(completionType = "all") {
 
 /**
  * Filter controls for Focus Sessions list.
- * Only uses filters strictly supported by the backend:
- * - completionType ('all' | 'completed' | 'partial' | 'abandoned')
+ * Uses a Tasks-Sort-style DropdownMenu trigger and supports only backend-backed
+ * completionType values ('all' | 'completed' | 'partial' | 'abandoned').
  */
-export function HistoryFilters({
+export const HistoryFilters = React.memo(function HistoryFilters({
   completionType = "all",
   onCompletionTypeChange,
   onResetFilters,
 }) {
   const isFiltered = Boolean(completionType && completionType !== "all");
+  const currentLabel = getOutcomeFilterLabel(completionType);
 
   const handleReset = () => {
     if (onResetFilters) {
@@ -33,31 +45,62 @@ export function HistoryFilters({
   };
 
   return (
-    <div className="flex items-center gap-2">
-      <Filter className="w-3.5 h-3.5 text-muted-foreground/80 shrink-0" />
-      <span className="text-xs text-muted-foreground font-medium hidden sm:inline">Outcome:</span>
-      <select
-        aria-label="Filter focus sessions by outcome"
-        value={completionType}
-        onChange={(e) => onCompletionTypeChange?.(e.target.value)}
-        className="text-xs bg-muted/30 border border-border/70 rounded-lg px-2.5 py-1 text-foreground font-medium focus:outline-none focus:ring-1 focus:ring-primary hover:bg-muted/50 transition-colors cursor-pointer"
-      >
-        <option value="all">All Outcomes</option>
-        <option value="completed">Completed</option>
-        <option value="partial">Partial</option>
-        <option value="abandoned">Abandoned</option>
-      </select>
+    <div className="flex flex-wrap items-center gap-2 min-w-0">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          data-testid="history-outcome-filter-trigger"
+          aria-label="Filter focus sessions by outcome"
+          title="Filter focus sessions by outcome"
+          className={`flex items-center gap-1.5 h-8 px-3 rounded-xl border text-xs font-medium motion-safe:transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            isFiltered
+              ? "bg-primary/10 border-primary/30 text-primary font-semibold"
+              : "bg-card border-border text-foreground hover:bg-secondary/60"
+          }`}
+        >
+          <Filter className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{currentLabel}</span>
+          <ChevronDown className="w-3 h-3 opacity-70 shrink-0" aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="w-48 p-1.5 bg-popover border border-border shadow-xl rounded-2xl"
+        >
+          <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            Outcome
+          </div>
+          {OUTCOME_OPTIONS.map((opt) => (
+            <DropdownMenuItem
+              key={opt.id}
+              data-testid={`history-outcome-option-${opt.id}`}
+              onClick={() => onCompletionTypeChange?.(opt.id)}
+              className={`flex items-center justify-between px-2.5 py-1.5 text-xs rounded-xl cursor-pointer ${
+                completionType === opt.id
+                  ? "bg-accent font-semibold text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span>{opt.label}</span>
+              {completionType === opt.id && (
+                <Check className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+              )}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+
       {isFiltered && (
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="xs"
           onClick={handleReset}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border/70 bg-secondary/50 hover:bg-secondary text-[11px] font-medium text-foreground transition-colors cursor-pointer"
+          className="rounded-xl gap-1 h-8 px-2.5 text-[11px] font-medium shrink-0"
           aria-label="Reset outcome filter"
         >
-          <X className="w-3 h-3" />
+          <X className="w-3 h-3" aria-hidden="true" />
           <span>Reset</span>
-        </button>
+        </Button>
       )}
     </div>
   );
-}
+});

@@ -8,6 +8,7 @@ import {
   timestamp,
   pgEnum,
   index,
+  unique,
   check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -45,6 +46,7 @@ export const goals = pgTable(
   (table) => [
     index("idx_goals_user_id").on(table.userId),
     index("idx_goals_status").on(table.userId, table.status),
+    unique("uq_goals_id_user").on(table.id, table.userId),
     check("chk_goals_progress", sql`progress >= 0.00 AND progress <= 100.00`),
   ]
 );

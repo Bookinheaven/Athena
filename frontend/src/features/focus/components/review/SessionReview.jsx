@@ -98,6 +98,7 @@ export const SessionReview = ({
   onDistractionToggle,
   onNewSession,
   isSubmitting = false,
+  reviewError = null,
   isDiscarded = false,
   onSkipReview,
   isSingleTask = false,
@@ -602,7 +603,17 @@ export const SessionReview = ({
 
       {/* Footer / Submit */}
       <div className="pt-2 space-y-3">
-        {/* Requirements status helper */}
+        {/* Requirements status helper & save error feedback */}
+        {reviewError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive flex items-start gap-2"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{reviewError}</span>
+          </div>
+        )}
+
         <div className="text-center text-xs">
           {!isMoodSelected && !isFocusSelected ? (
             <p className="text-amber-500 font-medium flex items-center justify-center gap-1.5">
@@ -644,7 +655,11 @@ export const SessionReview = ({
             </>
           ) : (
             <>
-              {isDiscarded ? "Save Reflection & Exit" : "Save & Continue"}
+              {reviewError
+                ? "Retry Save"
+                : isDiscarded
+                ? "Save Reflection & Exit"
+                : "Save & Continue"}
               <Check className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.5} />
             </>
           )}

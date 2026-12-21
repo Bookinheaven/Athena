@@ -1,6 +1,7 @@
 import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import LoadingSpinner from './LoadingSpinner/LoadingSpinner';
+import PresenceReporter from './PresenceReporter';
 
 
 const ProtectedRoute = () => {
@@ -11,7 +12,12 @@ const ProtectedRoute = () => {
   if (!user) return <Navigate to="/login" replace />;
   
   const userId = user?.id;
-  return <Outlet key={userId || 'authenticated'} />;
+  return (
+    <>
+      <PresenceReporter userId={userId} />
+      <Outlet key={userId || 'authenticated'} />
+    </>
+  );
 };
 
 export default ProtectedRoute;

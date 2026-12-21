@@ -13,6 +13,8 @@ import {
   Code,
   Heading2,
   Heading3,
+  Undo2,
+  Redo2,
 } from "lucide-react";
 import {
   Dialog,
@@ -66,17 +68,33 @@ export function resolveNoteModalSubmitContent({
   return editorHtml || "";
 }
 
+function extractLinkedId(value) {
+  if (!value) return "";
+  if (typeof value === "object") {
+    return value._id || value.id ? String(value._id || value.id) : "";
+  }
+  return String(value);
+}
+
 const ModalEditorToolbar = ({ editor }) => {
   if (!editor) return null;
 
-  const ToolButton = ({ onClick, isActive, children, title }) => (
+  const ToolButton = ({
+    onClick,
+    isActive = false,
+    disabled = false,
+    children,
+    title,
+  }) => (
     <button
       type="button"
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
+      disabled={disabled}
       title={title}
       aria-label={title}
       aria-pressed={isActive}
-      className={`p-1.5 rounded-md text-xs transition-colors ${
+      className={`p-1.5 rounded-md text-xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
         isActive
           ? "bg-primary/20 text-primary font-semibold"
           : "text-muted-foreground hover:bg-secondary hover:text-foreground"
@@ -87,7 +105,11 @@ const ModalEditorToolbar = ({ editor }) => {
   );
 
   return (
-    <div className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 border-b border-border/60 bg-secondary/20">
+    <div
+      role="toolbar"
+      aria-label="Formatting options"
+      className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 border-b border-border/60 bg-secondary/20"
+    >
       <ToolButton
         onClick={() => editor.chain().focus().toggleBold().run()}
         isActive={editor.isActive("bold")}
@@ -153,6 +175,21 @@ const ModalEditorToolbar = ({ editor }) => {
       >
         <Code className="w-3.5 h-3.5" />
       </ToolButton>
+      <div className="w-px h-4 bg-border/60 mx-1" />
+      <ToolButton
+        onClick={() => editor.chain().focus().undo().run()}
+        disabled={!editor.can().chain().focus().undo().run()}
+        title="Undo"
+      >
+        <Undo2 className="w-3.5 h-3.5" />
+      </ToolButton>
+      <ToolButton
+        onClick={() => editor.chain().focus().redo().run()}
+        disabled={!editor.can().chain().focus().redo().run()}
+        title="Redo"
+      >
+        <Redo2 className="w-3.5 h-3.5" />
+      </ToolButton>
     </div>
   );
 };
@@ -177,11 +214,15 @@ export default function NoteModal({
 
   const isContentDirtyRef = useRef(false);
   const suppressUpdateRef = useRef(false);
+  const imageExtension =
+    typeof Image?.configure === "function"
+      ? Image.configure({ allowBase64: true })
+      : Image;
 
   const editor = useEditor({
     extensions: [
       StarterKit,
-      Image,
+      imageExtension,
       Placeholder.configure({
         placeholder: PLACEHOLDERS.notes.content,
       }),
@@ -210,14 +251,14 @@ export default function NoteModal({
     if (note) {
       setTitle(note.title || "");
       setContentHtml(initialHtml);
-      setGoal(note.goal || "");
-      setTask(note.task || note.taskId || "");
+      setGoal(extractLinkedId(note.goal));
+      setTask(extractLinkedId(note.task || note.taskId));
       setPinned(!!note.pinned);
     } else {
       setTitle("");
       setContentHtml("");
-      setGoal(defaultGoalId || "");
-      setTask(defaultTaskId || "");
+      setGoal(extractLinkedId(defaultGoalId));
+      setTask(extractLinkedId(defaultTaskId));
       setPinned(false);
     }
 
@@ -318,18 +359,21 @@ export default function NoteModal({
                 <SelectTrigger className="w-full h-10 rounded-xl border-input bg-card text-foreground text-sm">
                   <SelectValue>
                     <span className="truncate">
-                      {goals.find((g) => String(g._id) === String(goal))?.title ||
+                      {goals.find((g) => String(g._id || g.id) === String(goal))?.title ||
                         "None"}
                     </span>
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent align="start" className="max-h-60">
                   <SelectItem value={UNLINKED_OPTION}>None</SelectItem>
-                  {goals.map((g) => (
-                    <SelectItem key={g._id} value={String(g._id)}>
-                      {g.title}
-                    </SelectItem>
-                  ))}
+                  {goals.map((g) => {
+                    const gid = String(g._id || g.id);
+                    return (
+                      <SelectItem key={gid} value={gid}>
+                        {g.title}
+                      </SelectItem>
+                    );
+                  })}
                 </SelectContent>
               </Select>
             </div>
@@ -347,18 +391,21 @@ export default function NoteModal({
                 <SelectTrigger className="w-full h-10 rounded-xl border-input bg-card text-foreground text-sm">
                   <SelectValue>
                     <span className="truncate">
-                      {tasks.find((t) => String(t._id) === String(task))?.title ||
+                      {tasks.find((t) => String(t._id || t.id) === String(task))?.title ||
                         "None"}
                     </span>
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent align="start" className="max-h-60">
                   <SelectItem value={UNLINKED_OPTION}>None</SelectItem>
-                  {tasks.map((t) => (
-                    <SelectItem key={t._id} value={String(t._id)}>
-                      {t.title}
-                    </SelectItem>
-                  ))}
+                  {tasks.map((t) => {
+                    const tid = String(t._id || t.id);
+                    return (
+                      <SelectItem key={tid} value={tid}>
+                        {t.title}
+                      </SelectItem>
+                    );
+                  })}
                 </SelectContent>
               </Select>
             </div>

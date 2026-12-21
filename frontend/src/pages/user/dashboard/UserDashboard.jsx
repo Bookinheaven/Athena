@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button.jsx";
 import {
@@ -9,8 +9,7 @@ import {
   NextAction,
   TodayRoutines,
   TodayWork,
-  QuickContext,
-  TodayInsight,
+  DayAtAGlance,
   TodaySkeleton,
   TodayError,
   DailyCloseoutModal,
@@ -32,48 +31,65 @@ const UserDashboard = () => {
     progress,
     streak,
     insight,
+    insightStatus,
     hierarchyConfirmPrompt,
     isHierarchyConfirmSubmitting,
     actions,
   } = useTodayData();
 
   const [isAddingTask, setIsAddingTask] = useState(false);
+  const [quickAddFocusNonce, setQuickAddFocusNonce] = useState(0);
   const [isCloseoutOpen, setIsCloseoutOpen] = useState(false);
+
+  const openAndFocusQuickAdd = useCallback(() => {
+    setIsAddingTask(true);
+    setQuickAddFocusNonce((prev) => prev + 1);
+  }, []);
 
   if (isError) {
     return <TodayError onRetry={refetch} message={error} />;
   }
 
-  const nonRoutinePartialKeys = Object.keys(partialErrors).filter(
-    (k) => k !== "routines" && k !== "tasks"
+  // Routines, streak, and insights render dedicated partial-error states inside their own widgets.
+  const generalPartialKeys = Object.keys(partialErrors).filter(
+    (k) => k !== "routines" && k !== "tasks" && k !== "streak" && k !== "insights"
   );
   const showDashboardNotice =
-    !isLoading && (Boolean(refreshError) || nonRoutinePartialKeys.length > 0);
+    !isLoading && (Boolean(refreshError) || generalPartialKeys.length > 0);
+
+  const activeRoutineOccurrences = routines.occurrences.filter(
+    (o) => o.status !== "archived" && o.routineStatus !== "archived"
+  );
+  const completedRoutinesCount = activeRoutineOccurrences.filter(
+    (o) => o.status === "completed"
+  ).length;
 
   return (
     <div className="flex-1 bg-background text-foreground">
-      <div className="max-w-6xl mx-auto px-6 sm:px-8 md:px-10 py-8 lg:py-10 space-y-8 pb-24">
+      <div className="w-full max-w-[1440px] mx-auto px-5 sm:px-7 md:px-10 2xl:px-14 py-6 sm:py-8 lg:py-10 space-y-8 pb-24">
         {isLoading ? (
           <TodaySkeleton />
         ) : (
-          <div className="space-y-8 animate-in fade-in-50 duration-200 transition-all">
-            {/* 1. Header */}
+          <div className="space-y-8">
+            {/* 1. Header with balanced secondary actions */}
             <TodayHeader
               greeting={header.greeting}
               currentDate={header.currentDate}
+              onNewTask={openAndFocusQuickAdd}
+              onOpenCloseout={() => setIsCloseoutOpen(true)}
             />
 
             {showDashboardNotice && (
               <div
                 role="status"
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-foreground"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-warning/30 bg-warning/10 text-xs text-foreground"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                  <AlertCircle className="w-4 h-4 text-warning shrink-0" />
                   <span>
                     {refreshError
                       ? "Couldn't refresh Today's tasks — showing previously loaded data."
-                      : `Some dashboard data couldn't load (${nonRoutinePartialKeys.join(", ")}).`}
+                      : `Some dashboard data couldn't load (${generalPartialKeys.join(", ")}).`}
                   </span>
                 </div>
                 <Button
@@ -99,14 +115,20 @@ const UserDashboard = () => {
                 remainingMinutes={progress.remainingMinutes}
                 adaptiveTarget={progress.adaptiveTarget}
                 adaptiveTargetEnabled={progress.adaptiveTargetEnabled}
+                isUnavailable={progress.isUnavailable}
+                refreshError={progress.refreshError}
                 onApplyTarget={actions.handleApplyTarget}
                 onDismissTarget={actions.handleDismissTarget}
                 onPresentTarget={actions.handlePresentTarget}
+                onRetry={refetch}
               />
               <StreakSummary
                 streakDays={streak.streakDays}
                 focusMinutes={streak.focusMinutes}
                 targetMinutes={streak.targetMinutes}
+                isUnavailable={streak.isUnavailable}
+                refreshError={streak.refreshError}
+                onRetry={refetch}
               />
             </section>
 
@@ -114,15 +136,17 @@ const UserDashboard = () => {
             <NextAction
               nextTask={tasks.nextTask}
               todayTasks={tasks.today}
+              allTasks={tasks.all}
               completedTasks={tasks.completed}
               goals={tasks.goals}
               onStartFocus={actions.handleStartFocus}
-              onOpenQuickAdd={() => setIsAddingTask(true)}
+              onToggleStatus={actions.handleToggleTaskStatus}
+              onOpenQuickAdd={openAndFocusQuickAdd}
             />
 
-            {/* 4. Today's Routines, Today's Work & Quick Context */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <div className="lg:col-span-7 xl:col-span-8 space-y-6">
+            {/* 4. Today's Routines, Today's Work & Day at a Glance */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start">
+              <div className="lg:col-span-7 xl:col-span-8 space-y-6 min-w-0">
                 <TodayRoutines
                   occurrences={routines.occurrences}
                   isLoading={routines.isLoading}
@@ -142,31 +166,34 @@ const UserDashboard = () => {
                   goals={tasks.goals}
                   onToggleStatus={actions.handleToggleTaskStatus}
                   onStartFocus={actions.handleStartFocus}
+                  onUnplanTask={actions.handleUnplanTask}
+                  onOpenInPlanner={actions.handleOpenInPlanner}
                   onQuickAddTask={actions.handleQuickAddTask}
                   isAddingTask={isAddingTask}
                   setIsAddingTask={setIsAddingTask}
-                  onOpenCloseout={() => setIsCloseoutOpen(true)}
+                  quickAddFocusNonce={quickAddFocusNonce}
+                  hasRoutines={activeRoutineOccurrences.length > 0}
                 />
               </div>
 
-              <div className="lg:col-span-5 xl:col-span-4 space-y-6 lg:sticky lg:top-8">
-                <QuickContext
-                  targetMinutes={progress.targetMinutes}
-                  focusMinutes={progress.focusMinutes}
-                  remainingMinutes={progress.remainingMinutes}
+              <div className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-8 min-w-0">
+                <DayAtAGlance
+                  todayTasks={tasks.today}
+                  routineOccurrences={activeRoutineOccurrences}
                   completedTasksCount={tasks.completed.length}
                   totalTasksCount={tasks.today.length}
-                  completedRoutinesCount={
-                    routines.occurrences.filter((o) => o.status === "completed").length
-                  }
-                  totalRoutinesCount={
-                    routines.occurrences.filter(
-                      (o) => o.status !== "archived" && o.routineStatus !== "archived"
-                    ).length
-                  }
+                  completedRoutinesCount={completedRoutinesCount}
+                  totalRoutinesCount={activeRoutineOccurrences.length}
+                  targetMinutes={progress.targetMinutes}
+                  remainingFocusMinutes={progress.remainingMinutes}
+                  streakUnavailable={progress.isUnavailable}
+                  streakRefreshError={progress.refreshError}
+                  insight={insight}
+                  insightUnavailable={insightStatus?.isUnavailable}
+                  insightRefreshError={insightStatus?.refreshError}
+                  routinesUnavailable={routines.isError}
+                  onRetry={refetch}
                 />
-
-                <TodayInsight insight={insight} />
               </div>
             </div>
 

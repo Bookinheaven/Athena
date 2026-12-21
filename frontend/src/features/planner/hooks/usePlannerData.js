@@ -17,6 +17,7 @@ import {
   isSelfDispatchedEvent,
 } from "@/config/events";
 import {
+  buildExcludedDecomposedParentIds,
   getParentTaskId,
   getTaskId,
   isActionableTodayTask,
@@ -102,6 +103,11 @@ export const usePlannerData = () => {
 
   const [durationModalOpen, setDurationModalOpen] = useState(false);
   const [tasksToStart, setTasksToStart] = useState([]);
+  const [deleteConfirmPrompt, setDeleteConfirmPrompt] = useState(null);
+  const [isDeleteSubmitting, setIsDeleteSubmitting] = useState(false);
+  const isDeleteSubmittingRef = useRef(false);
+  const isBatchUpdatingRef = useRef(false);
+  const suppressedNoteIdsRef = useRef(new Set());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -127,13 +133,30 @@ export const usePlannerData = () => {
       setError(null);
       setRefreshError(null);
       setPartialErrors({});
+      setTaskModalOpen(false);
+      setEditingTask(null);
+      setTaskDefaultGoalId(null);
+      setTaskDefaultPlannedToday(false);
+      setGoalModalOpen(false);
+      setEditingGoal(null);
+      setNoteModalOpen(false);
+      setEditingNote(null);
+      setDurationModalOpen(false);
+      setTasksToStart([]);
+      setDeleteConfirmPrompt(null);
+      setIsDeleteSubmitting(false);
+      isDeleteSubmittingRef.current = false;
+      suppressedNoteIdsRef.current.clear();
+      setBreakdownModalOpen(false);
+      setBreakdownTask(null);
+      setBreakdownFrictionContext(null);
+      setHierarchyConfirmPrompt(null);
+      setIsHierarchyConfirmSubmitting(false);
+      setSelectedTaskId(null);
+      setSelectedGoalId(null);
+      setSelectedNoteId(null);
     }
-    setBreakdownModalOpen(false);
-    setBreakdownTask(null);
-    setBreakdownFrictionContext(null);
-    setHierarchyConfirmPrompt(null);
-    setIsHierarchyConfirmSubmitting(false);
-  }, [currentUserId]);
+  }, [currentUserId, setSelectedTaskId, setSelectedGoalId, setSelectedNoteId]);
 
   // 1. Initial Consolidated Data Fetch + Stale-Safe Partial Handling
   const loadPlannerData = useCallback(async ({ isInitial = false } = {}) => {
@@ -326,7 +349,8 @@ export const usePlannerData = () => {
 
   // Derived Collections using canonical product date & backend commitment rules
   const todayTasks = useMemo(() => {
-    return tasks.filter((t) => isActionableTodayTask(t, tasks));
+    const excludedParentIds = buildExcludedDecomposedParentIds(tasks);
+    return tasks.filter((t) => isActionableTodayTask(t, excludedParentIds));
   }, [tasks]);
 
   const activeTasks = useMemo(() => {
@@ -452,31 +476,133 @@ export const usePlannerData = () => {
 
   const handleBatchUpdateTasks = useCallback(
     async (taskIds, updatePayload, successMessage) => {
-      if (!taskIds || taskIds.length === 0) return;
-      const idsSet = new Set(taskIds);
+      const normalizedIds = Array.from(
+        new Set((taskIds || []).map((id) => (id ? String(id) : "")).filter(Boolean))
+      );
+      if (normalizedIds.length === 0 || isBatchUpdatingRef.current) {
+        return { ok: false, duplicate: isBatchUpdatingRef.current, updatedIds: [], failedIds: [], conflictedIds: [] };
+      }
 
-      // Optimistic local update
+      isBatchUpdatingRef.current = true;
+      const snapshotById = new Map();
+      for (const task of tasks) {
+        const tid = getTaskId(task);
+        if (tid) snapshotById.set(tid, task);
+      }
+
+      const idsSet = new Set(normalizedIds);
       setTasks((prev) =>
-        prev.map((t) => (idsSet.has(t._id) ? { ...t, ...updatePayload } : t))
+        prev.map((t) => (idsSet.has(getTaskId(t)) ? { ...t, ...updatePayload } : t))
       );
 
       try {
-        await Promise.all(
-          taskIds.map((id) => taskService.updateTask(id, updatePayload))
+        const settled = await Promise.allSettled(
+          normalizedIds.map((id) => taskService.updateTask(id, updatePayload))
         );
-        dispatchAppEvent(APP_EVENTS.TASKS_CHANGED, {
-          source: instanceId,
+
+        const updatedMap = new Map();
+        const failedIds = [];
+        const conflictedConflicts = [];
+
+        settled.forEach((result, index) => {
+          const id = normalizedIds[index];
+          if (result.status === "fulfilled") {
+            updatedMap.set(id, result.value || null);
+          } else {
+            failedIds.push(id);
+            const err = result.reason;
+            if (err?.status === 409 && err?.code === "UNFINISHED_SUBTASKS") {
+              conflictedConflicts.push({
+                id,
+                error: err,
+                task: snapshotById.get(id),
+              });
+            }
+          }
         });
-        if (successMessage) {
-          toast.success(successMessage);
+
+        const failedSet = new Set(failedIds);
+        setTasks((prev) =>
+          prev.map((t) => {
+            const tid = getTaskId(t);
+            if (!tid) return t;
+            if (failedSet.has(tid)) {
+              return snapshotById.get(tid) || t;
+            }
+            if (updatedMap.has(tid)) {
+              const serverTask = updatedMap.get(tid);
+              return serverTask && typeof serverTask === "object"
+                ? { ...t, ...updatePayload, ...serverTask }
+                : t;
+            }
+            return t;
+          })
+        );
+
+        const updatedIds = Array.from(updatedMap.keys());
+        if (updatedIds.length > 0) {
+          dispatchAppEvent(APP_EVENTS.TASKS_CHANGED, {
+            source: instanceId,
+          });
         }
+
+        if (failedIds.length === 0) {
+          if (successMessage) {
+            toast.success(successMessage);
+          }
+          return { ok: true, updatedIds, failedIds: [], conflictedIds: [] };
+        }
+
+        const conflictedIds = conflictedConflicts.map((c) => c.id);
+        if (conflictedConflicts.length === 1 && updatePayload?.status === "completed") {
+          const onlyConflict = conflictedConflicts[0];
+          setHierarchyConfirmPrompt({
+            kind: "unfinished_subtasks",
+            taskId: onlyConflict.id,
+            taskTitle: onlyConflict.task?.title || "this task",
+            unfinishedChildrenCount:
+              onlyConflict.error?.data?.unfinishedChildrenCount ?? 1,
+          });
+          if (updatedIds.length > 0) {
+            toast.success(
+              `Updated ${updatedIds.length} ${updatedIds.length === 1 ? "task" : "tasks"}; confirm parent task below.`
+            );
+          }
+        } else if (conflictedConflicts.length > 1) {
+          toast.error(
+            updatedIds.length > 0
+              ? `Updated ${updatedIds.length} tasks. ${conflictedConflicts.length} parent tasks have unfinished subtasks and were left unchanged.`
+              : `${conflictedConflicts.length} parent tasks have unfinished subtasks and were left unchanged.`
+          );
+        } else {
+          toast.error(
+            updatedIds.length > 0
+              ? `Updated ${updatedIds.length} tasks; ${failedIds.length} failed and were restored.`
+              : "Failed to update selected tasks"
+          );
+        }
+
+        return { ok: false, updatedIds, failedIds, conflictedIds };
       } catch (err) {
         console.error("Batch update tasks error:", err);
+        setTasks((prev) =>
+          prev.map((t) => {
+            const tid = getTaskId(t);
+            return tid && snapshotById.has(tid) ? snapshotById.get(tid) : t;
+          })
+        );
         toast.error("Failed to update some tasks");
-        loadPlannerData({ isInitial: false });
+        return {
+          ok: false,
+          updatedIds: [],
+          failedIds: normalizedIds,
+          conflictedIds: [],
+        };
+      } finally {
+        isBatchUpdatingRef.current = false;
       }
     },
-    [loadPlannerData, instanceId]
+    [tasks, instanceId]
   );
 
   const handleSaveTask = useCallback(
@@ -557,6 +683,7 @@ export const usePlannerData = () => {
           source: instanceId,
         });
         toast.success("Task cancelled");
+        return { ok: true };
       } catch (err) {
         if (err?.status === 409 && err?.code === "ACTIVE_SUBTASKS") {
           setHierarchyConfirmPrompt({
@@ -565,13 +692,37 @@ export const usePlannerData = () => {
             taskTitle: targetTask?.title || "this task",
             activeChildrenCount: err?.data?.activeChildrenCount ?? 1,
           });
-          return;
+          return { ok: false, pendingConfirmation: true };
         }
         console.error("Failed to cancel task:", err);
         toast.error(err?.message || "Failed to cancel task");
+        return { ok: false, error: err?.message || "Failed to cancel task" };
       }
     },
     [tasks, loadPlannerData, instanceId]
+  );
+
+  const requestDeleteTask = useCallback(
+    (taskId) => {
+      if (!taskId || isDeleteSubmittingRef.current) return;
+      const targetTask = tasks.find((t) => getTaskId(t) === taskId);
+      const taskTitle = targetTask?.title || "this task";
+      setDeleteConfirmPrompt({
+        kind: "task",
+        itemId: taskId,
+        title: "Delete task permanently?",
+        message: `Permanently delete "${taskTitle}"? This action cannot be undone.`,
+        notice:
+          "Tasks with subtasks or focus session history cannot be deleted permanently.",
+        confirmLabel: "Delete Task",
+        error: "",
+        canCancelInstead: false,
+        allowCancelFallback:
+          targetTask?.status !== "cancelled" &&
+          targetTask?.status !== "completed",
+      });
+    },
+    [tasks]
   );
 
   const handleCreateSubtask = useCallback(
@@ -667,15 +818,17 @@ export const usePlannerData = () => {
         const updated = await goalService.updateGoal(goalId, payload);
         setGoals((prev) =>
           prev.map((g) =>
-            g._id === goalId ? { ...g, ...payload, ...updated } : g
+            (g._id || g.id) === goalId ? { ...g, ...payload, ...updated } : g
           )
         );
+        return { ok: true, goal: updated };
       } else {
         const created = await goalService.createGoal(payload);
         if (created) {
           setGoals((prev) => [created, ...prev]);
-          setSelectedGoalId(created._id);
+          setSelectedGoalId(created._id || created.id);
         }
+        return { ok: true, goal: created };
       }
     },
     [setSelectedGoalId]
@@ -697,16 +850,42 @@ export const usePlannerData = () => {
     [goals, setSelectedGoalId]
   );
 
+  const requestDeleteGoal = useCallback(
+    (goalId) => {
+      if (!goalId || isDeleteSubmittingRef.current) return;
+      const targetGoal = goals.find((g) => g._id === goalId);
+      const goalTitle = targetGoal?.title || "this goal";
+      setDeleteConfirmPrompt({
+        kind: "goal",
+        itemId: goalId,
+        title: "Delete goal permanently?",
+        message: `Permanently delete "${goalTitle}"? This action cannot be undone. Linked tasks and notes will remain and be unlinked from this goal.`,
+        notice: "",
+        confirmLabel: "Delete Goal",
+        error: "",
+        canCancelInstead: false,
+      });
+    },
+    [goals]
+  );
+
   // 4. Note Mutations
   const handleSaveNote = useCallback(
     async (payload, noteId) => {
       if (noteId) {
+        if (suppressedNoteIdsRef.current.has(String(noteId))) {
+          return { ok: false, deleted: true };
+        }
         await notesService.updateNote(noteId, payload);
+        if (suppressedNoteIdsRef.current.has(String(noteId))) {
+          return { ok: false, deleted: true };
+        }
         setNotes((prev) =>
           prev.map((n) =>
-            (n._id || n.id) === noteId ? { ...n, ...payload } : n
+            String(n._id || n.id) === String(noteId) ? { ...n, ...payload } : n
           )
         );
+        return { ok: true };
       } else {
         const created = await notesService.createNotes(payload);
         const raw = created?.data || created;
@@ -715,6 +894,7 @@ export const usePlannerData = () => {
           setNotes((prev) => [formatted, ...prev]);
           setSelectedNoteId(formatted.id);
         }
+        return { ok: true, note: raw };
       }
     },
     [setSelectedNoteId]
@@ -723,11 +903,14 @@ export const usePlannerData = () => {
   const handleDeleteNote = useCallback(
     async (noteId) => {
       const prevNotes = notes;
-      setNotes((prev) => prev.filter((n) => (n._id || n.id) !== noteId));
-      setSelectedNoteId((prev) => (prev === noteId ? null : prev));
+      const key = noteId ? String(noteId) : "";
+      if (key) suppressedNoteIdsRef.current.add(key);
+      setNotes((prev) => prev.filter((n) => String(n._id || n.id) !== key));
+      setSelectedNoteId((prev) => (String(prev) === key ? null : prev));
       try {
         await notesService.deleteNote(noteId);
       } catch (err) {
+        if (key) suppressedNoteIdsRef.current.delete(key);
         console.error("Failed to delete note:", err);
         setNotes(prevNotes);
         toast.error(err?.message || "Failed to delete note");
@@ -735,6 +918,147 @@ export const usePlannerData = () => {
     },
     [notes, setSelectedNoteId]
   );
+
+  const requestDeleteNote = useCallback(
+    (noteId) => {
+      if (!noteId || isDeleteSubmittingRef.current) return;
+      const targetNote = notes.find((n) => (n._id || n.id) === noteId);
+      const noteTitle = targetNote?.title?.trim() || "this note";
+      setDeleteConfirmPrompt({
+        kind: "note",
+        itemId: noteId,
+        title: "Delete note permanently?",
+        message: `Permanently delete "${noteTitle}"? This action cannot be undone.`,
+        notice: "",
+        confirmLabel: "Delete Note",
+        error: "",
+        canCancelInstead: false,
+      });
+    },
+    [notes]
+  );
+
+  const dismissDeleteConfirm = useCallback(() => {
+    if (isDeleteSubmittingRef.current) return;
+    setDeleteConfirmPrompt(null);
+  }, []);
+
+  const confirmDelete = useCallback(async () => {
+    if (!deleteConfirmPrompt || isDeleteSubmittingRef.current) return;
+    const { kind, itemId, allowCancelFallback } = deleteConfirmPrompt;
+
+    isDeleteSubmittingRef.current = true;
+    setIsDeleteSubmitting(true);
+    setDeleteConfirmPrompt((prev) => (prev ? { ...prev, error: "" } : null));
+
+    try {
+      if (kind === "task") {
+        await taskService.deleteTask(itemId);
+        setSelectedTaskId((prev) => (prev === itemId ? null : prev));
+        setTasks((prev) => prev.filter((t) => getTaskId(t) !== itemId));
+        setDeleteConfirmPrompt(null);
+        toast.success("Task deleted");
+        await loadPlannerData({ isInitial: false });
+        dispatchAppEvent(APP_EVENTS.TASKS_CHANGED, {
+          source: instanceId,
+        });
+      } else if (kind === "goal") {
+        await goalService.deleteGoal(itemId);
+        setGoals((prev) => prev.filter((g) => g._id !== itemId));
+        setTasks((prev) =>
+          prev.map((t) => {
+            const linkedId =
+              typeof t.goal === "object" ? t.goal?._id : t.goal;
+            return linkedId === itemId ? { ...t, goal: null } : t;
+          })
+        );
+        setNotes((prev) =>
+          prev.map((n) => {
+            const linkedId =
+              typeof n.goal === "object" ? n.goal?._id : n.goal;
+            return linkedId === itemId ? { ...n, goal: null } : n;
+          })
+        );
+        setSelectedGoalId((prev) => (prev === itemId ? null : prev));
+        setDeleteConfirmPrompt(null);
+        toast.success("Goal deleted");
+      } else if (kind === "note") {
+        const key = String(itemId);
+        suppressedNoteIdsRef.current.add(key);
+        await notesService.deleteNote(itemId);
+        setNotes((prev) => prev.filter((n) => String(n._id || n.id) !== key));
+        setSelectedNoteId((prev) => (String(prev) === key ? null : prev));
+        setDeleteConfirmPrompt(null);
+        toast.success("Note deleted");
+      }
+    } catch (err) {
+      if (kind === "note") {
+        suppressedNoteIdsRef.current.delete(String(itemId));
+      }
+      console.error(`Failed to delete ${kind}:`, err);
+      if (kind === "task" && err?.status === 409) {
+        setDeleteConfirmPrompt((prev) =>
+          prev
+            ? {
+                ...prev,
+                error:
+                  err?.message ||
+                  "This task has subtasks or focus session history and cannot be permanently deleted.",
+                notice: allowCancelFallback
+                  ? "Cancel the task instead to archive it out of active lists while keeping its history."
+                  : prev.notice,
+                canCancelInstead: Boolean(allowCancelFallback),
+              }
+            : null
+        );
+      } else {
+        setDeleteConfirmPrompt((prev) =>
+          prev
+            ? {
+                ...prev,
+                error: err?.message || `Failed to delete ${kind}`,
+              }
+            : null
+        );
+      }
+    } finally {
+      isDeleteSubmittingRef.current = false;
+      setIsDeleteSubmitting(false);
+    }
+  }, [
+    deleteConfirmPrompt,
+    instanceId,
+    loadPlannerData,
+    setSelectedGoalId,
+    setSelectedNoteId,
+    setSelectedTaskId,
+  ]);
+
+  const resolveTaskDeleteConflictWithCancel = useCallback(async () => {
+    if (
+      !deleteConfirmPrompt ||
+      deleteConfirmPrompt.kind !== "task" ||
+      isDeleteSubmittingRef.current
+    ) {
+      return;
+    }
+    const { itemId } = deleteConfirmPrompt;
+    isDeleteSubmittingRef.current = true;
+    setIsDeleteSubmitting(true);
+    try {
+      const result = await handleCancelTask(itemId);
+      if (result?.ok || result?.pendingConfirmation) {
+        setDeleteConfirmPrompt(null);
+      } else if (result?.error) {
+        setDeleteConfirmPrompt((prev) =>
+          prev ? { ...prev, error: result.error } : null
+        );
+      }
+    } finally {
+      isDeleteSubmittingRef.current = false;
+      setIsDeleteSubmitting(false);
+    }
+  }, [deleteConfirmPrompt, handleCancelTask]);
 
   // 5. Focus Navigation
   const handleStartFocus = useCallback((taskOrTasks) => {
@@ -846,6 +1170,10 @@ export const usePlannerData = () => {
       hierarchyConfirmPrompt,
       setHierarchyConfirmPrompt,
       isHierarchyConfirmSubmitting,
+      deleteConfirmPrompt,
+      deletingNoteId:
+        deleteConfirmPrompt?.kind === "note" ? deleteConfirmPrompt.itemId : null,
+      isDeleteSubmitting,
     },
     actions: {
       toggleTaskStatus: handleToggleTaskStatus,
@@ -853,6 +1181,7 @@ export const usePlannerData = () => {
       removeFromToday: handleRemoveFromToday,
       saveTask: handleSaveTask,
       deleteTask: handleDeleteTask,
+      requestDeleteTask,
       cancelTask: handleCancelTask,
       createSubtask: handleCreateSubtask,
       requestReparent: handleRequestReparent,
@@ -862,8 +1191,13 @@ export const usePlannerData = () => {
       dismissHierarchyPrompt: () => setHierarchyConfirmPrompt(null),
       saveGoal: handleSaveGoal,
       deleteGoal: handleDeleteGoal,
+      requestDeleteGoal,
       saveNote: handleSaveNote,
       deleteNote: handleDeleteNote,
+      requestDeleteNote,
+      confirmDelete,
+      dismissDeleteConfirm,
+      resolveTaskDeleteConflictWithCancel,
       startFocus: handleStartFocus,
       confirmStartFocus: handleConfirmStartFocus,
       openCreateTask,

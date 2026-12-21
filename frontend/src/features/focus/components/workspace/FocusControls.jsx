@@ -8,6 +8,7 @@ import {
   Loader2,
   Coffee,
 } from "lucide-react";
+import { PHASES } from "../../runtime/constants.js";
 
 const PAUSE_REASONS = [
   { id: "Meeting", icon: "👥" },
@@ -36,10 +37,38 @@ export const FocusControls = ({
   onReset,
   onSkipBreak,
   onSelectPauseReason,
+  isZenMode = false,
+  config = {},
 }) => {
   const [isCustomOpen, setIsCustomOpen] = useState(false);
   const [customReason, setCustomReason] = useState("");
+  const compactLayout = Boolean(config?.compactLayout);
+  const showBreakReadyHint = config?.showBreakReadyHint !== false;
+  const showShortcutHints = config?.showShortcutHints !== false;
+  const showPauseReasons = config?.showPauseReasons !== false;
+  const dockStyle = config?.dockStyle || "pill";
+  const alignment = config?.alignment || "center";
+  const alignItemsClass =
+    alignment === "left"
+      ? "items-start"
+      : alignment === "right"
+        ? "items-end"
+        : "items-center";
+  const dockSurfaceClass =
+    dockStyle === "minimal"
+      ? "bg-transparent border border-transparent shadow-none"
+      : dockStyle === "soft"
+        ? "bg-secondary/45 border border-border/40 shadow-none"
+        : "bg-card border border-border/80 shadow-md";
   const isBreak = currentSegment?.type === "break";
+  const canSkipBreak = Boolean(
+    isBreak &&
+      !isCompleting &&
+      !currentSegment?.completedAt &&
+      (phase
+        ? phase === PHASES.READY || phase === PHASES.RUNNING || phase === PHASES.PAUSED
+        : true)
+  );
   const isBreakReady = isBreak && !isRunning && !isPaused && !isCompleting;
 
   useEffect(() => {
@@ -72,18 +101,28 @@ export const FocusControls = ({
   };
 
   return (
-    <div className="flex flex-col items-center justify-center gap-4 mt-6 select-none w-full max-w-md mx-auto">
-      <div className="flex items-center gap-3 p-1.5 rounded-full bg-secondary/40 backdrop-blur-xl border border-border/50 shadow-lg">
+    <div
+      className={`flex flex-col ${alignItemsClass} justify-center select-none w-full max-w-md mx-auto ${
+        compactLayout ? "gap-2 mt-1 sm:mt-2" : "gap-3 sm:gap-4 mt-2 sm:mt-4"
+      }`}
+    >
+      <div
+        className={`flex flex-wrap items-center justify-center ${dockSurfaceClass} max-w-full ${
+          compactLayout
+            ? "gap-1.5 p-1 rounded-2xl sm:rounded-full"
+            : "gap-2 sm:gap-3 p-1.5 rounded-3xl sm:rounded-full"
+        }`}
+      >
         {isCompleting ? (
-          <div className="flex items-center gap-2.5 px-8 py-3 rounded-full bg-primary/80 text-primary-foreground font-bold text-sm shadow-md cursor-wait">
-            <Loader2 size={18} className="animate-spin" />
+          <div className="flex items-center gap-2.5 px-8 py-3 rounded-full bg-primary/80 text-primary-foreground font-bold text-sm shadow-sm cursor-wait">
+            <Loader2 size={18} className="motion-safe:animate-spin" />
             <span>Completing...</span>
           </div>
         ) : isRunning ? (
           <button
             type="button"
             onClick={onPause}
-            className="flex items-center gap-2.5 px-9 py-3.5 rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-md hover:opacity-95 active:scale-95 transition-all"
+            className="flex items-center gap-2.5 px-7 sm:px-9 py-3 min-h-[44px] rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:opacity-95 motion-safe:active:scale-95 motion-safe:transition-all cursor-pointer"
           >
             <Pause size={18} fill="currentColor" />
             <span>Pause</span>
@@ -92,7 +131,7 @@ export const FocusControls = ({
           <button
             type="button"
             onClick={onResume}
-            className="flex items-center gap-2.5 px-9 py-3.5 rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-md hover:opacity-95 active:scale-95 transition-all"
+            className="flex items-center gap-2.5 px-9 py-3.5 rounded-full bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:opacity-95 motion-safe:active:scale-95 motion-safe:transition-all"
           >
             <Play size={18} fill="currentColor" />
             <span>Resume</span>
@@ -101,9 +140,9 @@ export const FocusControls = ({
           <button
             type="button"
             onClick={onStart}
-            className={`flex items-center gap-2.5 px-9 py-3.5 rounded-full font-bold text-sm shadow-md hover:opacity-95 active:scale-95 transition-all ${
+            className={`flex items-center gap-2.5 px-9 py-3.5 rounded-full font-bold text-sm shadow-sm hover:opacity-95 motion-safe:active:scale-95 motion-safe:transition-all ${
               isBreak
-                ? "bg-emerald-500 text-white hover:bg-emerald-600"
+                ? "bg-success text-success-foreground hover:bg-success/90"
                 : "bg-primary text-primary-foreground"
             }`}
           >
@@ -121,12 +160,14 @@ export const FocusControls = ({
           </button>
         )}
 
-        {isBreak && (
+        {canSkipBreak && (
           <button
             type="button"
             onClick={onSkipBreak}
-            className="flex items-center justify-center w-11 h-11 rounded-full bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground transition-all active:scale-95"
+            disabled={!canSkipBreak}
+            className="flex items-center justify-center w-11 h-11 rounded-full bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
             title="Skip Break"
+            aria-label="Skip Break"
           >
             <SkipForward size={17} />
           </button>
@@ -154,15 +195,15 @@ export const FocusControls = ({
       </div>
 
       {/* Transition / break ready cue */}
-      {isBreakReady && (
-        <p className="text-xs font-medium text-emerald-500 text-center">
+      {showBreakReadyHint && isBreakReady && (
+        <p className="text-xs font-medium text-success text-center">
           Break ready — start when you are ready or skip to the next focus block.
         </p>
       )}
 
       {/* Pause reasons selector */}
-      {isPaused && (
-        <div className="w-full flex flex-col items-center gap-2 pt-2 animate-in fade-in slide-in-from-top-2 duration-300">
+      {showPauseReasons && isPaused && (
+        <div className="w-full flex flex-col items-center gap-2 pt-2 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-2 motion-safe:duration-300">
           <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
             {activePauseReason
               ? `Paused · ${activePauseReason}`
@@ -180,10 +221,10 @@ export const FocusControls = ({
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => handleReasonClick(r.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold motion-safe:transition-colors border ${
                     isSelected
-                      ? "bg-primary text-primary-foreground border-primary shadow-sm scale-105"
-                      : "bg-secondary/60 text-muted-foreground border-border/40 hover:text-foreground hover:bg-secondary"
+                      ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                      : "bg-secondary/60 text-muted-foreground border-border/60 hover:text-foreground hover:bg-secondary"
                   }`}
                 >
                   <span>{r.icon}</span>
@@ -224,20 +265,30 @@ export const FocusControls = ({
       )}
 
       {/* Keyboard shortcuts reminder */}
-      <div className="text-[11px] text-muted-foreground/70 text-center tracking-wide mt-2">
-        <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
-          Space
-        </kbd>{" "}
-        Start/Pause •{" "}
-        <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
-          R
-        </kbd>{" "}
-        Reset •{" "}
-        <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
-          Z
-        </kbd>{" "}
-        Zen
-      </div>
+      {showShortcutHints && (
+        <div className="text-[11px] text-muted-foreground/70 text-center tracking-wide mt-1 sm:mt-2 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+          <span>
+            <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
+              Space
+            </kbd>{" "}
+            Start/Pause
+          </span>
+          <span aria-hidden="true">•</span>
+          <span>
+            <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
+              R
+            </kbd>{" "}
+            Reset
+          </span>
+          <span aria-hidden="true">•</span>
+          <span>
+            <kbd className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground font-mono text-[10px]">
+              Z
+            </kbd>{" "}
+            {isZenMode ? "Exit Zen" : "Zen"}
+          </span>
+        </div>
+      )}
     </div>
   );
 };

@@ -71,24 +71,289 @@ function sfc32(a, b, c, d) {
 }
 
 const SAMPLE_SUBJECTS = [
-  "Algorithms & Data Structures",
-  "System Architecture",
-  "Frontend Engineering",
-  "Database Optimization",
-  "Distributed Systems",
-  "Cloud Infrastructure",
+  {
+    title: "Algorithms & Data Structures",
+    description:
+      "[dev-data] Strengthen problem-solving fluency across graphs, trees, dynamic programming, and complexity trade-offs through deliberate daily practice.",
+  },
+  {
+    title: "System Architecture",
+    description:
+      "[dev-data] Design resilient, observable backend services with clear module boundaries, clean failure modes, and predictable latency under load.",
+  },
+  {
+    title: "Frontend Engineering",
+    description:
+      "[dev-data] Build responsive, accessible React interfaces with crisp interaction design, disciplined state ownership, and smooth rendering performance.",
+  },
+  {
+    title: "Database Optimization",
+    description:
+      "[dev-data] Improve PostgreSQL query performance through composite indexing, execution plan profiling, connection pooling, and schema normalization.",
+  },
+  {
+    title: "Distributed Systems",
+    description:
+      "[dev-data] Master consensus fundamentals, idempotent retries, backpressure, caching consistency, and graceful degradation across unreliable networks.",
+  },
+  {
+    title: "Cloud Infrastructure",
+    description:
+      "[dev-data] Automate repeatable deployments, tighten least-privilege IAM policies, and build reliable alerting around real user-facing SLOs.",
+  },
+  {
+    title: "API Security & Auth",
+    description:
+      "[dev-data] Audit session lifecycle handling, CSRF defenses, rate limiting, and token rotation flows across web and desktop clients.",
+  },
+  {
+    title: "Technical Writing",
+    description:
+      "[dev-data] Produce clear architecture decision records, runbooks, and onboarding guides that help teammates move faster with fewer ambiguities.",
+  },
+  {
+    title: "Product Discovery",
+    description:
+      "[dev-data] Synthesize user interviews, workflow friction logs, and retention metrics into high-leverage roadmap bets with measurable outcomes.",
+  },
+  {
+    title: "Design Systems",
+    description:
+      "[dev-data] Standardize semantic color tokens, typography hierarchy, spacing rhythm, and accessible interactive primitives across every theme.",
+  },
 ];
 
 const SAMPLE_TASK_TEMPLATES = [
-  "Implement balanced binary search tree rotations",
-  "Design multi-tier caching layer with Redis",
-  "Draft OpenAPI specification document",
-  "Solve 3 medium algorithmic problem sets",
-  "Refactor atomic state reducer hooks",
-  "Optimize PostgreSQL index execution plan",
-  "Implement JWT refresh token rotation logic",
-  "Profile web application rendering performance",
+  {
+    title: "Implement balanced binary search tree rotations",
+    description:
+      "[dev-data] Cover LL, RR, LR, and RL rebalancing cases with unit tests verifying height invariants after sequential insertions and deletions.",
+    estimatedMinutes: 50,
+  },
+  {
+    title: "Design multi-tier caching layer with Redis",
+    description:
+      "[dev-data] Draft key-naming conventions, TTL jitter rules, and invalidation hooks to prevent stampedes on hot summary endpoints.",
+    estimatedMinutes: 60,
+  },
+  {
+    title: "Draft OpenAPI specification document",
+    description:
+      "[dev-data] Document request validation rules, error envelope codes, and pagination cursor examples for tasks, routines, and sessions.",
+    estimatedMinutes: 45,
+  },
+  {
+    title: "Solve 3 medium algorithmic problem sets",
+    description:
+      "[dev-data] Time-box 25 minutes per problem, write down the brute-force baseline first, and record complexity notes after solving.",
+    estimatedMinutes: 75,
+  },
+  {
+    title: "Refactor atomic state reducer hooks",
+    description:
+      "[dev-data] Separate derived selectors from dispatch commands so background ticks never force sibling workspace panels to re-render.",
+    estimatedMinutes: 45,
+  },
+  {
+    title: "Optimize PostgreSQL index execution plan",
+    description:
+      "[dev-data] Run EXPLAIN ANALYZE on slow range queries and test partial composite indexes on (user_id, product_date) lookups.",
+    estimatedMinutes: 55,
+  },
+  {
+    title: "Implement JWT refresh token rotation logic",
+    description:
+      "[dev-data] Add reuse detection, short-lived access TTLs, and explicit revocation on logout across both web and desktop clients.",
+    estimatedMinutes: 60,
+  },
+  {
+    title: "Profile web application rendering performance",
+    description:
+      "[dev-data] Capture commit timings during drag-and-drop and list filtering; isolate expensive derived computations behind memoized maps.",
+    estimatedMinutes: 40,
+  },
+  {
+    title: "Write runbook for database failover drills",
+    description:
+      "[dev-data] Outline pre-flight health checks, replica promotion steps, smoke-test queries, and rollback criteria with realistic timing estimates.",
+    estimatedMinutes: 35,
+  },
+  {
+    title: "Review PRs for accessibility and keyboard nav",
+    description:
+      "[dev-data] Verify focus rings, tab order, aria-expanded states, and reduced-motion fallbacks on dialogs, drawers, and dropdown menus.",
+    estimatedMinutes: 30,
+  },
+  {
+    title: "Benchmark API throughput under burst traffic",
+    description:
+      "[dev-data] Compare p95 and p99 latency before and after pooling changes and confirm rate-limiter headers respond accurately.",
+    estimatedMinutes: 50,
+  },
+  {
+    title: "Synthesize weekly user feedback interviews",
+    description:
+      "[dev-data] Group recurring friction points across planning, focus recovery, and history filtering into ranked product improvements.",
+    estimatedMinutes: 40,
+  },
+  {
+    title: "Audit theme token contrast ratios",
+    description:
+      "[dev-data] Verify primary text, muted metadata, success, warning, and destructive badges meet readable contrast on light and dark themes.",
+    estimatedMinutes: 35,
+  },
+  {
+    title: "Clean up stale feature flags and dead exports",
+    description:
+      "[dev-data] Confirm unused branches have zero runtime references, remove obsolete wrappers, and keep the full test suite green.",
+    estimatedMinutes: 25,
+  },
+  {
+    title: "Draft RFC for background job idempotency",
+    description:
+      "[dev-data] Define deduplication keys, poison-pill quarantine rules, and safe retry backoff curves for nightly aggregation workers.",
+    estimatedMinutes: 45,
+  },
+  {
+    title: "Build regression tests for timezone rollovers",
+    description:
+      "[dev-data] Test midnight boundaries in UTC-8, UTC+0, and UTC+5:30 to confirm daily stats and streaks never drift across calendar dates.",
+    estimatedMinutes: 50,
+  },
 ];
+
+const SAMPLE_PAUSE_REASONS = [
+  "Team Standup",
+  "Quick Coffee Break",
+  "Urgent Slack Thread",
+  "Phone Call",
+  "Waiting on CI Build",
+  "Refilled Water",
+  "Brief Stretch",
+  "Design Review Sync",
+];
+
+const COMPLETED_REFLECTIONS = [
+  "Locked in quickly after closing Slack. Finished the core implementation and left clean tests passing before taking a break.",
+  "Good momentum once I broke the first problem into smaller checkpoints. Only one edge case left to verify tomorrow morning.",
+  "Deep, uninterrupted block. Caught a subtle state synchronization issue early by writing out the transition table on paper first.",
+  "Energy felt slightly lower than usual, so I focused on incremental cleanup and documentation instead of rushing a risky refactor.",
+  "Cleared the bottleneck that slowed me down yesterday. Profiling first saved at least half an hour of guessing.",
+  "Stayed disciplined with the timer and skipped context switching. Reviewed every changed line before marking the task done.",
+  "Steady pace throughout. Writing a quick failing test before editing made the fix obvious and kept the diff remarkably small.",
+  "Wrapped up slightly ahead of estimate and used the remaining minutes to jot down follow-up ideas and open questions.",
+];
+
+const ABANDONED_REFLECTIONS = [
+  "Pulled into an urgent production issue halfway through. Saved my current notes so I can resume cleanly in the next block.",
+  "Too many incoming messages broke focus early. Need to silence notifications and close unrelated tabs before restarting.",
+  "Realized the task scope was larger than expected and needs splitting into two smaller subtasks before continuing.",
+  "Fatigue hit hard after back-to-back meetings. Stepping away for a short walk and rescheduling the remaining work for tomorrow.",
+  "Blocked waiting on clarification from the design team. Documented the two open trade-offs in the linked note.",
+  "Got distracted debugging an unrelated flaky test. Next time I will log it in the backlog and stay on the active task.",
+];
+
+const OCCURRENCE_NOTES = {
+  completed: [
+    "[dev-data] Completed within planned window; verified tests and updated linked notes.",
+    "[dev-data] Wrapped cleanly with zero open blockers.",
+    "[dev-data] Done after splitting into two focused intervals.",
+  ],
+  rescheduled: [
+    "[dev-data] Rescheduled due to overflowing afternoon capacity and meeting creep.",
+    "[dev-data] Moved to next day to protect deep-work block for higher-priority milestone.",
+    "[dev-data] Deferred after uncovering an upstream dependency needing review.",
+  ],
+  missed: [
+    "[dev-data] Ran out of energy before starting; reassess priority during tomorrow's planning.",
+    "[dev-data] Unplanned urgent work displaced this block.",
+  ],
+  partially_completed: [
+    "[dev-data] Core logic working locally; test coverage and edge cases remaining.",
+    "[dev-data] Drafted outline and first section; needs final polish pass.",
+  ],
+};
+
+function buildRichFixtureNote({ task, goalTitle, pDate, variantIndex }) {
+  const shortTitle = task.title.length > 48 ? `${task.title.slice(0, 48)}…` : task.title;
+  const templates = [
+    {
+      title: `Architecture Notes — ${shortTitle}`,
+      isPinned: true,
+      content:
+        `<h2>Context (${pDate})</h2>` +
+        `<p>Working toward <strong>${goalTitle}</strong>. Spent the morning mapping out constraints before touching code so the implementation stays minimal and easy to reason about.</p>` +
+        `<h3>Key Decisions</h3>` +
+        `<ul>` +
+        `<li>Keep the core transition pure and isolate side effects behind a narrow command boundary.</li>` +
+        `<li>Prefer <code>Map</code>/<code>Set</code> lookups over nested array filtering when datasets grow past a few hundred entries.</li>` +
+        `<li>Add explicit retry and rollback states whenever background requests fail.</li>` +
+        `</ul>` +
+        `<blockquote><p>Measure first, optimize only the actual hot path, and write down invariants so regressions show up immediately.</p></blockquote>` +
+        `<h3>Next Steps</h3>` +
+        `<ul><li>Finish integration tests covering empty, partial-error, and account-switch paths.</li><li>Review responsive layout behavior on narrow laptop and tablet widths.</li></ul>` +
+        `<p><em>[dev-data]</em></p>`,
+    },
+    {
+      title: `Session Reflection — ${pDate}`,
+      isPinned: false,
+      content:
+        `<h2>What Went Well</h2>` +
+        `<p>Breaking <strong>${task.title}</strong> into crisp 25–45 minute checkpoints kept resistance low. Having the linked checklist visible removed the urge to check email between steps.</p>` +
+        `<h3>Friction Observed</h3>` +
+        `<ul>` +
+        `<li>Underestimated time spent reading existing edge-case tests by about 15 minutes.</li>` +
+        `<li>Mid-afternoon energy dipped noticeably after two consecutive syncs.</li>` +
+        `</ul>` +
+        `<h3>Adjustment for Tomorrow</h3>` +
+        `<p>Protect the first 90 minutes of the morning for the highest-cognitive-load block under <strong>${goalTitle}</strong> and push admin triage until after lunch.</p>` +
+        `<p><em>[dev-data]</em></p>`,
+    },
+    {
+      title: `Research & Open Questions — ${shortTitle}`,
+      isPinned: false,
+      content:
+        `<h2>Findings</h2>` +
+        `<p>Documented trade-offs encountered while working on <strong>${task.title}</strong> (${pDate}).</p>` +
+        `<ul>` +
+        `<li><strong>Option A:</strong> Keep client state ephemeral with explicit refetch on window focus — simpler, slightly higher network chatter.</li>` +
+        `<li><strong>Option B:</strong> Cache per user with short TTL and background invalidation — snappier tab switches and resilient to transient failures.</li>` +
+        `</ul>` +
+        `<h3>Open Questions</h3>` +
+        `<ul><li>How should stale-in-flight responses behave during rapid account switching?</li><li>What metrics prove the new flow reduced time-to-complete in real sessions?</li></ul>` +
+        `<p><em>[dev-data]</em></p>`,
+    },
+    {
+      title: `Weekly Review Checkpoint (${pDate})`,
+      isPinned: true,
+      content:
+        `<h2>Progress Summary</h2>` +
+        `<p>Solid momentum this week on <strong>${goalTitle}</strong>. Completed the primary milestones ahead of schedule and trimmed unnecessary complexity from older helper modules.</p>` +
+        `<h3>Highlights</h3>` +
+        `<ul>` +
+        `<li>Consistent morning focus rhythm with fewer mid-session pauses.</li>` +
+        `<li>Cleaner separation between optimistic UI updates and confirmed server persistence.</li>` +
+        `<li>Better end-of-day wrap-ups reduced morning decision fatigue.</li>` +
+        `</ul>` +
+        `<h3>Carry Over</h3>` +
+        `<p>Revisit <em>${task.title}</em> once dependent API contracts are finalized.</p>` +
+        `<p><em>[dev-data]</em></p>`,
+    },
+    {
+      title: `Debugging Log — ${shortTitle}`,
+      isPinned: false,
+      content:
+        `<h2>Symptom</h2>` +
+        `<p>Noticed intermittent drift when switching tabs during longer work blocks on <strong>${task.title}</strong>.</p>` +
+        `<h3>Root Cause</h3>` +
+        `<p>Cached snapshots were occasionally arriving out of order after a quick filter change, overwriting newer local state with stale data.</p>` +
+        `<h3>Fix Verified</h3>` +
+        `<ul><li>Tagged async requests with a monotonically increasing sequence ref.</li><li>Ignored late responses whose sequence or active user ID no longer matched.</li><li>Added regression test covering out-of-order promise resolution.</li></ul>` +
+        `<p><em>[dev-data]</em></p>`,
+    },
+  ];
+  return templates[variantIndex % templates.length];
+}
 
 export default class DeveloperDataService {
   /**
@@ -515,36 +780,37 @@ export default class DeveloperDataService {
       notesCreated: 0,
     };
 
-    // 2. Create Goals with [dev-data] tag for provenance
-    const sampleGoalsSpec = [
-      SAMPLE_SUBJECTS[Math.floor(rand() * SAMPLE_SUBJECTS.length)],
-      SAMPLE_SUBJECTS[Math.floor(rand() * SAMPLE_SUBJECTS.length)],
-    ];
+    // 2. Create distinct Goals with realistic descriptions & [dev-data] provenance tag
+    const shuffledSubjects = [...SAMPLE_SUBJECTS].sort(() => rand() - 0.5);
+    const numGoalsToCreate = Math.min(3, Math.max(2, sim.numGoals || 2));
+    const sampleGoalsSpec = shuffledSubjects.slice(0, numGoalsToCreate);
     const createdGoalIds = [];
+    const createdGoalTitlesById = new Map();
 
     const firstDate = sim.dateList[0];
     const lastDate = sim.dateList[sim.dateList.length - 1];
 
-    for (const gTitle of sampleGoalsSpec) {
+    for (const gSpec of sampleGoalsSpec) {
       try {
         const [newGoal] = await db
           .insert(goals)
           .values({
             userId: targetUser.id,
-            title: gTitle,
-            description: `[dev-data] Goal generated via Developer Fixture (${profile})`,
+            title: gSpec.title,
+            description: gSpec.description,
             status: "active",
-            progress: (rand() * 85).toFixed(2),
+            progress: (20 + rand() * 65).toFixed(2),
             color: ["#6366f1", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"][
               Math.floor(rand() * 5)
             ],
             startDate: firstDate,
-            dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+            dueDate: new Date(Date.now() + (21 + Math.floor(rand() * 40)) * 86400000).toISOString().slice(0, 10),
           })
           .returning({ id: goals.id });
 
         if (newGoal?.id) {
           createdGoalIds.push(newGoal.id);
+          createdGoalTitlesById.set(newGoal.id, gSpec.title);
           generatedRecordCounts.goalsCreated++;
         }
       } catch (err) {
@@ -552,11 +818,11 @@ export default class DeveloperDataService {
       }
     }
 
-    // 3. Create Tasks with [dev-data] tag
+    // 3. Create distinct Tasks with rich descriptions & [dev-data] tag
+    const shuffledTasks = [...SAMPLE_TASK_TEMPLATES].sort(() => rand() - 0.5);
     const createdTasks = [];
     for (let t = 0; t < sim.numTasks; t++) {
-      const templateTitle =
-        SAMPLE_TASK_TEMPLATES[(t + Math.floor(rand() * 5)) % SAMPLE_TASK_TEMPLATES.length];
+      const template = shuffledTasks[t % shuffledTasks.length];
       const goalId =
         createdGoalIds.length > 0 ? createdGoalIds[t % createdGoalIds.length] : null;
 
@@ -566,8 +832,9 @@ export default class DeveloperDataService {
           .values({
             userId: targetUser.id,
             goalId,
-            title: templateTitle,
-            description: `[dev-data] Synthetic task for ${profile} scenario.`,
+            title: template.title,
+            description: template.description,
+            estimatedMinutes: template.estimatedMinutes,
             status: rand() > 0.35 ? "completed" : "todo",
             priority: ["low", "medium", "high"][Math.floor(rand() * 3)],
             orderIndex: t,
@@ -641,7 +908,10 @@ export default class DeveloperDataService {
                 : null,
             snapshotTitle: taskObj.title,
             snapshotPriority: taskObj.priority || "medium",
-            notes: outcome === "rescheduled" ? "[dev-data] Rescheduled due to capacity" : "[dev-data]",
+            notes: (() => {
+              const pool = OCCURRENCE_NOTES[outcome] || OCCURRENCE_NOTES.completed;
+              return pool[Math.floor(rand() * pool.length)];
+            })(),
           });
           generatedRecordCounts.occurrencesCreated++;
         } catch (err) {
@@ -812,7 +1082,10 @@ export default class DeveloperDataService {
                 startTime: pauseStart,
                 endTime: pauseEnd,
                 durationSeconds: 60,
-                reason: "Manual Pause",
+                reason:
+                  SAMPLE_PAUSE_REASONS[
+                    Math.floor(rand() * SAMPLE_PAUSE_REASONS.length)
+                  ],
               });
               generatedRecordCounts.pauseEventsCreated++;
             } catch (err) {
@@ -824,11 +1097,15 @@ export default class DeveloperDataService {
           try {
             const mood = isAbandoned ? 2 : Math.min(5, Math.floor(3 + rand() * 3));
             const focus = isAbandoned ? 2 : Math.min(5, Math.floor(3 + rand() * 3));
+            const reflectionPool = isAbandoned
+              ? ABANDONED_REFLECTIONS
+              : COMPLETED_REFLECTIONS;
             await db.insert(sessionFeedback).values({
               sessionId: createdSession.id,
               moodRating: mood,
               focusRating: focus,
-              distractionsNotes: isAbandoned ? "Interrupted by notifications" : "Productive session",
+              distractionsNotes:
+                reflectionPool[Math.floor(rand() * reflectionPool.length)],
               submittedAt: new Date(actualEndTime.getTime() + 15000),
             });
             generatedRecordCounts.feedbackCreated++;
@@ -845,17 +1122,32 @@ export default class DeveloperDataService {
         }
       }
 
-      // (c) Occasional Notes creation (1-2 notes across the timeline)
-      if (dayIdx === Math.floor(sim.simulatedDays.length / 2) && createdTasks.length > 0) {
+      // (c) Rich multi-paragraph Notes creation across the timeline (every ~5 days, capped cleanly)
+      const noteStride = Math.max(3, Math.floor(sim.simulatedDays.length / 6));
+      if (
+        createdTasks.length > 0 &&
+        dayIdx > 0 &&
+        dayIdx % noteStride === 0 &&
+        generatedRecordCounts.notesCreated < 8
+      ) {
         try {
-          const tNote = createdTasks[0];
+          const tNote =
+            createdTasks[generatedRecordCounts.notesCreated % createdTasks.length];
+          const goalTitle =
+            createdGoalTitlesById.get(tNote.goalId) || "Core Engineering";
+          const built = buildRichFixtureNote({
+            task: tNote,
+            goalTitle,
+            pDate,
+            variantIndex: generatedRecordCounts.notesCreated,
+          });
           await db.insert(notes).values({
             userId: targetUser.id,
             goalId: tNote.goalId,
             taskId: tNote.id,
-            title: `Engineering Log - ${tNote.title.slice(0, 40)}`,
-            content: `[dev-data] Implementation progress captured during fixture generation for ${pDate}.`,
-            isPinned: false,
+            title: built.title,
+            content: built.content,
+            isPinned: built.isPinned,
           });
           generatedRecordCounts.notesCreated++;
         } catch (err) {
@@ -986,15 +1278,19 @@ export default class DeveloperDataService {
         .where(inArray(goals.id, devGoalIds));
     }
 
-    // 8. Delete dev Notes
-    await db
+    // 8. Delete dev Notes (supports both leading-tag legacy notes and rich HTML notes)
+    const deletedNotes = await db
       .delete(notes)
       .where(
         and(
           eq(notes.userId, targetUser.id),
-          like(notes.content, "[dev-data]%")
+          or(
+            like(notes.content, "[dev-data]%"),
+            like(notes.content, "%[dev-data]%")
+          )
         )
-      );
+      )
+      .returning({ id: notes.id });
 
     // 9. Clean up empty DailyStats dates and recalculate streak
     try {
@@ -1005,11 +1301,12 @@ export default class DeveloperDataService {
 
     return {
       success: true,
-      message: `Cleaned up ${devSessionIds.length} dev sessions, ${devTaskIds.length} dev tasks, and ${devGoalIds.length} dev goals for ${targetUser.fullName || targetUser.username}. Real user data preserved.`,
+      message: `Cleaned up ${devSessionIds.length} dev sessions, ${devTaskIds.length} dev tasks, ${devGoalIds.length} dev goals, and ${deletedNotes.length} dev notes for ${targetUser.fullName || targetUser.username}. Real user data preserved.`,
       cleaned: {
         sessions: devSessionIds.length,
         tasks: devTaskIds.length,
         goals: devGoalIds.length,
+        notes: deletedNotes.length,
       },
     };
   }

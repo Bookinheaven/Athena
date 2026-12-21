@@ -37,7 +37,12 @@ class StreakController {
     try {
       const type = req.params.type;
       const userId = req.user.id;
-      const data = await StreakService.getSpecificField(userId, type);
+      const data = await StreakService.getSpecificField(
+        userId,
+        type,
+        new Date(),
+        req.timezone
+      );
       const obj = data && typeof data.toObject === "function" ? data.toObject() : (data || {});
       res.status(200).json({ success: true, ...obj });
     } catch (err) {

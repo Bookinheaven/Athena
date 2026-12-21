@@ -10,9 +10,34 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getUserScopedKey } from '../../../../services/userStateService.js';
+import {
+  getUserScopedKey,
+  registerTransientCacheCleaner,
+} from '../../../../services/userStateService.js';
 import userService from '../../../../services/userService.js';
 import { APP_EVENTS } from '@/config/events';
+
+const inFlightSettingsFetchByUser = new Map();
+
+registerTransientCacheCleaner(() => {
+  inFlightSettingsFetchByUser.clear();
+});
+
+function fetchSessionSettingsCoalesced(userId) {
+  const key = String(userId);
+  if (inFlightSettingsFetchByUser.has(key)) {
+    return inFlightSettingsFetchByUser.get(key);
+  }
+  const reqPromise = userService.getSettings('session');
+  inFlightSettingsFetchByUser.set(key, reqPromise);
+  const cleanup = () => {
+    if (inFlightSettingsFetchByUser.get(key) === reqPromise) {
+      inFlightSettingsFetchByUser.delete(key);
+    }
+  };
+  reqPromise.then(cleanup, cleanup);
+  return reqPromise;
+}
 
 export const DEFAULT_FOCUS_DURATION_SECONDS = 25 * 60; // 1500s
 export const MIN_FOCUS_DURATION_SECONDS = 300;
@@ -147,7 +172,7 @@ export function useFocusSettings(userId) {
     }
 
     setIsLoading(true);
-    userService.getSettings('session')
+    fetchSessionSettingsCoalesced(userId)
       .then((res) => {
         if (!active || !res?.settings) return;
         const merged = syncFocusSettingsCache(userId, res.settings);

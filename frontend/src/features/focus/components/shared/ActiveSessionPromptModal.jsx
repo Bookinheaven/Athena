@@ -1,5 +1,7 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { Play, RotateCcw, Clock, Target, Calendar, Sparkles } from "lucide-react";
+import { useFullscreenElement } from "@/hooks/useFullscreenElement";
 
 /**
  * Format relative time or friendly string for session startedAt / createdAt
@@ -33,7 +35,9 @@ export const ActiveSessionPromptModal = ({
   incomingContext,
   onResume,
   onStartNew,
+  container,
 }) => {
+  const fullscreenEl = useFullscreenElement();
   if (!session) return null;
 
   const plannedMinutes = Math.round((session.plannedDuration || 1500) / 60);
@@ -48,7 +52,7 @@ export const ActiveSessionPromptModal = ({
     incomingContext.title !== sessionTitle
   );
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
@@ -164,6 +168,9 @@ export const ActiveSessionPromptModal = ({
       </div>
     </div>
   );
+
+  const portalTarget = container ?? fullscreenEl;
+  return portalTarget ? createPortal(modalContent, portalTarget) : modalContent;
 };
 
 export default ActiveSessionPromptModal;

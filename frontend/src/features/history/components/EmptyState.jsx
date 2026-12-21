@@ -1,4 +1,4 @@
-import { CalendarX2, Coffee, CheckCircle2, Clock } from "lucide-react";
+import { Calendar, CalendarX2, Coffee, CheckCircle2, Clock } from "lucide-react";
 
 /**
  * Context-aware empty states for History.
@@ -15,10 +15,19 @@ export function EmptyState({ type = "completely_empty", message, action }) {
         message ||
         "No intentional work was scheduled for this day. Streak remains neutral and unaffected.",
     },
+    future_unplanned: {
+      icon: Calendar,
+      iconColor: "text-muted-foreground/65",
+      bgColor: "bg-muted/30",
+      title: "Nothing Scheduled Yet",
+      description:
+        message ||
+        "No tasks, routines, or focus sessions are scheduled for this upcoming date yet.",
+    },
     plan_no_sessions: {
       icon: Clock,
-      iconColor: "text-amber-500/70",
-      bgColor: "bg-amber-500/10",
+      iconColor: "text-warning",
+      bgColor: "bg-warning/10",
       title: "No Sessions Executed",
       description:
         message ||
@@ -26,8 +35,8 @@ export function EmptyState({ type = "completely_empty", message, action }) {
     },
     sessions_no_tasks: {
       icon: CheckCircle2,
-      iconColor: "text-blue-500/70",
-      bgColor: "bg-blue-500/10",
+      iconColor: "text-info",
+      bgColor: "bg-info/10",
       title: "Ad-Hoc Focus",
       description:
         message ||
@@ -64,7 +73,7 @@ export function EmptyState({ type = "completely_empty", message, action }) {
   const Icon = config.icon;
 
   return (
-    <div className="flex flex-col items-center justify-center p-8 rounded-2xl border border-border/40 bg-card/40 text-center animate-in fade-in duration-200">
+    <div className="flex flex-col items-center justify-center p-8 rounded-2xl border border-border/40 bg-card/60 text-center motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
       <div className={`p-3 rounded-2xl ${config.bgColor} mb-3`}>
         <Icon className={`w-6 h-6 ${config.iconColor}`} />
       </div>

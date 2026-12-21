@@ -49,8 +49,10 @@ class SessionService {
     if (scheduleBlockId) {
       resolvedScheduleBlock = await scheduleBlockRepository.findById(scheduleBlockId);
 
-      if (!resolvedScheduleBlock) {
-        throw new Error("ScheduleBlock not found or access denied");
+      if (!resolvedScheduleBlock || String(resolvedScheduleBlock.userId) !== String(userId)) {
+        const err = new Error("ScheduleBlock not found or access denied");
+        err.statusCode = 404;
+        throw err;
       }
 
       if (resolvedScheduleBlock.status === "completed") {

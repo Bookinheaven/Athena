@@ -6,6 +6,7 @@ import {
   boolean,
   timestamp,
   index,
+  foreignKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { users } from "./users.js";
@@ -19,12 +20,8 @@ export const notes = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    goalId: uuid("goal_id").references(() => goals.id, {
-      onDelete: "set null",
-    }),
-    taskId: uuid("task_id").references(() => tasks.id, {
-      onDelete: "set null",
-    }),
+    goalId: uuid("goal_id"),
+    taskId: uuid("task_id"),
     title: varchar("title", { length: 200 }).notNull().default(""),
     content: text("content").notNull(),
     isPinned: boolean("is_pinned").notNull().default(false),
@@ -43,5 +40,15 @@ export const notes = pgTable(
     index("idx_notes_user_id").on(table.userId),
     index("idx_notes_task_id").on(table.taskId),
     index("idx_notes_goal_id").on(table.goalId),
+    foreignKey({
+      name: "fk_notes_goal_owner",
+      columns: [table.goalId, table.userId],
+      foreignColumns: [goals.id, goals.userId],
+    }).onDelete("set null"),
+    foreignKey({
+      name: "fk_notes_task_owner",
+      columns: [table.taskId, table.userId],
+      foreignColumns: [tasks.id, tasks.userId],
+    }).onDelete("set null"),
   ]
 );

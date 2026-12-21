@@ -1,11 +1,68 @@
 import { useState, useRef, useMemo, useEffect } from "react";
 import { Plus } from "lucide-react";
+import toast from "react-hot-toast";
 import ScheduleBlockItem from "./ScheduleBlockItem.jsx";
 import { START_HOUR, END_HOUR, TOTAL_MINUTES } from "../hooks/useTimelineData.js";
 import { getTodayProductDate } from "@/utils/dateUtils.js";
 
 const HOURS = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => START_HOUR + i);
 const HOUR_HEIGHT_PX = 72;
+
+export function resolveTimelineDropPlacement({
+  clientY,
+  gridTop,
+  gridHeight,
+  selectedDate,
+  durationMinutes = 60,
+  blocks = [],
+  excludeBlockId = null,
+}) {
+  if (!selectedDate || !Number.isFinite(gridHeight) || gridHeight <= 0) {
+    return { valid: false, reason: "invalid_grid", message: "Invalid drop target." };
+  }
+  const safeDuration = Math.max(15, Math.min(TOTAL_MINUTES, Number(durationMinutes) || 60));
+  const offsetY = clientY - gridTop;
+  const ratio = Math.max(0, Math.min(1, offsetY / gridHeight));
+  const rawMinutes = Math.round(ratio * TOTAL_MINUTES) + START_HOUR * 60;
+  const rawSnapped = Math.floor(rawMinutes / 15) * 15;
+  const maxStartMinutes = END_HOUR * 60 - safeDuration;
+  const clampedStartMinutes = Math.max(START_HOUR * 60, Math.min(maxStartMinutes, rawSnapped));
+
+  const [year, month, day] = selectedDate.split("-").map(Number);
+  const startHour = Math.floor(clampedStartMinutes / 60);
+  const startMin = clampedStartMinutes % 60;
+  const startTime = new Date(year, month - 1, day, startHour, startMin, 0, 0);
+  const endTime = new Date(startTime.getTime() + safeDuration * 60 * 1000);
+
+  const startMs = startTime.getTime();
+  const endMs = endTime.getTime();
+  const overlaps = blocks.some((b) => {
+    const bId = b?._id || b?.id;
+    if (excludeBlockId && bId && String(bId) === String(excludeBlockId)) {
+      return false;
+    }
+    const bStart = new Date(b.startTime).getTime();
+    const bEnd = new Date(b.endTime).getTime();
+    if (Number.isNaN(bStart) || Number.isNaN(bEnd)) return false;
+    return startMs < bEnd && endMs > bStart;
+  });
+
+  if (overlaps) {
+    return {
+      valid: false,
+      reason: "overlap",
+      message: "This time overlaps an existing scheduled block.",
+    };
+  }
+
+  return {
+    valid: true,
+    startTime,
+    endTime,
+    durationMinutes: safeDuration,
+    startMinutes: clampedStartMinutes,
+  };
+}
 
 function getCurrentTimelineMinute() {
   const now = new Date();
@@ -19,6 +76,7 @@ export default function TimelineGrid({
   onCreateBlock,
   onUpdateBlock,
   onDeleteBlock,
+  onEditBlock,
   onStartFocus,
   onEmptySlotClick,
 }) {
@@ -65,10 +123,32 @@ export default function TimelineGrid({
       const endMins = startMins + dur;
       return {
         block,
+        id: String(block._id || block.id || `${startMins}-${endMins}`),
         startMins,
         endMins,
       };
     });
+
+    const minDayMins = START_HOUR * 60;
+    const maxDayMins = END_HOUR * 60;
+    const boundsById = new Map();
+    for (const item of parsedBlocks) {
+      let minBoundary = minDayMins;
+      let maxBoundary = maxDayMins;
+      for (const other of parsedBlocks) {
+        if (other.id === item.id) continue;
+        if (other.endMins <= item.startMins && other.endMins > minBoundary) {
+          minBoundary = other.endMins;
+        }
+        if (other.startMins >= item.endMins && other.startMins < maxBoundary) {
+          maxBoundary = other.startMins;
+        }
+      }
+      boundsById.set(item.id, {
+        minBoundaryMinutes: minBoundary,
+        maxBoundaryMinutes: maxBoundary,
+      });
+    }
 
     // Sort blocks by visual start minutes
     const sorted = [...parsedBlocks].sort((a, b) => a.startMins - b.startMins);
@@ -114,10 +194,13 @@ export default function TimelineGrid({
           columns.push(item.endMins);
         }
 
+        const bounds = boundsById.get(item.id);
         result.push({
           block: item.block,
           column: assignedCol,
           totalColumns: columns.length,
+          minBoundaryMinutes: bounds?.minBoundaryMinutes ?? minDayMins,
+          maxBoundaryMinutes: bounds?.maxBoundaryMinutes ?? maxDayMins,
         });
       }
 
@@ -146,8 +229,11 @@ export default function TimelineGrid({
     const ratio = Math.max(0, Math.min(1, offsetY / rect.height));
 
     const rawMinutes = Math.round(ratio * TOTAL_MINUTES) + START_HOUR * 60;
-    const snappedMinutes = Math.floor(rawMinutes / 15) * 15; // snap to 15 min
-    const durationMinutes = 60; // default 60 min preview
+    const snappedMinutes = Math.max(
+      START_HOUR * 60,
+      Math.min(END_HOUR * 60 - 15, Math.floor(rawMinutes / 15) * 15)
+    );
+    const durationMinutes = Math.min(60, END_HOUR * 60 - snappedMinutes);
 
     setDragPreview((prev) => {
       if (
@@ -195,21 +281,22 @@ export default function TimelineGrid({
     try {
       const data = JSON.parse(rawData);
       const rect = gridRef.current.getBoundingClientRect();
-      const offsetY = e.clientY - rect.top;
-      const ratio = Math.max(0, Math.min(1, offsetY / rect.height));
+      const placement = resolveTimelineDropPlacement({
+        clientY: e.clientY,
+        gridTop: rect.top,
+        gridHeight: rect.height,
+        selectedDate,
+        durationMinutes: data.durationMinutes || 60,
+        blocks,
+        excludeBlockId: data.type === "move_block" ? data.blockId : null,
+      });
 
-      const rawMinutes = Math.round(ratio * TOTAL_MINUTES) + START_HOUR * 60;
-      const snappedMinutes = Math.floor(rawMinutes / 15) * 15;
+      if (!placement.valid) {
+        toast.error(placement.message || "Cannot schedule at this time.");
+        return;
+      }
 
-      const durationMinutes = data.durationMinutes || 60;
-
-      // Construct start and end Date on selectedDate
-      const [year, month, day] = selectedDate.split("-").map(Number);
-      const startHour = Math.floor(snappedMinutes / 60);
-      const startMin = snappedMinutes % 60;
-
-      const startTime = new Date(year, month - 1, day, startHour, startMin, 0, 0);
-      const endTime = new Date(startTime.getTime() + durationMinutes * 60 * 1000);
+      const { startTime, endTime } = placement;
 
       if (data.type === "new_task") {
         onCreateBlock({
@@ -229,6 +316,7 @@ export default function TimelineGrid({
         onUpdateBlock(data.blockId, {
           startTime,
           endTime,
+          durationMinutes: placement.durationMinutes,
           date: selectedDate,
         });
       }
@@ -244,7 +332,10 @@ export default function TimelineGrid({
     const offsetY = e.clientY - rect.top;
     const ratio = Math.max(0, Math.min(1, offsetY / rect.height));
     const rawMinutes = Math.round(ratio * TOTAL_MINUTES) + START_HOUR * 60;
-    const snappedMinutes = Math.floor(rawMinutes / 15) * 15;
+    const snappedMinutes = Math.max(
+      START_HOUR * 60,
+      Math.min(END_HOUR * 60 - 15, Math.floor(rawMinutes / 15) * 15)
+    );
 
     if (onEmptySlotClick) {
       onEmptySlotClick(snappedMinutes);
@@ -360,15 +451,18 @@ export default function TimelineGrid({
             )}
 
             {/* Schedule Blocks */}
-            {positionedBlocks.map(({ block, column, totalColumns }) => (
+            {positionedBlocks.map(({ block, column, totalColumns, minBoundaryMinutes, maxBoundaryMinutes }) => (
               <ScheduleBlockItem
-                key={block._id}
+                key={block._id || block.id}
                 block={block}
                 column={column}
                 totalColumns={totalColumns}
+                minBoundaryMinutes={minBoundaryMinutes}
+                maxBoundaryMinutes={maxBoundaryMinutes}
                 onStartFocus={onStartFocus}
                 onUpdateBlock={onUpdateBlock}
                 onDeleteBlock={onDeleteBlock}
+                onEditBlock={onEditBlock}
               />
             ))}
 

@@ -124,14 +124,20 @@ class TaskOccurrenceRepository {
     return rows.map(toDomainOccurrence);
   }
 
-  async findByTaskId(taskId) {
+  async findByTaskId(userId, taskId) {
+    const cleanUserId = normalizeUserId(userId);
     const cleanTaskId = normalizeTaskId(taskId);
-    if (!cleanTaskId) return [];
+    if (!cleanUserId || !cleanTaskId) return [];
     const db = getDrizzleDb();
     const rows = await db
       .select()
       .from(taskOccurrences)
-      .where(eq(taskOccurrences.taskId, cleanTaskId))
+      .where(
+        and(
+          eq(taskOccurrences.userId, cleanUserId),
+          eq(taskOccurrences.taskId, cleanTaskId)
+        )
+      )
       .orderBy(desc(taskOccurrences.productDate));
     return rows.map(toDomainOccurrence);
   }

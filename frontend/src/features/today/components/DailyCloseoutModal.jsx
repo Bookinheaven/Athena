@@ -32,9 +32,9 @@ import { APP_EVENTS } from "@/config/events";
 import { formatMinutes } from "../hooks/useTodayData.js";
 
 const PRIORITY_BADGES = {
-  high: "bg-red-500/10 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/40",
-  medium: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-900/40",
-  low: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-900/40",
+  high: "bg-destructive/10 text-destructive border-destructive/25",
+  medium: "bg-warning/10 text-warning border-warning/25",
+  low: "bg-info/10 text-info border-info/25",
 };
 
 export function reconcileCloseoutSelection({
@@ -313,30 +313,30 @@ export default function DailyCloseoutModal({
           {/* Today Summary Metrics */}
           <div className="grid grid-cols-3 gap-3 mt-4">
             <div className="p-3 rounded-xl bg-background/80 border border-border flex items-center gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
               <div className="min-w-0">
                 <p className="text-[11px] text-muted-foreground font-medium">Tasks Done</p>
-                <p className="text-sm font-semibold text-foreground truncate">
+                <p className="text-sm font-semibold text-foreground truncate tabular-nums">
                   {completedTasks.length} / {todayTasks.length}
                 </p>
               </div>
             </div>
 
             <div className="p-3 rounded-xl bg-background/80 border border-border flex items-center gap-2.5">
-              <Clock className="w-4 h-4 text-blue-500 shrink-0" />
+              <Clock className="w-4 h-4 text-info shrink-0" />
               <div className="min-w-0">
                 <p className="text-[11px] text-muted-foreground font-medium">Focus Logged</p>
-                <p className="text-sm font-semibold text-foreground truncate">
+                <p className="text-sm font-semibold text-foreground truncate tabular-nums">
                   {formatMinutes(progress.focusMinutes || 0)}
                 </p>
               </div>
             </div>
 
             <div className="p-3 rounded-xl bg-background/80 border border-border flex items-center gap-2.5">
-              <Flame className="w-4 h-4 text-amber-500 shrink-0" />
+              <Flame className="w-4 h-4 text-warning shrink-0" />
               <div className="min-w-0">
                 <p className="text-[11px] text-muted-foreground font-medium">Streak</p>
-                <p className="text-sm font-semibold text-foreground truncate">
+                <p className="text-sm font-semibold text-foreground truncate tabular-nums">
                   {streak.streakDays || 0}d Active
                 </p>
               </div>
@@ -349,8 +349,8 @@ export default function DailyCloseoutModal({
           <div
             className={`px-6 py-2.5 text-xs font-medium flex items-center justify-between gap-3 ${
               actionFeedback.type === "success"
-                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-b border-emerald-500/20"
-                : "bg-red-500/10 text-red-600 dark:text-red-400 border-b border-red-500/20"
+                ? "bg-success/10 text-success border-b border-success/20"
+                : "bg-destructive/10 text-destructive border-b border-destructive/20"
             }`}
           >
             <div className="flex items-center gap-2 min-w-0">
@@ -366,7 +366,7 @@ export default function DailyCloseoutModal({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 text-xs px-2.5 shrink-0 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                className="h-7 text-xs px-2.5 shrink-0 border-success/30 text-success hover:bg-success/10"
                 onClick={() => {
                   onOpenChange(false);
                   navigate(`/planner?date=${tomorrowDate}&tab=timeline`);
@@ -383,7 +383,7 @@ export default function DailyCloseoutModal({
         <div className="p-6 overflow-y-auto space-y-4 flex-1">
           {unfinishedTasks.length === 0 ? (
             <div className="py-8 text-center space-y-3">
-              <div className="w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-500 mx-auto flex items-center justify-center">
+              <div className="w-12 h-12 rounded-full bg-success/10 text-success mx-auto flex items-center justify-center">
                 <CheckCircle2 className="w-6 h-6" />
               </div>
               <div className="space-y-1">
@@ -474,7 +474,8 @@ export default function DailyCloseoutModal({
                           variant="ghost"
                           size="icon"
                           disabled={pendingRowIds.has(taskId) || isSubmitting}
-                          className="w-7 h-7 rounded-lg text-muted-foreground hover:text-emerald-500 hover:bg-emerald-500/10"
+                          aria-label={`Mark ${task.title} completed`}
+                          className="w-7 h-7 rounded-lg text-muted-foreground hover:text-success hover:bg-success/10"
                           title="Mark completed"
                           onClick={() => handleMarkCompleted(taskId)}
                         >
@@ -484,7 +485,8 @@ export default function DailyCloseoutModal({
                           variant="ghost"
                           size="icon"
                           disabled={pendingRowIds.has(taskId) || isSubmitting}
-                          className="w-7 h-7 rounded-lg text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10"
+                          aria-label={`Unschedule ${task.title}`}
+                          className="w-7 h-7 rounded-lg text-muted-foreground hover:text-warning hover:bg-warning/10"
                           title="Unschedule (remove from plan)"
                           onClick={() => handleUnschedule(taskId)}
                         >
@@ -494,7 +496,8 @@ export default function DailyCloseoutModal({
                           variant="ghost"
                           size="icon"
                           disabled={pendingRowIds.has(taskId) || isSubmitting}
-                          className="w-7 h-7 rounded-lg text-muted-foreground hover:text-red-500 hover:bg-red-500/10"
+                          aria-label={`Cancel ${task.title}`}
+                          className="w-7 h-7 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                           title="Cancel task"
                           onClick={() => handleCancelTask(taskId)}
                         >

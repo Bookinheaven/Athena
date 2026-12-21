@@ -22,6 +22,14 @@ const formatNoteDate = (value) => {
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
 };
 
+function getLinkedEntityId(raw) {
+  if (!raw) return "";
+  if (typeof raw === "object") {
+    return raw._id || raw.id ? String(raw._id || raw.id) : "";
+  }
+  return String(raw);
+}
+
 export default function NotesView({
   notes = [],
   goals = [],
@@ -30,6 +38,7 @@ export default function NotesView({
   onSelectNote,
   onUpdateNote,
   onDeleteNote,
+  deletingNoteId = null,
   onOpenCreateNote,
   searchQuery: controlledSearch,
   onSearchChange,
@@ -50,6 +59,16 @@ export default function NotesView({
     [notes]
   );
 
+  const goalsById = useMemo(
+    () => new Map(goals.map((g) => [String(g._id || g.id), g])),
+    [goals]
+  );
+
+  const tasksById = useMemo(
+    () => new Map(tasks.map((t) => [String(t._id || t.id), t])),
+    [tasks]
+  );
+
   const pinnedCount = useMemo(
     () => notes.filter((n) => Boolean(n.pinned)).length,
     [notes]
@@ -64,10 +83,28 @@ export default function NotesView({
         if (!q) return true;
         const key = n._id || n.id ? String(n._id || n.id) : `idx-${idx}`;
         const indexed = noteIndex.get(key);
-        if (indexed) {
-          return indexed.titleLower.includes(q) || indexed.searchLower.includes(q);
+        if (indexed && (indexed.titleLower.includes(q) || indexed.searchLower.includes(q))) {
+          return true;
         }
-        return Boolean(n.title?.toLowerCase().includes(q));
+        if (n.title?.toLowerCase().includes(q)) return true;
+
+        const gId = getLinkedEntityId(n.goal);
+        const goalTitle =
+          (gId ? goalsById.get(gId)?.title : null) ||
+          (typeof n.goal === "object" ? n.goal?.title : null);
+        if (goalTitle && goalTitle.toLowerCase().includes(q)) {
+          return true;
+        }
+
+        const tId = getLinkedEntityId(n.task || n.taskId);
+        const taskTitle =
+          (tId ? tasksById.get(tId)?.title : null) ||
+          (typeof n.task === "object" ? n.task?.title : null);
+        if (taskTitle && taskTitle.toLowerCase().includes(q)) {
+          return true;
+        }
+
+        return false;
       })
       .sort((a, b) => {
         if (a.pinned && !b.pinned) return -1;
@@ -77,59 +114,126 @@ export default function NotesView({
           new Date(a.updatedAt || a.createdAt || 0)
         );
       });
-  }, [notes, noteIndex, search, filterMode]);
+  }, [notes, noteIndex, search, filterMode, goalsById, tasksById]);
 
-  const goalsById = useMemo(
-    () => new Map(goals.map((g) => [String(g._id || g.id), g])),
-    [goals]
-  );
-
-  const tasksById = useMemo(
-    () => new Map(tasks.map((t) => [String(t._id || t.id), t])),
-    [tasks]
-  );
+  const { pinnedNotes, unpinnedNotes } = useMemo(() => {
+    const pinnedList = [];
+    const regularList = [];
+    for (const n of filteredNotes) {
+      if (n.pinned) pinnedList.push(n);
+      else regularList.push(n);
+    }
+    return { pinnedNotes: pinnedList, unpinnedNotes: regularList };
+  }, [filteredNotes]);
 
   const selectedNote = useMemo(() => {
     if (!selectedNoteId) return null;
-    return notes.find((n) => (n._id || n.id) === selectedNoteId) || null;
+    return notes.find((n) => String(n._id || n.id) === String(selectedNoteId)) || null;
   }, [notes, selectedNoteId]);
 
   const hasActiveFilter = Boolean(search.trim()) || filterMode !== "all";
+  const showGroupedSections =
+    filterMode === "all" && pinnedNotes.length > 0 && unpinnedNotes.length > 0;
+
+  const renderNoteCard = (note) => {
+    const noteId = note._id || note.id;
+    const isSelected = String(noteId) === String(selectedNoteId || "");
+    const goalId = getLinkedEntityId(note.goal);
+    const taskId = getLinkedEntityId(note.task || note.taskId);
+    const goalObj = goalId ? goalsById.get(goalId) || (typeof note.goal === "object" ? note.goal : null) : null;
+    const taskObj = taskId ? tasksById.get(taskId) || (typeof note.task === "object" ? note.task : null) : null;
+    const previewText = noteIndex.get(String(noteId))?.preview ?? "";
+
+    return (
+      <button
+        key={noteId}
+        type="button"
+        onClick={() => onSelectNote(noteId)}
+        aria-current={isSelected ? "true" : undefined}
+        className={`w-full text-left p-3 rounded-xl border cursor-pointer transition-colors space-y-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          isSelected
+            ? "bg-primary/10 border-primary/40 shadow-2xs"
+            : "bg-background/40 border-border/60 hover:bg-muted/40 hover:border-border"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            {note.pinned && (
+              <Pin className="w-3 h-3 text-primary shrink-0 fill-current" />
+            )}
+            <h4
+              className={`text-sm font-semibold truncate min-w-0 ${
+                isSelected ? "text-primary" : "text-card-foreground"
+              }`}
+            >
+              {note.title || "Untitled Note"}
+            </h4>
+          </div>
+          <span className="text-[11px] text-muted-foreground shrink-0 tabular-nums">
+            {formatNoteDate(note.updatedAt || note.createdAt)}
+          </span>
+        </div>
+
+        {previewText ? (
+          <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+            {previewText}
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground/60 italic">Empty note</p>
+        )}
+
+        {(goalObj || taskObj) && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            {goalObj && (
+              <Badge
+                variant="secondary"
+                className="text-[11px] font-medium justify-start max-w-[140px]"
+              >
+                <Target className="w-3 h-3 shrink-0 text-primary/80" />
+                <span className="truncate min-w-0">{goalObj.title}</span>
+              </Badge>
+            )}
+            {taskObj && (
+              <Badge
+                variant="outline"
+                className="text-[11px] font-medium justify-start max-w-[165px]"
+              >
+                <Tag className="w-3 h-3 shrink-0 text-muted-foreground" />
+                <span className="truncate min-w-0">{taskObj.title}</span>
+              </Badge>
+            )}
+          </div>
+        )}
+      </button>
+    );
+  };
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold text-foreground">
-            Planning Notes
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Capture context, scratchpads, and references for your tasks and goals.
-          </p>
-        </div>
-
-        <Button
-          size="sm"
-          onClick={onOpenCreateNote}
-          className="gap-1.5 rounded-xl font-semibold shadow-xs"
-        >
-          <Plus className="w-4 h-4" />
-          New Note
-        </Button>
+      <div>
+        <h2 className="text-lg font-semibold text-foreground">
+          Planning Notes
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Capture context, scratchpads, and references for your tasks and goals.
+        </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Notes List Panel */}
-        <div className="lg:col-span-5 xl:col-span-4">
-          <Card className="border-border bg-card shadow-xs rounded-2xl overflow-hidden flex flex-col">
+        <div className="lg:col-span-5 xl:col-span-4 min-w-0">
+          <Card
+            data-testid="notes-list-card"
+            className="border-border bg-card shadow-xs rounded-2xl overflow-hidden flex flex-col max-h-[60vh] lg:max-h-[calc(100vh-var(--titlebar-height,0px)-15.5rem)]"
+          >
             {/* Search & Quick Filter Header */}
-            <div className="p-3.5 border-b border-border/60 bg-muted/20 space-y-2.5">
+            <div className="p-3.5 border-b border-border/60 bg-muted/20 space-y-2.5 shrink-0">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <Input
                   aria-label="Search notes"
-                  placeholder={PLACEHOLDERS.notes.search}
+                  placeholder="Search notes, goals, or tasks..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="pl-8 pr-8 h-8 text-xs rounded-lg bg-background/70"
@@ -180,97 +284,36 @@ export default function NotesView({
             </div>
 
             {/* Padded Scrollable Notes List */}
-            <div className="p-2.5 space-y-2 max-h-[580px] overflow-y-auto custom-scrollbar">
+            <div
+              data-testid="notes-list-scroll"
+              className="p-2.5 space-y-3 flex-1 min-h-0 overflow-y-auto custom-scrollbar"
+            >
               {filteredNotes.length > 0 ? (
-                filteredNotes.map((note) => {
-                  const noteId = note._id || note.id;
-                  const isSelected = noteId === selectedNoteId;
-                  const goalId =
-                    typeof note.goal === "object" ? note.goal?._id : note.goal;
-                  const taskId =
-                    typeof note.task === "object"
-                      ? note.task?._id
-                      : note.task || note.taskId;
-                  const goalObj = goalId
-                    ? goalsById.get(String(goalId))
-                    : null;
-                  const taskObj = taskId
-                    ? tasksById.get(String(taskId))
-                    : null;
-                  const previewText =
-                    noteIndex.get(String(noteId))?.preview ?? "";
-
-                  return (
-                    <button
-                      key={noteId}
-                      type="button"
-                      onClick={() => onSelectNote(noteId)}
-                      aria-current={isSelected ? "true" : undefined}
-                      className={`w-full text-left p-3 rounded-xl border cursor-pointer transition-colors space-y-1.5 ${
-                        isSelected
-                          ? "bg-primary/10 border-primary/40 shadow-2xs"
-                          : "bg-background/40 border-border/60 hover:bg-muted/40 hover:border-border"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                          {note.pinned && (
-                            <Pin className="w-3 h-3 text-primary shrink-0 fill-current" />
-                          )}
-                          <h4
-                            className={`text-sm font-semibold truncate min-w-0 ${
-                              isSelected
-                                ? "text-primary"
-                                : "text-card-foreground"
-                            }`}
-                          >
-                            {note.title || "Untitled Note"}
-                          </h4>
-                        </div>
-                        <span className="text-[11px] text-muted-foreground shrink-0 tabular-nums">
-                          {formatNoteDate(note.updatedAt || note.createdAt)}
-                        </span>
+                showGroupedSections ? (
+                  <>
+                    <section aria-label="Pinned notes" className="space-y-2">
+                      <div className="px-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <Pin className="w-3 h-3 text-primary" />
+                        <span>Pinned ({pinnedNotes.length})</span>
                       </div>
-
-                      {previewText ? (
-                        <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-                          {previewText}
-                        </p>
-                      ) : (
-                        <p className="text-xs text-muted-foreground/60 italic">
-                          Empty note
-                        </p>
-                      )}
-
-                      {(goalObj || taskObj) && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                          {goalObj && (
-                            <Badge
-                              variant="secondary"
-                              className="text-[11px] font-medium justify-start max-w-[140px]"
-                            >
-                              <Target className="w-3 h-3 shrink-0 text-primary/80" />
-                              <span className="truncate min-w-0">
-                                {goalObj.title}
-                              </span>
-                            </Badge>
-                          )}
-                          {taskObj && (
-                            <Badge
-                              variant="outline"
-                              className="text-[11px] font-medium justify-start max-w-[165px]"
-                            >
-                              <Tag className="w-3 h-3 shrink-0 text-muted-foreground" />
-                              <span className="truncate min-w-0">
-                                {taskObj.title}
-                              </span>
-                            </Badge>
-                          )}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })
+                      <div className="space-y-2">
+                        {pinnedNotes.map(renderNoteCard)}
+                      </div>
+                    </section>
+                    <section aria-label="All other notes" className="space-y-2 pt-1 border-t border-border/50">
+                      <div className="px-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        All Notes ({unpinnedNotes.length})
+                      </div>
+                      <div className="space-y-2">
+                        {unpinnedNotes.map(renderNoteCard)}
+                      </div>
+                    </section>
+                  </>
+                ) : (
+                  <div className="space-y-2">
+                    {filteredNotes.map(renderNoteCard)}
+                  </div>
+                )
               ) : (
                 <div className="p-8 text-center space-y-3">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
@@ -315,7 +358,7 @@ export default function NotesView({
         </div>
 
         {/* Right Column: Note Editor */}
-        <div className="lg:col-span-7 xl:col-span-8 space-y-4">
+        <div className="lg:col-span-7 xl:col-span-8 min-w-0 space-y-4">
           {selectedNote ? (
             <NoteEditor
               key={selectedNote._id || selectedNote.id}
@@ -324,6 +367,10 @@ export default function NotesView({
               tasks={tasks}
               onUpdateNote={onUpdateNote}
               onDeleteNote={onDeleteNote}
+              isDeleting={Boolean(
+                deletingNoteId &&
+                  String(deletingNoteId) === String(selectedNote._id || selectedNote.id)
+              )}
             />
           ) : (
             <Card className="border-border/60 bg-card/40 border-dashed rounded-2xl min-h-[460px] flex items-center justify-center">

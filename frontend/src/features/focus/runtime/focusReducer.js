@@ -3,6 +3,7 @@ import { PHASES, EVENTS, EFFECTS } from './constants.js';
 import {
   normaliseSegments,
   findCurrentSegmentIndex,
+  findOpenPauseEvent,
 } from './segmentUtils.js';
 
 export const INITIAL_STATE = {
@@ -30,6 +31,8 @@ export const INITIAL_STATE = {
   // Pause tracking
   pauseStartedAt: null, // wall-clock ms — set on PAUSE, cleared on RESUME
   pauseEvents: [], // complete pause records
+  // Recovery-induced pause tracking (separate from user pauseEvents/pauseCount)
+  recoveryPause: null, // { segmentIndex, frozenAtMs, closedGaps } | null
 
   // Stats
   sessionStats: {
@@ -41,6 +44,7 @@ export const INITIAL_STATE = {
   },
 
   todos: [],
+  recoveredTaskSnapshots: [],
   backendCreated: false,
   checkpointRevision: 0,
 
@@ -129,16 +133,83 @@ export function transition(state, event) {
         };
       }
 
-      const segments = normaliseSegments(session.sessionSegments || []);
-      const allComplete = segments.length > 0 && segments.every((s) => s.completedAt);
-      if (allComplete) {
+      const rawSegments = session.sessionSegments || [];
+      const pauseEvents = Array.isArray(session.pauseEvents) ? session.pauseEvents : [];
+      const safeRecoveredAtMs = Number.isFinite(payload.recoveredAtMs)
+        ? payload.recoveredAtMs
+        : Date.now();
+      const preliminarySegs = normaliseSegments(rawSegments, pauseEvents, safeRecoveredAtMs);
+      const preliminaryComplete =
+        preliminarySegs.length > 0 && preliminarySegs.every((s) => s.completedAt);
+      if (preliminaryComplete) {
         return {
           state: { ...INITIAL_STATE, phase: PHASES.IDLE },
           effects: [],
         };
       }
 
-      const segmentIndex = findCurrentSegmentIndex(segments);
+      const segmentIndex = findCurrentSegmentIndex(preliminarySegs);
+      const targetRawSeg = preliminarySegs[segmentIndex];
+      const openPause = findOpenPauseEvent(pauseEvents);
+      const restoredPauseStartedAt =
+        openPause && openPause.startMs !== null ? openPause.startMs : null;
+
+      // Validate incoming recoveryState against current segment and any newer user pauses
+      const incomingRec = payload.recoveryState || null;
+      const latestPauseActivityMs = pauseEvents.reduce((maxMs, pe) => {
+        const sMs = pe?.startTime ? Date.parse(pe.startTime) : NaN;
+        const eMs = pe?.endTime ? Date.parse(pe.endTime) : NaN;
+        let next = maxMs;
+        if (Number.isFinite(sMs) && sMs > next) next = sMs;
+        if (Number.isFinite(eMs) && eMs > next) next = eMs;
+        return next;
+      }, 0);
+      const incomingValidForSegment =
+        incomingRec &&
+        incomingRec.segmentIndex === segmentIndex &&
+        (!incomingRec.frozenAtMs || latestPauseActivityMs <= incomingRec.frozenAtMs);
+
+      const effectiveRecoveryPause = incomingValidForSegment
+        ? {
+            segmentIndex,
+            frozenAtMs: Number.isFinite(incomingRec.frozenAtMs) ? incomingRec.frozenAtMs : null,
+            closedGaps: Array.isArray(incomingRec.closedGaps) ? incomingRec.closedGaps : [],
+          }
+        : null;
+
+      const segments = normaliseSegments(
+        rawSegments,
+        pauseEvents,
+        safeRecoveredAtMs,
+        effectiveRecoveryPause
+      );
+
+      // Distinguish recovery-induced pause from user pauses:
+      // if segment had started and has no open user pause, record/preserve a recovery freeze timestamp
+      // without adding any entry to pauseEvents or pauseCount.
+      let nextRecoveryPause = null;
+      if (targetRawSeg?.startedAt) {
+        if (openPause) {
+          nextRecoveryPause = effectiveRecoveryPause?.closedGaps?.length
+            ? {
+                segmentIndex,
+                frozenAtMs: null,
+                closedGaps: effectiveRecoveryPause.closedGaps,
+              }
+            : null;
+        } else {
+          const preservedFreezeMs =
+            effectiveRecoveryPause?.frozenAtMs &&
+            Number.isFinite(effectiveRecoveryPause.frozenAtMs)
+              ? effectiveRecoveryPause.frozenAtMs
+              : safeRecoveredAtMs;
+          nextRecoveryPause = {
+            segmentIndex,
+            frozenAtMs: preservedFreezeMs,
+            closedGaps: effectiveRecoveryPause?.closedGaps || [],
+          };
+        }
+      }
 
       return {
         state: {
@@ -165,19 +236,24 @@ export function transition(state, event) {
           routineStepOccurrenceId: session.routineStepOccurrenceId || null,
           routineTitle: session.routineTitle || null,
           routineStepTitle: session.routineStepTitle || null,
-          todos: (session.todos || []).map((t, idx) => ({
-            ...t,
-            id: t.id || t._id || `todo-${idx}`,
-            _id: t._id || t.id || `todo-${idx}`,
-          })),
-          pauseEvents: session.pauseEvents || [],
+          // Do not populate todos from backend snapshot (hardcoded "Completed" status);
+          // useFocusTasks hydrates authoritative live statuses via /api/task.
+          todos: [],
+          recoveredTaskSnapshots:
+            Array.isArray(session.tasks) && session.tasks.length > 0
+              ? session.tasks
+              : Array.isArray(session.todos)
+              ? session.todos
+              : [],
+          pauseEvents,
           sessionStats: session.sessionStats
             ? { ...INITIAL_STATE.sessionStats, ...session.sessionStats }
             : state.sessionStats,
           backendCreated: true,
           checkpointRevision: session.checkpointRevision || 0,
           completionError: null,
-          pauseStartedAt: null,
+          pauseStartedAt: restoredPauseStartedAt,
+          recoveryPause: nextRecoveryPause,
         },
         effects: [],
       };
@@ -262,6 +338,7 @@ export function transition(state, event) {
           segments: [],        // segments created by hook before START
           completionError: null,
           todos: [],
+          recoveredTaskSnapshots: [],
           pauseEvents: [],
           pauseStartedAt: null,
           sessionStats: { ...INITIAL_STATE.sessionStats },
@@ -297,11 +374,18 @@ export function transition(state, event) {
       }
 
       // payload: { segments, startedAtIso, plannedDuration? }
-      // The hook builds segments before dispatching if this is a new session.
+      // In READY (e.g. manual break start or auto-start focus), preserve existing segments.
+      // Only initialize fresh segments when starting from IDLE.
       const { segments: newSegments, startedAtIso, plannedDuration } = payload;
-      const resolvedSegments = newSegments || state.segments;
+      const isReadyStart = state.phase === PHASES.READY && state.segments.length > 0;
+      const resolvedSegments = isReadyStart
+        ? state.segments
+        : (newSegments || state.segments);
       const resolvedPlannedDuration =
-        typeof plannedDuration === 'number' && Number.isFinite(plannedDuration) && plannedDuration > 0
+        !isReadyStart &&
+        typeof plannedDuration === 'number' &&
+        Number.isFinite(plannedDuration) &&
+        plannedDuration > 0
           ? plannedDuration
           : state.plannedDuration;
 
@@ -396,12 +480,34 @@ export function transition(state, event) {
         };
       });
 
+      // Fold any recovery-induced pause window into closedGaps without touching user pauseEvents
+      let nextRecoveryPause = state.recoveryPause;
+      if (
+        state.recoveryPause &&
+        state.recoveryPause.segmentIndex === state.segmentIndex &&
+        Number.isFinite(state.recoveryPause.frozenAtMs)
+      ) {
+        const prevGaps = Array.isArray(state.recoveryPause.closedGaps)
+          ? state.recoveryPause.closedGaps
+          : [];
+        const closedGaps =
+          resumedAtMs > state.recoveryPause.frozenAtMs
+            ? [...prevGaps, [state.recoveryPause.frozenAtMs, resumedAtMs]]
+            : prevGaps;
+        nextRecoveryPause = {
+          segmentIndex: state.segmentIndex,
+          frozenAtMs: null,
+          closedGaps,
+        };
+      }
+
       return {
         state: {
           ...state,
           phase: PHASES.RUNNING,
           pauseStartedAt: null,
           pauseEvents,
+          recoveryPause: nextRecoveryPause,
           sessionStats: {
             ...state.sessionStats,
             totalPauseDuration: state.sessionStats.totalPauseDuration + pauseDuration,
@@ -464,30 +570,134 @@ export function transition(state, event) {
     }
 
     case EVENTS.SKIP_BREAK: {
-      // Only allowed when READY and current segment is a break
-      if (state.phase !== PHASES.READY) return noChange(state);
+      // Valid only during an uncompleted break segment in READY, RUNNING, or PAUSED
+      if (
+        state.phase !== PHASES.READY &&
+        state.phase !== PHASES.RUNNING &&
+        state.phase !== PHASES.PAUSED
+      ) {
+        return noChange(state);
+      }
+
+      if (
+        payload.expectedSegmentIndex !== undefined &&
+        payload.expectedSegmentIndex !== state.segmentIndex
+      ) {
+        return noChange(state);
+      }
+
       const seg = state.segments[state.segmentIndex];
-      if (!seg || seg.type !== 'break') return noChange(state);
+      if (!seg || seg.type !== 'break' || seg.completedAt) return noChange(state);
 
-      // payload: { skippedAtIso }
-      const { skippedAtIso } = payload;
+      // payload: { skippedAtIso, skippedAtMs?, elapsedSeconds? }
+      const rawSkippedAtIso = payload.skippedAtIso || new Date().toISOString();
+      const parsedSkippedMs = Number.isFinite(payload.skippedAtMs)
+        ? payload.skippedAtMs
+        : Date.parse(rawSkippedAtIso);
+      const safeSkippedMs = Number.isFinite(parsedSkippedMs) ? parsedSkippedMs : Date.now();
+      const skippedAtIso =
+        typeof payload.skippedAtIso === 'string' && payload.skippedAtIso
+          ? payload.skippedAtIso
+          : new Date(safeSkippedMs).toISOString();
 
-      const segments = markSegmentCompleted(state.segments, state.segmentIndex, skippedAtIso);
-      const nextIndex = state.segmentIndex + 1;
+      const rawElapsed =
+        payload.elapsedSeconds !== undefined
+          ? Number(payload.elapsedSeconds)
+          : (seg.elapsedAtPause ?? seg.duration ?? 0);
+      const baseElapsed = Math.max(
+        seg.elapsedAtPause ?? 0,
+        Number.isFinite(rawElapsed) ? Math.max(0, Math.floor(rawElapsed)) : 0
+      );
+      const actualBreakSeconds =
+        seg.totalDuration > 0 ? Math.min(baseElapsed, seg.totalDuration) : baseElapsed;
+
+      const segments = state.segments.map((item, idx) => {
+        if (idx !== state.segmentIndex) return item;
+        return {
+          ...item,
+          completedAt: skippedAtIso,
+          elapsedAtPause: actualBreakSeconds,
+          duration: actualBreakSeconds,
+        };
+      });
+
+      // If skipped while paused, close any open pause event cleanly
+      let nextPauseEvents = state.pauseEvents;
+      let nextPauseStartedAt = state.pauseStartedAt;
+      let nextSessionStats = state.sessionStats;
+      if (state.phase === PHASES.PAUSED) {
+        const closedPauseDuration = state.pauseStartedAt
+          ? Math.max(0, Math.floor((safeSkippedMs - state.pauseStartedAt) / 1000))
+          : 0;
+        let closedAny = false;
+        nextPauseEvents = state.pauseEvents.map((pe, i) => {
+          if (i !== state.pauseEvents.length - 1 || pe.endTime) return pe;
+          closedAny = true;
+          const pStartMs = pe.startTime ? Date.parse(pe.startTime) : NaN;
+          const dur =
+            closedPauseDuration > 0 || !Number.isFinite(pStartMs)
+              ? closedPauseDuration
+              : Math.max(0, Math.floor((safeSkippedMs - pStartMs) / 1000));
+          return {
+            ...pe,
+            endTime: skippedAtIso,
+            duration: dur,
+          };
+        });
+        if (closedAny) {
+          const addedDur = nextPauseEvents[nextPauseEvents.length - 1]?.duration || 0;
+          nextSessionStats = {
+            ...state.sessionStats,
+            totalPauseDuration: state.sessionStats.totalPauseDuration + addedDur,
+          };
+        }
+        nextPauseStartedAt = null;
+      }
+
+      let nextIndex = state.segmentIndex + 1;
+      while (nextIndex < segments.length && segments[nextIndex]?.completedAt) {
+        nextIndex += 1;
+      }
       const isLast = nextIndex >= segments.length;
 
+      const effects = [];
+      if (state.phase === PHASES.RUNNING || state.phase === PHASES.PAUSED) {
+        effects.push({ type: EFFECTS.STOP_TIMER });
+      }
+      if (state.sessionId && state.backendCreated) {
+        effects.push({
+          type: EFFECTS.PATCH_SEGMENT_COMPLETE,
+          payload: {
+            sessionId: state.sessionId,
+            segmentIndex: state.segmentIndex,
+            segment: segments[state.segmentIndex],
+          },
+        });
+      }
+
       if (isLast) {
-        return {
-          state: { ...state, phase: PHASES.COMPLETING, segments },
-          effects: [{
+        if (state.sessionId && state.backendCreated) {
+          effects.push({
             type: EFFECTS.PATCH_COMPLETE,
             payload: {
               sessionId: state.sessionId,
               segments,
-              pauseEvents: state.pauseEvents,
-              sessionStats: state.sessionStats,
+              pauseEvents: nextPauseEvents,
+              sessionStats: nextSessionStats,
             },
-          }],
+          });
+        }
+        return {
+          state: {
+            ...state,
+            phase: PHASES.COMPLETING,
+            completionType: 'completed',
+            segments,
+            pauseEvents: nextPauseEvents,
+            pauseStartedAt: nextPauseStartedAt,
+            sessionStats: nextSessionStats,
+          },
+          effects,
         };
       }
 
@@ -497,17 +707,12 @@ export function transition(state, event) {
           phase: PHASES.READY,
           segments,
           segmentIndex: nextIndex,
+          pauseEvents: nextPauseEvents,
+          pauseStartedAt: nextPauseStartedAt,
+          recoveryPause: null,
+          sessionStats: nextSessionStats,
         },
-        effects: [
-          {
-            type: EFFECTS.PATCH_SEGMENT_COMPLETE,
-            payload: {
-              sessionId: state.sessionId,
-              segmentIndex: state.segmentIndex,
-              segment: segments[state.segmentIndex],
-            },
-          },
-        ],
+        effects,
       };
     }
 
@@ -578,6 +783,7 @@ export function transition(state, event) {
           phase: PHASES.READY,
           segments,
           segmentIndex: nextIndex,
+          recoveryPause: null,
           sessionStats,
         },
         effects: [
@@ -713,13 +919,15 @@ export function transition(state, event) {
     }
 
     case EVENTS.SET_TODOS: {
-      const { todos } = payload;
-      const effects = state.backendCreated
-        ? [{ type: EFFECTS.PATCH_TODOS, payload: { todos } }]
-        : [];
+      const nextTodos =
+        typeof payload.todos === 'function'
+          ? payload.todos(state.todos)
+          : Array.isArray(payload.todos)
+          ? payload.todos
+          : state.todos;
       return {
-        state: { ...state, todos },
-        effects,
+        state: { ...state, todos: nextTodos },
+        effects: [],
       };
     }
 

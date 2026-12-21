@@ -29,6 +29,8 @@ A pure TypeScript/JavaScript class with zero React or DOM dependencies.
   - `getElapsedMs(now)`: Evaluates dynamic elapsed time on demand.
   - **No Drift Guarantee:** Immune to tab throttling, OS sleep, and delayed animation frames.
 
+- **Recovery Hydration (`SESSION_LOADED`):** `normaliseSegments(sessionSegments, pauseEvents, nowMs)` recovers active elapsed seconds via `recoverElapsed` rather than trusting only periodic checkpoints.
+
 ---
 
 ## 2. The Reducer State Machine (`focusReducer.js`)
@@ -40,9 +42,19 @@ $$\text{transition}(\text{state}, \text{event}) \longrightarrow \{ \text{state},
 ### Core Lifecycle Phases (`PHASES`):
 - `IDLE`: No active session; awaiting user launch.
 - `LOADING`: Checking for active session on backend or booting.
+- `READY`: Transitional boundary state between segments (e.g., manual break waiting for Start when `autoStartBreaks` is disabled).
 - `RUNNING`: Focus or break timer actively progressing.
 - `PAUSED`: Timer suspended; pause event recording.
+- `COMPLETING`: Awaiting final `PersistenceQueue.flush` confirmation before completion review.
 - `COMPLETED`: Session finished naturally or ended early; awaiting review.
+
+### Segment Integrity & Break Lifecycle
+- **Manual Break Start (`PHASES.READY` -> `PHASES.RUNNING`):** Calling `commands.start()` or dispatching `EVENTS.START` from `PHASES.READY` preserves the existing `state.segments` array, segment IDs, and prior completed segment timestamps/durations instead of invoking `createSegments(...)`. Starting a segment at `segmentIndex > 0` issues an immediate single checkpoint to persist the break/focus segment's `startedAt` timestamp.
+- **Break Skipping (`EVENTS.SKIP_BREAK`):** Supported exclusively for an uncompleted `break` segment in `PHASES.READY`, `PHASES.RUNNING`, or `PHASES.PAUSED`:
+  - Records `completedAt` alongside the **actual elapsed break seconds** (`0` when skipped in `READY`, clamped `elapsedSeconds` when skipped in `RUNNING` or `PAUSED`) rather than inflating break time to `totalDuration`.
+  - When skipped from `PHASES.PAUSED`, closes the open pause event cleanly at `skippedAtIso`, updates `sessionStats.totalPauseDuration`, and clears `pauseStartedAt`.
+  - Stops the active break timer (`EFFECTS.STOP_TIMER`), persists the skipped break segment (`EFFECTS.PATCH_SEGMENT_COMPLETE`), and guards against duplicate same-frame clicks via `expectedSegmentIndex` and `!seg.completedAt`.
+  - `FocusControls` hides/disables the Skip Break button outside valid uncompleted break states.
 
 ### Declarative Effects (`EFFECTS`):
 - `FETCH_ACTIVE_SESSION`: Triggered on boot to check for recoverable sessions.
