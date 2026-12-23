@@ -1,9 +1,10 @@
 import React from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Palette, Target, Volume2 } from "lucide-react";
+import { Info, Palette, Target, Volume2 } from "lucide-react";
 import AppearanceSettings from "./AppearanceSettings";
 import FocusSettings from "./FocusSettings";
 import NotificationSettings from "./NotificationSettings";
+import AboutSettings from "./AboutSettings";
 
 const CATEGORIES = [
   {
@@ -26,6 +27,13 @@ const CATEGORIES = [
     description: "Chimes & desktop alerts",
     icon: Volume2,
     component: NotificationSettings,
+  },
+  {
+    id: "about",
+    label: "About",
+    description: "Version & what's new",
+    icon: Info,
+    component: AboutSettings,
   },
 ];
 

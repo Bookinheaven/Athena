@@ -52,6 +52,7 @@ export function ThemeSelectorModalHost() {
 const FocusSession = lazyRoute(() => import("@/pages/user/focus/FocusSession"));
 const Profile = lazyRoute(() => import("@/pages/user/profile/Profile"));
 const Settings = lazyRoute(() => import("@/pages/user/settings/Settings"));
+const About = lazyRoute(() => import("@/pages/user/about/About"));
 const Planner = lazyRoute(() => import("@/pages/user/planner/Planner"));
 const UserDashboard = lazyRoute(() => import("@/pages/user/dashboard/UserDashboard"));
 const AdminDashboard = lazyRoute(() => import("@/pages/admin/dashboard/AdminDashboard"));
@@ -90,6 +91,7 @@ function App() {
                       <Route path="/profile" element={<Profile />} />
                       <Route path="/settings" element={<Settings />} />
                       <Route path="/settings/:category" element={<Settings />} />
+                      <Route path="/about" element={<About />} />
                       <Route path="/sessions" element={<SessionHistory />} />
                     </Route>
                     <Route element={<RoleRoute allowedRoles={["admin"]} />}>

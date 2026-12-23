@@ -11,6 +11,7 @@ import {
   PanelLeftOpen,
   Search,
   Shield,
+  Info,
   ChevronDown,
   ChevronRight,
 } from "lucide-react";
@@ -43,6 +44,7 @@ const ROUTE_TITLES = {
   "/sessions": "History",
   "/profile": "Profile",
   "/settings": "Settings",
+  "/about": "About",
   "/admin/dashboard": "Admin",
 };
 
@@ -50,6 +52,7 @@ const SETTINGS_LABELS = {
   appearance: "Appearance",
   focus: "Focus",
   notifications: "Audio & Alerts",
+  about: "About",
 };
 
 const getInitials = (name) => {
@@ -286,6 +289,11 @@ export const Topbar = () => {
             <DropdownMenuItem onClick={() => navigate("/settings")}>
               <SettingsIcon className="mr-2 h-3.5 w-3.5" />
               <span>Settings</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem onClick={() => navigate("/about")}>
+              <Info className="mr-2 h-3.5 w-3.5" />
+              <span>About</span>
             </DropdownMenuItem>
 
             {(user?.type === "admin" || user?.accountType === "admin") && (

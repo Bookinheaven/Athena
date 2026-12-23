@@ -165,9 +165,17 @@ export const Sidebar = ({ className }) => {
             <span className="font-semibold text-[13px] tracking-[-0.01em] text-sidebar-foreground leading-none truncate">
               {APP_CONFIG.name}
             </span>
-            <span className="text-[10px] text-sidebar-foreground/40 leading-none font-normal tabular-nums">
+            <button
+              type="button"
+              tabIndex={sidebarCollapsed ? -1 : 0}
+              onClick={() => navigate("/about")}
+              title="About"
+              aria-label={`Version ${APP_CONFIG.version} — About`}
+              style={isDesktop ? { WebkitAppRegion: "no-drag" } : undefined}
+              className="text-[10px] text-sidebar-foreground/45 hover:text-sidebar-foreground/85 leading-none font-normal tabular-nums motion-safe:transition-colors cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring"
+            >
               {APP_CONFIG.version}
-            </span>
+            </button>
           </div>
         </div>
 
