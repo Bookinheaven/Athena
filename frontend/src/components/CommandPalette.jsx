@@ -12,6 +12,7 @@ import {
   History,
   User,
   Settings,
+  Info,
   Shield,
   Users,
   Keyboard,
@@ -116,6 +117,14 @@ const CommandPalette = ({
         icon: Settings,
         shortcut: "G S",
         action: () => navigate("/settings"),
+      },
+      {
+        id: "nav-about",
+        category: "Navigation",
+        title: "Go to About",
+        subtitle: "View app version and recent updates",
+        icon: Info,
+        action: () => navigate("/about"),
       },
       ...(user?.type === "admin" || user?.accountType === "admin"
         ? [

@@ -2,7 +2,13 @@ import scheduleBlockRepository from "../repositories/scheduleBlockRepository.js"
 import taskRepository from "../repositories/taskRepository.js";
 import routineOccurrenceRepository from "../repositories/routineOccurrenceRepository.js";
 import behavioralAdvisoryService from "./behavioralAdvisoryService.js";
-import { parseDateRange, resolveUserTimezone, getProductDate } from "../utils/dateUtils.js";
+import {
+  parseDateRange,
+  resolveUserTimezone,
+  getProductDate,
+  isValidTimezone,
+  normalizeTimezone,
+} from "../utils/dateUtils.js";
 
 class ScheduleService {
   _createError(message, statusCode = 400) {
@@ -44,7 +50,7 @@ class ScheduleService {
     return blocks;
   }
 
-  async createScheduleBlock(userId, data) {
+  async createScheduleBlock(userId, data, timezone = null) {
     const { taskId, routineOccurrenceId, date, startTime, endTime, status } = data;
 
     const hasTaskId = Boolean(taskId || data.task);
@@ -108,10 +114,21 @@ class ScheduleService {
       throw this._createError(`Invalid status. Allowed values: ${validStatuses.join(", ")}`, 400);
     }
 
+    const resolvedTimezone = isValidTimezone(timezone)
+      ? normalizeTimezone(timezone)
+      : await resolveUserTimezone(userId);
+    const productDate =
+      typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date.trim())
+        ? date.trim()
+        : date
+        ? getProductDate(date, resolvedTimezone)
+        : getProductDate(start, resolvedTimezone);
+
     const created = await scheduleBlockRepository.create(userId, {
       taskId: hasTaskId ? (taskId || data.task) : null,
       routineOccurrenceId: hasRoutineOccId ? routineOccurrenceId : null,
-      date: date || start.toISOString().slice(0, 10),
+      date: productDate,
+      productDate,
       startTime: start,
       endTime: end,
       durationMinutes,
@@ -152,8 +169,8 @@ class ScheduleService {
   }
 
   async getScheduleBlockById(userId, blockId) {
-    const block = await scheduleBlockRepository.findById(blockId);
-    if (block && block.userId === userId) {
+    const block = await scheduleBlockRepository.findByIdForUser(userId, blockId);
+    if (block) {
       const [populated] = await this._populateBlocks(userId, [block]);
       return populated;
     }
@@ -161,8 +178,8 @@ class ScheduleService {
   }
 
   async updateScheduleBlock(userId, blockId, data) {
-    const existing = await scheduleBlockRepository.findById(blockId);
-    if (!existing || existing.userId !== userId) {
+    const existing = await scheduleBlockRepository.findByIdForUser(userId, blockId);
+    if (!existing) {
       throw this._createError("ScheduleBlock not found or access denied", 404);
     }
 

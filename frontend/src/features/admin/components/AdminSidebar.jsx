@@ -10,6 +10,7 @@ import {
   LogOut,
   ArrowLeft,
   Database,
+  History,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -24,6 +25,7 @@ const NAV_ITEMS = [
   { id: 'users', icon: Users, label: 'Users' },
   { id: 'user-sessions', icon: Timer, label: 'Sessions' },
   { id: 'developer-data', icon: Database, label: 'Dev Data' },
+  { id: 'releases', icon: History, label: 'Releases' },
   { id: 'settings', icon: Settings, label: 'Settings' },
 ];
 

@@ -204,12 +204,24 @@ function assembleHydratedSession(
       allocatedFocusSeconds: t.allocatedFocusSeconds ?? null,
       allocationSource: t.allocationSource ?? null,
     })),
-    todos: tasksRows.map((t) => ({
-      id: t.taskId,
-      taskId: t.taskId,
-      title: t.snapshotTitle,
-      status: "Completed",
-    })),
+    todos: tasksRows.map((t) => {
+      const completionType = sessionRow.completionType || sessionRow.completion_type || null;
+      const taskOutcome = sessionRow.sessionTaskOutcome || sessionRow.session_task_outcome || null;
+      let todoStatus = "Unknown";
+      if (taskOutcome === "completed" && completionType === "completed") {
+        todoStatus = "Completed";
+      } else if (taskOutcome === "partially_completed") {
+        todoStatus = "Partially Completed";
+      } else if (taskOutcome === "not_completed") {
+        todoStatus = "Not Completed";
+      }
+      return {
+        id: t.taskId,
+        taskId: t.taskId,
+        title: t.snapshotTitle,
+        status: todoStatus,
+      };
+    }),
     sessionSegments: segmentsRows.map((s) => ({
       segmentIndex: s.segmentIndex,
       type: s.type,
@@ -729,6 +741,9 @@ class SessionRepository {
         completionType: sessions.completionType,
         plannedDurationSeconds: sessions.plannedDurationSeconds,
         durationSeconds: sessions.durationSeconds,
+        totalFocusSeconds: sessions.totalFocusSeconds,
+        totalBreakSeconds: sessions.totalBreakSeconds,
+        sessionTaskOutcome: sessions.sessionTaskOutcome,
       })
       .from(sessions)
       .where(eq(sessions.userId, cleanUserId))
@@ -749,8 +764,11 @@ class SessionRepository {
         db
           .select({
             sessionId: sessionSegments.sessionId,
-            actualFocusDuration: sql`COALESCE(SUM(CASE WHEN ${sessionSegments.type} = 'focus' THEN ${sessionSegments.totalDurationSeconds} ELSE 0 END), 0)::int`,
-            actualBreakDuration: sql`COALESCE(SUM(CASE WHEN ${sessionSegments.type} = 'break' THEN ${sessionSegments.totalDurationSeconds} ELSE 0 END), 0)::int`,
+            segmentCount: sql`COUNT(*)::int`,
+            actualFocusDuration: sql`COALESCE(SUM(CASE WHEN ${sessionSegments.type} = 'focus' THEN ${sessionSegments.durationSeconds} ELSE 0 END), 0)::int`,
+            actualBreakDuration: sql`COALESCE(SUM(CASE WHEN ${sessionSegments.type} = 'break' THEN ${sessionSegments.durationSeconds} ELSE 0 END), 0)::int`,
+            plannedFocusDuration: sql`COALESCE(SUM(CASE WHEN ${sessionSegments.type} = 'focus' THEN ${sessionSegments.totalDurationSeconds} ELSE 0 END), 0)::int`,
+            plannedBreakDuration: sql`COALESCE(SUM(CASE WHEN ${sessionSegments.type} = 'break' THEN ${sessionSegments.totalDurationSeconds} ELSE 0 END), 0)::int`,
             completedSegments: sql`COUNT(*) FILTER (WHERE ${sessionSegments.type} = 'focus' AND ${sessionSegments.completedAt} IS NOT NULL)::int`,
             totalSegments: sql`COUNT(*) FILTER (WHERE ${sessionSegments.type} = 'focus')::int`,
           })
@@ -789,15 +807,60 @@ class SessionRepository {
 
     return headerRows.map((s) => {
       const seg = segmentStatsBySession.get(s.id);
+      const hasSegments = Number(seg?.segmentCount) > 0;
       const todoCount = taskCountBySession.get(s.id) || 0;
       const fb = feedbackBySession.get(s.id);
       const plannedDuration = s.plannedDurationSeconds ?? 1500;
       const duration = s.durationSeconds ?? 0;
       const completionType = s.completionType || null;
+      const sessionTaskOutcome = s.sessionTaskOutcome || null;
       const isDone =
         completionType !== null
           ? completionType === "completed"
           : Boolean(s.endedAt != null && plannedDuration == duration);
+
+      // Authoritative actual elapsed durations from session_segments.duration_seconds,
+      // falling back to sessions.total_focus_seconds / total_break_seconds when no segment rows exist.
+      const actualFocusDuration = hasSegments
+        ? Math.max(0, Number(seg.actualFocusDuration) || 0)
+        : Math.max(0, Number(s.totalFocusSeconds) || 0);
+      const actualBreakDuration = hasSegments
+        ? Math.max(0, Number(seg.actualBreakDuration) || 0)
+        : Math.max(0, Number(s.totalBreakSeconds) || 0);
+      const plannedFocusDuration =
+        hasSegments && Number(seg.totalSegments) > 0
+          ? Math.max(0, Number(seg.plannedFocusDuration) || 0)
+          : Math.max(0, plannedDuration || 0);
+      const plannedBreakDuration = hasSegments
+        ? Math.max(0, Number(seg.plannedBreakDuration) || 0)
+        : 0;
+
+      // Authoritative task completion accounting from recorded session_task_outcome.
+      // Per-task completion counts are not stored in session_tasks:
+      // - completed (with completed session) => todoCount
+      // - not_completed (explicitly recorded) => 0
+      // - partially_completed / abandoned / skipped without explicit not_completed / unknown => null
+      // - zero linked tasks => 0 (status: "none")
+      let todosCompleted = 0;
+      let todoCompletionStatus = "none";
+      if (todoCount > 0) {
+        if (sessionTaskOutcome === "completed" && completionType === "completed") {
+          todosCompleted = todoCount;
+          todoCompletionStatus = "completed";
+        } else if (sessionTaskOutcome === "not_completed") {
+          todosCompleted = 0;
+          todoCompletionStatus = "not_completed";
+        } else if (sessionTaskOutcome === "partially_completed") {
+          todosCompleted = null;
+          todoCompletionStatus = "partially_completed";
+        } else if (completionType === "abandoned" || completionType === "skipped") {
+          todosCompleted = null;
+          todoCompletionStatus = completionType;
+        } else {
+          todosCompleted = null;
+          todoCompletionStatus = "unknown";
+        }
+      }
 
       return {
         _isDashboardSummary: true,
@@ -808,15 +871,17 @@ class SessionRepository {
         endedAt: s.endedAt,
         status: s.status,
         completionType,
+        sessionTaskOutcome,
         isDone,
-        plannedFocusDuration: plannedDuration || 0,
-        plannedBreakDuration: 0,
-        actualFocusDuration: Number(seg?.actualFocusDuration) || 0,
-        actualBreakDuration: Number(seg?.actualBreakDuration) || 0,
+        plannedFocusDuration,
+        plannedBreakDuration,
+        actualFocusDuration,
+        actualBreakDuration,
         completedSegments: Number(seg?.completedSegments) || 0,
         totalSegments: Number(seg?.totalSegments) || 0,
-        todosCompleted: todoCount,
+        todosCompleted,
         todosTotal: todoCount,
+        todoCompletionStatus,
         feedbackMood: fb?.moodRating ?? null,
         feedbackFocus: fb?.focusRating ?? null,
         feedbackDistractions: fb?.distractionsNotes || "",

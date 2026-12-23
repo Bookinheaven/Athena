@@ -6,7 +6,8 @@ class ScheduleController {
     try {
       const block = await ScheduleService.createScheduleBlock(
         req.user.id,
-        req.body
+        req.body,
+        req.timezone
       );
       res.status(201).json(block);
     } catch (error) {
@@ -21,7 +22,8 @@ class ScheduleController {
     try {
       const blocks = await ScheduleService.getScheduleBlocks(
         req.user.id,
-        req.query
+        req.query,
+        req.timezone
       );
       res.json(blocks);
     } catch (error) {

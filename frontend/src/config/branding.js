@@ -31,7 +31,7 @@ export function createAppConfig(
       "VITE_APP_DESCRIPTION",
       "Experience a desktop-grade workflow designed to eliminate friction. High-performance timers, distraction blocking, and real-time behavioral analytics in one unified interface."
     ),
-    version: resolveConfigValue(envSource, "VITE_APP_VERSION", "V0.1"),
+    version: resolveConfigValue(envSource, "VITE_APP_VERSION", "v2.1.1"),
     company: resolveConfigValue(
       envSource,
       "VITE_COMPANY_NAME",

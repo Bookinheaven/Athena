@@ -227,9 +227,14 @@ const generateInsights = async (userId, sessions, options = {}) => {
     0
   );
   const avgSessionLength = totalSessionDurations / summarizedSessions.length;
+  const knownTodoSessions = summarizedSessions.filter(
+    (s) => typeof s.todosCompleted === "number" && Number.isFinite(s.todosCompleted)
+  );
   const avgTodosCompleted =
-    summarizedSessions.reduce((acc, s) => acc + (s.todosCompleted || 0), 0) /
-    summarizedSessions.length;
+    knownTodoSessions.length > 0
+      ? knownTodoSessions.reduce((acc, s) => acc + s.todosCompleted, 0) /
+        knownTodoSessions.length
+      : 0;
 
   const kpis = {
     totalFocusTime,
@@ -288,15 +293,15 @@ const generateInsights = async (userId, sessions, options = {}) => {
     { name: "Incomplete", value: incompleteCount },
   ];
 
-  // Focus trends - total focus time per day of week in user's timezone
+  // Focus trends - 7-day rolling window aligned with dailyComparison.thisWeek, moodTrend, and sessionsByDay
+  const thisWeekStart = shiftProductDate(todayProductDate, -6);
   const dailyTotals = {};
   MONDAY_FIRST_DAYS.forEach((day) => (dailyTotals[day] = 0));
   summarizedSessions.forEach((session) => {
     const pDate = getSessionProductDate(session, timezone);
-    if (pDate) {
-      const dayName = getWeekdayForProductDate(pDate);
-      dailyTotals[dayName] += (session.actualFocusDuration || 0) / 60;
-    }
+    if (!pDate || pDate < thisWeekStart || pDate > todayProductDate) return;
+    const dayName = getWeekdayForProductDate(pDate);
+    dailyTotals[dayName] += (session.actualFocusDuration || 0) / 60;
   });
   const focusTrends = MONDAY_FIRST_DAYS.map((day) => ({
     day,

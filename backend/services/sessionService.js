@@ -47,9 +47,12 @@ class SessionService {
     let effectiveTaskIds = taskIds || [];
 
     if (scheduleBlockId) {
-      resolvedScheduleBlock = await scheduleBlockRepository.findById(scheduleBlockId);
+      resolvedScheduleBlock = await scheduleBlockRepository.findByIdForUser(
+        userId,
+        scheduleBlockId
+      );
 
-      if (!resolvedScheduleBlock || String(resolvedScheduleBlock.userId) !== String(userId)) {
+      if (!resolvedScheduleBlock) {
         const err = new Error("ScheduleBlock not found or access denied");
         err.statusCode = 404;
         throw err;

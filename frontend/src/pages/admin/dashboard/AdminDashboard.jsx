@@ -21,6 +21,7 @@ import { UsersTab } from '../../../features/admin/tabs/UsersTab';
 import { SessionsTab } from '../../../features/admin/tabs/SessionsTab';
 import { SettingsTab } from '../../../features/admin/tabs/SettingsTab';
 import { DeveloperDataTab } from '../../../features/admin/tabs/DeveloperDataTab';
+import { ReleasesTab } from '../../../features/admin/tabs/ReleasesTab';
 import { getSessionOutcome } from '../../../features/admin/utils/sessionMetrics';
 
 const Dashboard = () => {
@@ -405,6 +406,7 @@ const Dashboard = () => {
     'user-sessions': 'Sessions',
     settings: 'Settings',
     'developer-data': 'Dev Data',
+    releases: 'Releases',
   };
 
   return (
@@ -566,6 +568,7 @@ const Dashboard = () => {
               />
             )}
             {activeTab === 'developer-data' && <DeveloperDataTab targetUserId={devDataTargetUserId} />}
+            {activeTab === 'releases' && <ReleasesTab />}
           </div>
         </div>
       </main>
