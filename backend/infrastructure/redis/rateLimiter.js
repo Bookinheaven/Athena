@@ -169,7 +169,7 @@ export function createDistributedRateLimiter({
     };
   }
 
-  return async function rateLimitMiddleware(req, res, next) {
+  async function rateLimitMiddleware(req, res, next) {
     if (envObj.NODE_ENV === "test" && !enableInTest) {
       return next();
     }
@@ -208,7 +208,48 @@ export function createDistributedRateLimiter({
         message: "Service temporarily unavailable. Please try again shortly.",
       });
     }
+  }
+
+  /**
+   * Direct programmatic rate-limit consumption reusing the exact same Redis / Upstash
+   * evaluation path as the Express middleware (prevents double-counting when services
+   * enforce limits directly).
+   */
+  rateLimitMiddleware.consume = async function consume(identifier) {
+    if (envObj.NODE_ENV === "test" && !enableInTest) {
+      return {
+        success: true,
+        limit: max,
+        remaining: max,
+        reset: nowFn() + windowMs,
+        retryAfterSec: 0,
+      };
+    }
+
+    const cleanId = String(identifier || "").trim();
+    if (!cleanId) {
+      throw new Error(`Rate limiter '${name}' requires a non-empty identifier.`);
+    }
+
+    const result = await evaluateLimit(cleanId);
+    const retryAfterSec = result.success
+      ? 0
+      : Math.max(1, Math.ceil((result.reset - nowFn()) / 1000));
+
+    return {
+      success: Boolean(result.success),
+      limit: result.limit,
+      remaining: Math.max(0, result.remaining),
+      reset: result.reset,
+      retryAfterSec,
+    };
   };
+
+  rateLimitMiddleware.limitName = name;
+  rateLimitMiddleware.max = max;
+  rateLimitMiddleware.windowMs = windowMs;
+
+  return rateLimitMiddleware;
 }
 
 export function createAppLimiters(options = {}) {

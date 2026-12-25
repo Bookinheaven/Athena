@@ -97,3 +97,33 @@ export async function assertAiAllowed({
         : "server_verified",
   });
 }
+
+/**
+ * Creates a server-side consent resolver backed by the persisted `users.ai_enabled` column.
+ * Fails closed (`consented: false`) whenever the user is missing or has not explicitly opted in.
+ *
+ * @param {{ userRepository: { findById: (id: string) => Promise<object|null> } }} deps
+ */
+export function createUserConsentResolver({ userRepository } = {}) {
+  if (!userRepository || typeof userRepository.findById !== "function") {
+    throw new Error("createUserConsentResolver requires a userRepository with findById().");
+  }
+
+  return async function resolvePersistedUserConsent({ userId } = {}) {
+    const cleanId = typeof userId === "string" ? userId.trim() : "";
+    if (!cleanId) {
+      return Object.freeze({ consented: false, source: "missing_user" });
+    }
+
+    const user = await userRepository.findById(cleanId);
+    if (!user) {
+      return Object.freeze({ consented: false, source: "user_not_found" });
+    }
+
+    const enabled = user.settings?.ai?.enabled === true;
+    return Object.freeze({
+      consented: enabled,
+      source: enabled ? "user_settings" : "user_settings_denied",
+    });
+  };
+}

@@ -5,6 +5,10 @@ export const AI_SCHEMA_LIMITS = Object.freeze({
   maxMessages: 20,
   maxMessageChars: 4000,
   maxSummaryChars: 1200,
+  maxFacts: 10,
+  maxFactChars: 240,
+  maxFactRefs: 10,
+  maxFactRefChars: 80,
   maxSuggestions: 8,
   maxSuggestionTitleChars: 120,
   maxSuggestionRationaleChars: 400,
@@ -64,6 +68,44 @@ export const aiSuggestionSchema = z
 export const aiStructuredResponseSchema = z
   .object({
     summary: z.string().trim().min(1).max(AI_SCHEMA_LIMITS.maxSummaryChars),
+    facts: z
+      .array(z.string().trim().min(1).max(AI_SCHEMA_LIMITS.maxFactChars))
+      .max(AI_SCHEMA_LIMITS.maxFacts)
+      .default([]),
+    suggestions: z
+      .array(aiSuggestionSchema)
+      .max(AI_SCHEMA_LIMITS.maxSuggestions)
+      .default([]),
+    confidence: z.enum(["low", "medium", "high"]).optional(),
+    warnings: z
+      .array(z.string().trim().min(1).max(AI_SCHEMA_LIMITS.maxWarningChars))
+      .max(AI_SCHEMA_LIMITS.maxWarnings)
+      .default([]),
+  })
+  .strict();
+
+/**
+ * Ask Athena model output schema.
+ *
+ * Unlike `aiStructuredResponseSchema`, models may NOT return free-form `facts`
+ * strings. Instead, models return `factRefs` pointing to backend catalog IDs;
+ * the backend validates each reference and resolves authoritative facts from
+ * the original allowlisted context snapshot.
+ */
+export const askAthenaModelOutputSchema = z
+  .object({
+    summary: z.string().trim().min(1).max(AI_SCHEMA_LIMITS.maxSummaryChars),
+    factRefs: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(AI_SCHEMA_LIMITS.maxFactRefChars)
+          .regex(/^[a-zA-Z0-9._:-]+$/)
+      )
+      .max(AI_SCHEMA_LIMITS.maxFactRefs)
+      .default([]),
     suggestions: z
       .array(aiSuggestionSchema)
       .max(AI_SCHEMA_LIMITS.maxSuggestions)

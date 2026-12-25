@@ -1,4 +1,4 @@
-import { eq, and, asc, ne, sql, inArray } from "drizzle-orm";
+import { eq, and, asc, ne, sql, inArray, isNotNull, lt } from "drizzle-orm";
 import { getDrizzleDb, getPgPool } from "../db/index.js";
 import { tasks } from "../db/schema/tasks.js";
 import { normalizeUserId } from "./userRepository.js";
@@ -148,6 +148,134 @@ class TaskRepository {
       .where(eq(tasks.userId, cleanUserId))
       .orderBy(asc(tasks.orderIndex));
     return rows.map(toDomainTask);
+  }
+
+  /**
+   * Computes exact daily task counts strictly in PostgreSQL without fetching task rows.
+   * Uses the user's product date (YYYY-MM-DD) for planned-today and overdue semantics.
+   */
+  async getOverviewCountsForDate(userId, productDate, dbClient = null) {
+    const cleanUserId = normalizeUserId(userId);
+    const pDate = formatPgDate(productDate);
+    if (!cleanUserId || !pDate) {
+      return {
+        plannedTasksToday: 0,
+        completedTasksToday: 0,
+        unfinishedTasksToday: 0,
+        overdueTasks: 0,
+        totalUnfinishedTasks: 0,
+      };
+    }
+
+    const db = dbClient || getDrizzleDb();
+    const rows = await db
+      .select({
+        plannedTasksToday: sql`COUNT(*) FILTER (WHERE ${tasks.status} <> 'cancelled' AND ${tasks.plannedProductDate} = ${pDate})::int`,
+        completedTasksToday: sql`COUNT(*) FILTER (WHERE ${tasks.status} = 'completed' AND ${tasks.plannedProductDate} = ${pDate})::int`,
+        unfinishedTasksToday: sql`COUNT(*) FILTER (WHERE ${tasks.status} IN ('todo', 'in-progress') AND ${tasks.plannedProductDate} = ${pDate})::int`,
+        overdueTasks: sql`COUNT(*) FILTER (WHERE ${tasks.status} IN ('todo', 'in-progress') AND ${tasks.dueDate} IS NOT NULL AND ${tasks.dueDate} < ${pDate})::int`,
+        totalUnfinishedTasks: sql`COUNT(*) FILTER (WHERE ${tasks.status} IN ('todo', 'in-progress'))::int`,
+      })
+      .from(tasks)
+      .where(eq(tasks.userId, cleanUserId));
+
+    const row = rows[0];
+    return {
+      plannedTasksToday: Number(row?.plannedTasksToday || 0),
+      completedTasksToday: Number(row?.completedTasksToday || 0),
+      unfinishedTasksToday: Number(row?.unfinishedTasksToday || 0),
+      overdueTasks: Number(row?.overdueTasks || 0),
+      totalUnfinishedTasks: Number(row?.totalUnfinishedTasks || 0),
+    };
+  }
+
+  /**
+   * Returns a SQL-filtered, deterministically ordered, hard-bounded slice of unfinished
+   * tasks (excluding completed and cancelled) with exact `totalMatching` count.
+   * Projects only non-sensitive scheduling/hierarchy columns (omits description & tags).
+   */
+  async findUnfinishedBounded(
+    userId,
+    { todayProductDate, limit = 15, includeOverdueOnly = false } = {},
+    dbClient = null
+  ) {
+    const cleanUserId = normalizeUserId(userId);
+    const pDate = formatPgDate(todayProductDate);
+    if (!cleanUserId || !pDate) {
+      return { totalMatching: 0, tasks: [] };
+    }
+
+    const parsedLimit = Number.isInteger(limit) ? limit : 15;
+    const boundedLimit = Math.min(25, Math.max(1, parsedLimit));
+
+    const conditions = [
+      eq(tasks.userId, cleanUserId),
+      inArray(tasks.status, ["todo", "in-progress"]),
+    ];
+    if (includeOverdueOnly) {
+      conditions.push(isNotNull(tasks.dueDate), lt(tasks.dueDate, pDate));
+    }
+    const whereClause = and(...conditions);
+
+    const db = dbClient || getDrizzleDb();
+    const [countRows, rows] = await Promise.all([
+      db
+        .select({ totalMatching: sql`COUNT(*)::int` })
+        .from(tasks)
+        .where(whereClause),
+      db
+        .select({
+          id: tasks.id,
+          title: tasks.title,
+          status: tasks.status,
+          priority: tasks.priority,
+          estimatedMinutes: tasks.estimatedMinutes,
+          dueDate: tasks.dueDate,
+          plannedProductDate: tasks.plannedProductDate,
+          parentTaskId: tasks.parentTaskId,
+        })
+        .from(tasks)
+        .where(whereClause)
+        .orderBy(
+          sql`CASE WHEN ${tasks.dueDate} IS NOT NULL AND ${tasks.dueDate} < ${pDate} THEN 0 ELSE 1 END ASC`,
+          sql`CASE WHEN ${tasks.plannedProductDate} = ${pDate} THEN 0 ELSE 1 END ASC`,
+          sql`CASE ${tasks.priority} WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END ASC`,
+          sql`${tasks.dueDate} ASC NULLS LAST`,
+          asc(tasks.title),
+          asc(tasks.id)
+        )
+        .limit(boundedLimit),
+    ]);
+
+    return {
+      totalMatching: Number(countRows[0]?.totalMatching || 0),
+      tasks: rows.map((row) => {
+        const dDate =
+          row.dueDate instanceof Date
+            ? row.dueDate.toISOString().slice(0, 10)
+            : row.dueDate
+              ? String(row.dueDate).slice(0, 10)
+              : null;
+        const planned =
+          row.plannedProductDate instanceof Date
+            ? row.plannedProductDate.toISOString().slice(0, 10)
+            : row.plannedProductDate
+              ? String(row.plannedProductDate).slice(0, 10)
+              : null;
+        return {
+          id: row.id,
+          _id: row.id,
+          title: row.title,
+          status: row.status || "todo",
+          priority: row.priority || "medium",
+          estimatedMinutes: row.estimatedMinutes ?? null,
+          dueDate: dDate,
+          plannedProductDate: planned,
+          customPlannedDate: planned,
+          parentTaskId: row.parentTaskId ?? null,
+        };
+      }),
+    };
   }
 
   async findByGoalId(goalId, dbClient = null) {

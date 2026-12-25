@@ -8,7 +8,7 @@ export default function Settings() {
     <PageContainer maxWidth="6xl" className="space-y-6">
       <PageHeader
         title="Settings"
-        description={`Customize ${APP_CONFIG.shortName} appearance, focus cadence, and audio alerts.`}
+        description={`Customize ${APP_CONFIG.shortName} appearance, focus cadence, audio alerts, and AI consent.`}
       />
 
       <SettingsLayout />

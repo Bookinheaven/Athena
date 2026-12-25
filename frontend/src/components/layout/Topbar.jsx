@@ -11,6 +11,7 @@ import {
   PanelLeftOpen,
   Search,
   Shield,
+  Sparkles,
   Info,
   ChevronDown,
   ChevronRight,
@@ -52,6 +53,7 @@ const SETTINGS_LABELS = {
   appearance: "Appearance",
   focus: "Focus",
   notifications: "Audio & Alerts",
+  ai: "Ask Athena",
   about: "About",
 };
 
@@ -82,6 +84,8 @@ export const Topbar = () => {
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const toggleSidebarCollapsed = useUIStore((state) => state.toggleSidebarCollapsed);
   const toggleMobileNav = useUIStore((state) => state.toggleMobileNav);
+  const toggleAskAthena = useUIStore((state) => state.toggleAskAthena);
+  const askAthenaOpen = useUIStore((state) => state.askAthenaOpen);
   const userId = user?.id;
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
@@ -210,6 +214,26 @@ export const Topbar = () => {
           />
           <TooltipContent side="bottom" className="text-xs font-medium">
             Search (⌘K)
+          </TooltipContent>
+        </Tooltip>
+
+        {/* Ask Athena contextual assistant trigger */}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onClick={toggleAskAthena}
+                aria-label="Ask Athena"
+                aria-expanded={askAthenaOpen}
+                className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/70 motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+              </button>
+            }
+          />
+          <TooltipContent side="bottom" className="text-xs font-medium">
+            Ask Athena
           </TooltipContent>
         </Tooltip>
 

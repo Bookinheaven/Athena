@@ -6,10 +6,15 @@ export {
   aiRequestSchema,
   aiSuggestionSchema,
   aiStructuredResponseSchema,
+  askAthenaModelOutputSchema,
   aiUsageSchema,
   parseAiRequest,
   parseStructuredOutput,
 } from "./aiSchemas.js";
+export {
+  buildEvidenceCatalog,
+  resolveGroundedFacts,
+} from "./evidenceGrounding.js";
 export {
   CONTEXT_LIMITS,
   isSensitiveKey,
@@ -19,6 +24,7 @@ export {
 export {
   defaultConsentResolver,
   assertAiAllowed,
+  createUserConsentResolver,
 } from "./aiPrivacy.js";
 export {
   AI_TELEMETRY_OUTCOMES,
@@ -31,6 +37,15 @@ export {
   PROMPT_TEMPLATES,
   buildBoundedPrompt,
 } from "./promptBuilder.js";
+export {
+  TOOL_LIMITS,
+  createDomainTools,
+} from "./domainTools.js";
+export {
+  AI_CONTEXT_ALLOWLIST,
+  ASSEMBLED_CONTEXT_LIMITS,
+  createContextAssembler,
+} from "./contextAssembler.js";
 export {
   createAiService,
 } from "./aiService.js";

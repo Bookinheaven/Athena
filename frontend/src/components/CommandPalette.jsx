@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@contexts/AuthContext";
 import { useFullscreenElement } from "@/hooks/useFullscreenElement";
+import { useUIStore } from "@/stores/uiStore";
 import {
   Search,
   LayoutDashboard,
@@ -47,6 +48,7 @@ const CommandPalette = ({
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const fullscreenEl = useFullscreenElement();
+  const setAskAthenaOpen = useUIStore((state) => state.setAskAthenaOpen);
   const [search, setSearch] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef(null);
@@ -140,6 +142,15 @@ const CommandPalette = ({
           ]
         : []),
       {
+        id: "act-ask-athena",
+        category: "Assistant",
+        title: "Ask Athena",
+        subtitle: "Open the read-only productivity assistant",
+        icon: Sparkles,
+        shortcut: "",
+        action: () => setAskAthenaOpen(true),
+      },
+      {
         id: "act-switch-acc",
         category: "System & Accounts",
         title: "Switch Account",
@@ -192,6 +203,7 @@ const CommandPalette = ({
   }, [
     navigate,
     logout,
+    setAskAthenaOpen,
     onOpenAccountSwitcher,
     onOpenCheatSheet,
     onToggleTheme,

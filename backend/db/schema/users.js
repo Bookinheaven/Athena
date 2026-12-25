@@ -39,6 +39,9 @@ export const users = pgTable(
     confirmReset: boolean("confirm_reset").notNull().default(true),
     soundOnTransition: boolean("sound_on_transition").notNull().default(false),
 
+    // Explicit AI Consent (server-side opt-in, strictly disabled by default)
+    aiEnabled: boolean("ai_enabled").notNull().default(false),
+
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
