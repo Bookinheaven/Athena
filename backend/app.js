@@ -18,6 +18,7 @@ import {
   createGroupCsrfMiddleware,
 } from "./middlewares/csrfMiddleware.js";
 import { createSessionAuthController } from "./controllers/sessionAuthController.js";
+import defaultPresenceService, { PresenceService } from "./services/presenceService.js";
 
 // Routers
 import { createAuthRouter } from "./routes/authRoutes.js";
@@ -182,11 +183,17 @@ export function createApp(options = {}) {
     hmacSecret,
     sessionAuthService: appSessionAuthService,
   });
+  const appPresenceService =
+    options.presenceService ||
+    (options.getRedisClient
+      ? new PresenceService({ getRedis: resolveRedis })
+      : defaultPresenceService);
   const appSessionAuthController = createSessionAuthController({
     sessionAuthService: appSessionAuthService,
     userRepository: options.userRepository,
     authSessionRepository: appAuthSessionRepo,
     sessionStore: appSessionStore,
+    presenceService: appPresenceService,
     getDb: options.getDb,
     envObj,
     hmacSecret,
