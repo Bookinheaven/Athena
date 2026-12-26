@@ -143,4 +143,60 @@ describe("Frontend AuthService Opaque Cutover & Storage Hygiene", () => {
     expect(elecAuth.logout).toHaveBeenCalledTimes(1);
     expect(getInMemoryCsrfState().activeAccountId).toBeNull();
   });
+
+  it("propagates safe Electron logout/logoutAll revocation errors and preserves activeAccountId for retry", async () => {
+    const elecAuth = {
+      login: vi.fn(async () => ({
+        success: true,
+        user: { id: "elec-u1", username: "elec", type: "user" },
+      })),
+      logout: vi.fn(async () => ({
+        success: false,
+        code: "NETWORK_ERROR",
+        status: 503,
+        retryable: true,
+        message: "Unable to reach the server to sign out. Please check your connection and try again.",
+      })),
+      logoutAll: vi.fn(async () => ({
+        success: false,
+        code: "LOGOUT_FAILED",
+        status: 500,
+        retryable: true,
+        message: "Could not sign out of all devices right now. Please try again.",
+      })),
+    };
+    globalThis.window = { electronAPI: { auth: elecAuth } };
+
+    await authService.login({ usernameOrEmail: "elec", password: "StrongPassword1!" });
+    expect(getInMemoryCsrfState().activeAccountId).toBe("elec-u1");
+
+    await expect(authService.logout()).rejects.toMatchObject({
+      code: "NETWORK_ERROR",
+      status: 503,
+      retryable: true,
+    });
+    expect(getInMemoryCsrfState().activeAccountId).toBe("elec-u1");
+
+    await expect(authService.logoutAll()).rejects.toMatchObject({
+      code: "LOGOUT_FAILED",
+      status: 500,
+      retryable: true,
+    });
+    expect(getInMemoryCsrfState().activeAccountId).toBe("elec-u1");
+
+    // When remote revocation succeeded but local vault cleanup failed, clear renderer state and still surface error
+    elecAuth.logout.mockResolvedValueOnce({
+      success: false,
+      code: "VAULT_CLEANUP_FAILED",
+      status: 500,
+      remoteRevoked: true,
+      retryable: false,
+      message: "Your session was ended on the server, but local credentials could not be cleared.",
+    });
+    await expect(authService.logout()).rejects.toMatchObject({
+      code: "VAULT_CLEANUP_FAILED",
+      status: 500,
+    });
+    expect(getInMemoryCsrfState().activeAccountId).toBeNull();
+  });
 });

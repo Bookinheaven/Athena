@@ -54,6 +54,69 @@ export const PROJECT_LINKS = Object.freeze([
 
 export const RELEASE_MANIFEST = Object.freeze([
   Object.freeze({
+    version: "2.2.0",
+    tag: "v2.2.0",
+    date: "2026-12-26",
+    commitSha: "ba609cb421d0f9b4c74ab6df4053e6dd820ba11b",
+    shortSha: "ba609cb",
+    previousVersion: "v2.1.1",
+    commitRange: "1886459..ba609cb",
+    branchNote: "On dev (pending merge to main)",
+    releaseType: "minor",
+    classification: "reconstructed",
+    classificationLabel: "Reconstructed historical milestone",
+    confidence: "high",
+    published: false,
+    isCurrentCandidate: true,
+    onMain: false,
+    summary:
+      "Minor feature and reliability release introducing Ask Athena (read-only AI assistant, disabled by default), Electron IPC cancellation and logout reliability, and complete authentication UX polish across all 14 themes.",
+    userSummary:
+      "Introducing Ask Athena, improved sign-in/sign-out reliability, and full theme support on auth screens.",
+    userHighlights: Object.freeze([
+      "Ask Athena read-only assistant with verified activity summaries and opt-in consent",
+      "Unified sign-out confirmation, reliable session expiry handling, and deep-link redirects",
+      "Authentication pages now match all 14 themes with improved accessibility",
+    ]),
+    highlights: Object.freeze([
+      "Added Ask Athena read-only productivity assistant with deterministic activity summaries and Ollama native JSON Schema output",
+      "Propagated Electron IPC cancellation and explicit logout/logout-all revocation errors without leaking tokens",
+      "Portaled ConfirmModal to body/fullscreen with Escape dismissal, Tab/Shift+Tab trapping, and focus restoration",
+      "Centralized all 5 sign-out entry points on useSignOut and AuthContext",
+      "Fixed SignIn whitespace handling, natural Tab order, OTP resend cooldown, and safe redirect preservation",
+      "Migrated all auth pages to semantic theme tokens and removed dead legal links and frontend-only terms gate",
+    ]),
+    sections: Object.freeze({
+      added: Object.freeze([
+        "Ask Athena panel/sheet, Command Palette trigger, /settings/ai consent controls, and GET /api/ai/status + POST /api/ai/ask endpoints.",
+        "Shared useSignOut hook and resolveSafeRedirectPath utility.",
+      ]),
+      fixed: Object.freeze([
+        "ConfirmModal clipping inside Topbar and broken keyboard/focus handling.",
+        "Profile Sign out of all devices bypassing AuthContext and causing a 401 bounce storm.",
+        "Electron authBroker silently swallowing logout revocation failures.",
+        "Ask Athena grounded task titles truncating on narrow sheets and mobile viewports.",
+        "SignIn pasted whitespace dropping, Tab order jumping to Forgot password, and OTP resend timer not restarting.",
+      ]),
+      security: Object.freeze([
+        "AI remains disabled by default; server availability and per-user persisted consent remain separate gates.",
+        "No raw prompts, completions, emails, or tokens enter telemetry or IPC error payloads.",
+        "Safe redirect validation rejects external, protocol-relative, backslash, control-char, and auth-loop paths.",
+      ]),
+      technical: Object.freeze([
+        "Synchronized version metadata to 2.2.0 across frontend/backend package manifests and branding config.",
+        "Expanded automated coverage to 61 frontend Vitest files (369 tests) and 50 backend test suites (204 tests).",
+      ]),
+      limitations: Object.freeze([
+        "Ask Athena is read-only and single-turn; conversations are not persisted.",
+        "Model prose under AI interpretation remains unverified; backend activitySummary is authoritative.",
+      ]),
+      upgradeNotes: Object.freeze([
+        "AI stays disabled unless explicitly configured via server environment variables and enabled per account in Settings.",
+      ]),
+    }),
+  }),
+  Object.freeze({
     version: "2.1.1",
     tag: "v2.1.1",
     date: "2026-12-21",
@@ -67,7 +130,7 @@ export const RELEASE_MANIFEST = Object.freeze([
     classificationLabel: "Reconstructed historical milestone",
     confidence: "high",
     published: false,
-    isCurrentCandidate: true,
+    isCurrentCandidate: false,
     onMain: false,
     summary:
       "Patch-level data accuracy, timezone correctness, and ownership hardening release ensuring productivity metrics, task completion accounting, and scheduled dates reflect authoritative persisted state.",
@@ -679,6 +742,7 @@ export const RELEASE_MANIFEST = Object.freeze([
 ]);
 
 export const EXPECTED_VERSIONS = Object.freeze([
+  "v2.2.0",
   "v2.1.1",
   "v2.1.0",
   "v2.0.0",

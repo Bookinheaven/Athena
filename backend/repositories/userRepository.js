@@ -42,6 +42,7 @@ export const PUBLIC_USER_COLUMNS = {
   skipBreaks: users.skipBreaks,
   confirmReset: users.confirmReset,
   soundOnTransition: users.soundOnTransition,
+  aiEnabled: users.aiEnabled,
 };
 
 function parsePositiveInteger(value) {
@@ -144,6 +145,9 @@ export function toDomainUser(row) {
         skipBreaks: row.skipBreaks ?? true,
         confirmReset: row.confirmReset ?? true,
         soundOnTransition: row.soundOnTransition ?? false,
+      },
+      ai: {
+        enabled: Boolean(row.aiEnabled),
       },
     },
   };
@@ -258,6 +262,7 @@ class UserRepository {
       skipBreaks: sessionPrefs.skipBreaks ?? true,
       confirmReset: sessionPrefs.confirmReset ?? true,
       soundOnTransition: sessionPrefs.soundOnTransition ?? false,
+      aiEnabled: Boolean(userData.settings?.ai?.enabled ?? userData.aiEnabled ?? false),
     };
 
     if (userData.id || userData._id) {
@@ -348,6 +353,9 @@ class UserRepository {
     }
     if (updateData.soundOnTransition !== undefined) {
       fieldsToSet.soundOnTransition = Boolean(updateData.soundOnTransition);
+    }
+    if (updateData.aiEnabled !== undefined) {
+      fieldsToSet.aiEnabled = Boolean(updateData.aiEnabled);
     }
 
     const rows = await db

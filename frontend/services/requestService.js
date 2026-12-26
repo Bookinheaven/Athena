@@ -379,12 +379,42 @@ export default class RequestService {
           const brokerHeaders = { ...headers };
           delete brokerHeaders["x-csrf-token"];
           delete brokerHeaders["X-CSRF-Token"];
-          const brokerRes = await window.electronAPI.apiRequest({
-            path: toElectronBrokerPath(endpoint),
-            method,
-            headers: brokerHeaders,
-            body: rawBody,
-          });
+
+          const canCancelBroker =
+            typeof window.electronAPI.cancelApiRequest === "function";
+          const brokerRequestId =
+            canCancelBroker && (callerSignal || effectiveTimeoutMs !== null)
+              ? typeof globalThis.crypto?.randomUUID === "function"
+                ? globalThis.crypto.randomUUID()
+                : `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+              : undefined;
+
+          let cancelSent = false;
+          const sendBrokerCancel = () => {
+            if (!brokerRequestId || cancelSent) return;
+            cancelSent = true;
+            Promise.resolve(window.electronAPI.cancelApiRequest(brokerRequestId)).catch(() => null);
+          };
+
+          if (brokerRequestId) {
+            attemptController.signal.addEventListener("abort", sendBrokerCancel, { once: true });
+          }
+
+          let brokerRes;
+          try {
+            brokerRes = await window.electronAPI.apiRequest({
+              path: toElectronBrokerPath(endpoint),
+              method,
+              headers: brokerHeaders,
+              body: rawBody,
+              ...(brokerRequestId ? { requestId: brokerRequestId } : {}),
+            });
+          } finally {
+            if (brokerRequestId) {
+              attemptController.signal.removeEventListener("abort", sendBrokerCancel);
+            }
+          }
+
           status = Number(brokerRes?.status ?? (brokerRes?.ok ? 200 : 500));
           ok = Boolean(brokerRes?.ok) && status >= 200 && status < 300;
           data = brokerRes?.data ?? null;

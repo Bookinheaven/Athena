@@ -6,13 +6,52 @@ import { Topbar } from "./Topbar";
 import { MobileNav } from "./MobileNav";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useFullscreenElement } from "@/hooks/useFullscreenElement";
+import { useUIStore } from "@/stores/uiStore";
+import { useAuth } from "@contexts/AuthContext";
+import { AskAthenaSheet } from "@/features/ai";
 
 import { Toaster } from "react-hot-toast";
+
+function useIsDesktopLayout() {
+  const [isDesktop, setIsDesktop] = React.useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return window.matchMedia("(min-width: 1024px)").matches;
+  });
+
+  React.useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return undefined;
+    }
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (event) => setIsDesktop(event.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  return isDesktop;
+}
 
 export const AppShell = ({ children }) => {
   const location = useLocation();
   const mainRef = React.useRef(null);
   const fullscreenEl = useFullscreenElement();
+  const { user } = useAuth();
+  const userId = user?.id;
+  const isDesktop = useIsDesktopLayout();
+  const askAthenaOpen = useUIStore((state) => state.askAthenaOpen);
+  const setAskAthenaOpen = useUIStore((state) => state.setAskAthenaOpen);
+  const askAthenaPinned = useUIStore((state) => state.askAthenaPinned);
+  const toggleAskAthenaPinned = useUIStore((state) => state.toggleAskAthenaPinned);
+  const initAskAthenaPinnedForUser = useUIStore((state) => state.initAskAthenaPinnedForUser);
+
+  React.useEffect(() => {
+    if (userId) {
+      initAskAthenaPinnedForUser(userId);
+    }
+  }, [userId, initAskAthenaPinnedForUser]);
 
   // Smoothly reset scroll on page change
   React.useEffect(() => {
@@ -43,17 +82,26 @@ export const AppShell = ({ children }) => {
         {/* Mobile Drawer Navigation Sheet */}
         <MobileNav />
 
-        {/* Main Area: Topbar + Page Content */}
+        {/* Main Area: Topbar + (Page Content | Optional Docked Ask Athena) */}
         <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
           <Topbar />
-          <main ref={mainRef} className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 scroll-smooth">
-            <div
-              key={location.pathname}
-              className="animate-in fade-in-50 duration-200 min-h-full flex flex-col transition-all ease-out"
-            >
-              {children || <Outlet />}
-            </div>
-          </main>
+          <div className="flex-1 flex min-h-0 overflow-hidden">
+            <main ref={mainRef} className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 min-h-0 scroll-smooth">
+              <div
+                key={location.pathname}
+                className="animate-in fade-in-50 duration-200 min-h-full flex flex-col transition-all ease-out"
+              >
+                {children || <Outlet />}
+              </div>
+            </main>
+            <AskAthenaSheet
+              open={askAthenaOpen}
+              onOpenChange={setAskAthenaOpen}
+              pinned={askAthenaPinned}
+              onTogglePin={() => toggleAskAthenaPinned(userId)}
+              isDesktop={isDesktop}
+            />
+          </div>
         </div>
       </div>
     </TooltipProvider>

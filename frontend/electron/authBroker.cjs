@@ -211,7 +211,25 @@ function createAuthBroker(options = {}) {
     return { persistentStorageAvailable };
   }
 
-  async function sendPinnedRequest(reqPath, { method = "GET", headers = {}, body, bearerToken } = {}) {
+const SAFE_REQUEST_ID_REGEX = /^[a-zA-Z0-9._-]{1,64}$/;
+
+  const inFlightRequests = new Map();
+
+  function normalizeRequestId(raw) {
+    return typeof raw === "string" && SAFE_REQUEST_ID_REGEX.test(raw) ? raw : null;
+  }
+
+  function makeRequestKey(senderId, requestId) {
+    if (senderId === null || senderId === undefined) return null;
+    const cleanId = normalizeRequestId(requestId);
+    if (!cleanId) return null;
+    return `${String(senderId)}:${cleanId}`;
+  }
+
+  async function sendPinnedRequest(
+    reqPath,
+    { method = "GET", headers = {}, body, bearerToken, signal } = {}
+  ) {
     if (!validateApiPath(reqPath)) {
       return {
         ok: false,
@@ -257,6 +275,7 @@ function createAuthBroker(options = {}) {
       headers: finalHeaders,
       body: serializedBody,
       credentials: "omit",
+      ...(signal ? { signal } : {}),
     });
 
     const parsedData = await response.json().catch(() => null);
@@ -376,44 +395,112 @@ function createAuthBroker(options = {}) {
     };
   }
 
+  const DEFAULT_LOGOUT_TIMEOUT_MS = 15000;
+  const logoutTimeoutMs =
+    Number.isInteger(options.logoutTimeoutMs) && options.logoutTimeoutMs > 0
+      ? options.logoutTimeoutMs
+      : DEFAULT_LOGOUT_TIMEOUT_MS;
+  let logoutInFlight = null;
+
+  async function performLogout({ endpoint, isAll = false }) {
+    if (logoutInFlight) {
+      return logoutInFlight;
+    }
+
+    const promise = (async () => {
+      await init();
+      const activeId = vault.activeUserId;
+      const active = getActiveEntry();
+
+      if (active?.sessionToken) {
+        const controller = new AbortController();
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, logoutTimeoutMs);
+
+        let response;
+        try {
+          response = await sendPinnedRequest(endpoint, {
+            method: "POST",
+            bearerToken: active.sessionToken,
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (timedOut || err?.name === "AbortError") {
+            return {
+              success: false,
+              code: "LOGOUT_TIMEOUT",
+              status: 504,
+              retryable: true,
+              message: "Sign-out request timed out. Please try again.",
+            };
+          }
+          return {
+            success: false,
+            code: "NETWORK_ERROR",
+            status: 503,
+            retryable: true,
+            message: "Unable to reach the server to sign out. Please check your connection and try again.",
+          };
+        } finally {
+          clearTimeout(timer);
+        }
+
+        // Treat 401 as already invalidated server-side; fail closed on all other non-ok statuses.
+        if (!response.ok && response.status !== 401) {
+          return {
+            success: false,
+            code: "LOGOUT_FAILED",
+            status: Number(response.status || 500),
+            retryable: response.status >= 500 || response.status === 429,
+            message: isAll
+              ? "Could not sign out of all devices right now. Please try again."
+              : "Could not sign out right now. Please try again.",
+          };
+        }
+      }
+
+      if (activeId && vault.accounts?.[activeId]) {
+        delete vault.accounts[activeId];
+      }
+      vault.activeUserId = null;
+
+      try {
+        await saveVault();
+      } catch {
+        return {
+          success: false,
+          code: "VAULT_CLEANUP_FAILED",
+          status: 500,
+          remoteRevoked: Boolean(active?.sessionToken),
+          retryable: false,
+          message: active?.sessionToken
+            ? "Your session was ended on the server, but local credentials could not be cleared."
+            : "Could not clear saved desktop credentials. Please try again.",
+        };
+      }
+
+      return { success: true };
+    })();
+
+    logoutInFlight = promise;
+    try {
+      return await promise;
+    } finally {
+      if (logoutInFlight === promise) {
+        logoutInFlight = null;
+      }
+    }
+  }
+
   async function logout() {
-    await init();
-    const activeId = vault.activeUserId;
-    const active = getActiveEntry();
-
-    if (active?.sessionToken) {
-      await sendPinnedRequest("/api/auth/logout", {
-        method: "POST",
-        bearerToken: active.sessionToken,
-      }).catch(() => null);
-    }
-
-    if (activeId && vault.accounts?.[activeId]) {
-      delete vault.accounts[activeId];
-    }
-    vault.activeUserId = null;
-    await saveVault();
-    return { success: true };
+    return performLogout({ endpoint: "/api/auth/logout", isAll: false });
   }
 
   async function logoutAll() {
-    await init();
-    const activeId = vault.activeUserId;
-    const active = getActiveEntry();
-
-    if (active?.sessionToken) {
-      await sendPinnedRequest("/api/auth/logout-all", {
-        method: "POST",
-        bearerToken: active.sessionToken,
-      }).catch(() => null);
-    }
-
-    if (activeId && vault.accounts?.[activeId]) {
-      delete vault.accounts[activeId];
-    }
-    vault.activeUserId = null;
-    await saveVault();
-    return { success: true };
+    return performLogout({ endpoint: "/api/auth/logout-all", isAll: true });
   }
 
   async function listAccounts() {
@@ -508,32 +595,121 @@ function createAuthBroker(options = {}) {
     return { success: true };
   }
 
-  async function apiRequest({ path: reqPath, method = "GET", headers = {}, body } = {}) {
-    await init();
-    const active = getActiveEntry();
-    const headersToSend = { ...sanitizeIncomingHeaders(headers) };
-    if (vault.activeUserId && !headersToSend["x-account-id"]) {
-      headersToSend["x-account-id"] = vault.activeUserId;
+  async function apiRequest(
+    { path: reqPath, method = "GET", headers = {}, body, requestId } = {},
+    { senderId = null } = {}
+  ) {
+    const requestKey = makeRequestKey(senderId, requestId);
+    let controller = null;
+
+    if (requestKey) {
+      if (inFlightRequests.has(requestKey)) {
+        return {
+          ok: false,
+          status: 409,
+          data: {
+            success: false,
+            code: "DUPLICATE_REQUEST_ID",
+            message: "A request with this identifier is already in progress.",
+          },
+        };
+      }
+      controller = new AbortController();
+      inFlightRequests.set(requestKey, { controller, senderKey: String(senderId) });
     }
 
-    const res = await sendPinnedRequest(reqPath, {
-      method,
-      headers: headersToSend,
-      body,
-      bearerToken: active?.sessionToken || null,
-    });
+    try {
+      await init();
+      if (controller?.signal?.aborted) {
+        return {
+          ok: false,
+          status: 499,
+          aborted: true,
+          data: {
+            success: false,
+            code: "AI_REQUEST_ABORTED",
+            message: "Request cancelled.",
+          },
+        };
+      }
 
-    if (res.status === 401 && vault.activeUserId && !String(reqPath).startsWith("/api/auth/")) {
-      delete vault.accounts[vault.activeUserId];
-      vault.activeUserId = null;
-      await saveVault();
+      const active = getActiveEntry();
+      const headersToSend = { ...sanitizeIncomingHeaders(headers) };
+      if (vault.activeUserId && !headersToSend["x-account-id"]) {
+        headersToSend["x-account-id"] = vault.activeUserId;
+      }
+
+      const res = await sendPinnedRequest(reqPath, {
+        method,
+        headers: headersToSend,
+        body,
+        bearerToken: active?.sessionToken || null,
+        signal: controller?.signal,
+      });
+
+      if (res.status === 401 && vault.activeUserId && !String(reqPath).startsWith("/api/auth/")) {
+        delete vault.accounts[vault.activeUserId];
+        vault.activeUserId = null;
+        await saveVault();
+      }
+
+      return {
+        ok: res.ok,
+        status: res.status,
+        data: stripSensitiveFields(res.data),
+      };
+    } catch (err) {
+      if (controller?.signal?.aborted || err?.name === "AbortError") {
+        return {
+          ok: false,
+          status: 499,
+          aborted: true,
+          data: {
+            success: false,
+            code: "AI_REQUEST_ABORTED",
+            message: "Request cancelled.",
+          },
+        };
+      }
+      throw err;
+    } finally {
+      if (requestKey && controller) {
+        const entry = inFlightRequests.get(requestKey);
+        if (entry && entry.controller === controller) {
+          inFlightRequests.delete(requestKey);
+        }
+      }
+    }
+  }
+
+  function cancelApiRequest(requestId, { senderId = null } = {}) {
+    const requestKey = makeRequestKey(senderId, requestId);
+    if (!requestKey) return { cancelled: false };
+
+    const entry = inFlightRequests.get(requestKey);
+    if (!entry || entry.senderKey !== String(senderId)) {
+      return { cancelled: false };
     }
 
-    return {
-      ok: res.ok,
-      status: res.status,
-      data: stripSensitiveFields(res.data),
-    };
+    inFlightRequests.delete(requestKey);
+    entry.controller.abort();
+    return { cancelled: true };
+  }
+
+  function cancelAllForSender(senderId) {
+    if (senderId === null || senderId === undefined) return { cancelledCount: 0 };
+    const senderKey = String(senderId);
+    let cancelledCount = 0;
+
+    for (const [key, entry] of inFlightRequests.entries()) {
+      if (entry.senderKey === senderKey) {
+        inFlightRequests.delete(key);
+        entry.controller.abort();
+        cancelledCount += 1;
+      }
+    }
+
+    return { cancelledCount };
   }
 
   return {
@@ -547,8 +723,11 @@ function createAuthBroker(options = {}) {
     removeAccount,
     clearActiveSession,
     apiRequest,
+    cancelApiRequest,
+    cancelAllForSender,
     _getApiBaseUrl: () => apiBaseUrl,
     _isPersistentStorageAvailable: () => persistentStorageAvailable,
+    _getInFlightCount: () => inFlightRequests.size,
   };
 }
 

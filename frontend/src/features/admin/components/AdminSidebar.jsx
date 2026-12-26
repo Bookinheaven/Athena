@@ -18,6 +18,8 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '../../../../contexts/AuthContext';
 import { APP_CONFIG } from '@/config/branding';
 import { useElectronWindowState } from '@/components/Desktop/WindowControls';
+import { ConfirmModal } from '@/components/ConfirmModal';
+import { useSignOut } from '@/hooks/useSignOut';
 
 const NAV_ITEMS = [
   { id: 'dashboard', icon: LayoutDashboard, label: 'Overview' },
@@ -38,14 +40,12 @@ export function AdminSidebar({
   usersCount,
 }) {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const { isDesktop } = useElectronWindowState();
+  const signOut = useSignOut();
 
   const handleLogout = () => {
-    if (window.confirm('Sign out of the admin panel?')) {
-      logout();
-      navigate('/login');
-    }
+    signOut.openSignOut('single');
   };
 
   const renderNavBtn = (item) => {
@@ -306,6 +306,7 @@ export function AdminSidebar({
           </div>
         </div>
       </div>
+      <ConfirmModal {...signOut.modalProps} />
     </aside>
   );
 }

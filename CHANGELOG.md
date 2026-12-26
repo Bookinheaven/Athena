@@ -8,6 +8,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.2.0] - 2026-12-26
+
+### Added
+- **Ask Athena** read-only productivity assistant (sheet & docked panel, Command Palette trigger, `/settings/ai` consent settings, `GET /api/ai/status`, `POST /api/ai/ask`) disabled by default and gated by per-account `users.ai_enabled` consent.
+- Deterministic backend `activitySummary` and authoritative `activitySummary.tasks` grounding (separating unfinished today vs. other unfinished tasks), native Ollama JSON Schema constrained generation, and privacy-safe `AI_MALFORMED_OUTPUT` diagnostics.
+- Shared `useSignOut` hook and `resolveSafeRedirectPath` helper for safe post-login deep-link restoration.
+- Expanded frontend (61 files, 369 tests) and backend (50 suites, 204 tests) regression suites.
+
+### Improved
+- Migrated all authentication screens (`AuthLayout`, `SignIn`, `SignUp`, `ForgotPassword`, `OTPVerification`, `ResetPassword`) and root app shell to Athena's semantic theme tokens across all 14 themes.
+- Updated `SignIn` CTA copy to `Sign in`, checkbox label to `Keep me signed in (up to 30 days)`, natural DOM/Tab order, ARIA validation attributes, and inset password-toggle focus rings.
+- Removed dead `href="#"` links and unnecessary frontend-only `agreeToTerms` checkbox from `SignUp`; replaced unverified showcase metrics with truthful product highlights.
+- Stacked Ask Athena grounded task rows vertically so task titles remain legible on narrow sheets and mobile viewports.
+
+### Fixed
+- Portaled `ConfirmModal` into `fullscreenEl || document.body` to eliminate clipping inside `Topbar`, added `useId()` ARIA IDs, initial focus, `Tab`/`Shift+Tab` trapping, document-level `Escape`, and focus restoration.
+- Unified all 5 sign-out entry points (`Topbar`, `Sidebar`, `Profile`, `AdminSidebar`, `CommandPalette`) onto `useSignOut` + `ConfirmModal` (eliminating `Profile`'s `401` bounce storm on `Sign out of all devices`, `AdminSidebar`'s `window.confirm`, and `CommandPalette`'s unconfirmed logout).
+- Fixed `SignIn.jsx` dropping pasted whitespace identifiers, added duplicate-submit locks, awaited OTP resend, and fixed `OTPVerification.jsx` cooldown timer restart after resend.
+- Added one-time session-expired notice on `401` expiry (suppressed during voluntary sign-out) and eliminated login-form flash on authenticated refresh.
+- Fixed Electron `authBroker.cjs` silently swallowing logout revocation failures; credentials are now preserved for retry on network/timeout/`5xx` failures and cleared only on success or `401`.
+
+### Changed
+- Synchronized application version metadata to `2.2.0` across `frontend/package.json`, `frontend/package-lock.json`, `backend/package.json`, `backend/package-lock.json`, and `frontend/src/config/branding.js` (`v2.2.0`).
+
+---
+
 ## [2.1.1] - 2026-12-21 *(pending merge from `dev` to `main`)*
 
 ### Fixed

@@ -1,73 +1,108 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { AlertCircle, AlertTriangle, ArrowRight, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '@contexts/AuthContext';
 import { useMultiAccount } from '@contexts/MultiAccountContext';
 import LoadingSpinner from '@/components/LoadingSpinner/LoadingSpinner';
 import AccountSwitcherModal from '@/components/AccountSwitcherModal';
 import { PLACEHOLDERS } from '@/constants/placeholders.js';
+import { resolveSafeRedirectPath } from '@/utils/authRedirect';
+
+const SESSION_EXPIRED_MESSAGE = 'Your session expired — please sign in again.';
+
+const inputClass = (hasError) =>
+  `w-full px-3.5 py-2.5 rounded-lg border text-sm bg-card text-foreground placeholder:text-muted-foreground motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+    hasError
+      ? 'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/40 bg-destructive/5'
+      : 'border-input focus-visible:border-ring focus-visible:ring-ring/40'
+  }`;
 
 const Login = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, resendOTPCode } = useAuth();
+  const { login, resendOTPCode, sessionExpiredNotice, clearSessionExpiredNotice } = useAuth();
   const { savedAccounts, refreshAccounts } = useMultiAccount();
   const [showSwitcherModal, setShowSwitcherModal] = useState(false);
   const [formData, setFormData] = useState({
     usernameOrEmail: '',
     password: '',
-    rememberMe: false
+    rememberMe: false,
   });
   const [errors, setErrors] = useState({});
-  const [statusMessage, setStatusMessage] = useState("");
+  const [statusMessage, setStatusMessage] = useState('');
+  const [statusTone, setStatusTone] = useState('info'); // 'info' | 'warning'
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const inputRef = useRef(null);
   const passwordRef = useRef(null);
+  const submittingRef = useRef(false);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
-    if (location.state?.message) {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sessionExpiredNotice) {
+      setStatusMessage(SESSION_EXPIRED_MESSAGE);
+      setStatusTone('warning');
+      clearSessionExpiredNotice?.();
+    } else if (location.state?.message) {
       setStatusMessage(location.state.message);
+      setStatusTone('info');
     }
     const prefilled = location.state?.prefillEmail || location.state?.email;
     if (prefilled) {
       setFormData((prev) => ({
         ...prev,
-        usernameOrEmail: prefilled,
+        usernameOrEmail: String(prefilled).trim(),
       }));
       passwordRef.current?.focus();
     } else {
       inputRef.current?.focus();
     }
-  }, [location.state]);
+  }, [location.state, sessionExpiredNotice, clearSessionExpiredNotice]);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     if (type === 'checkbox') {
       setFormData((prev) => ({
         ...prev,
-        [name]: checked
+        [name]: checked,
       }));
       return;
     }
-    let newValue = value;
-    if (/\s/.test(newValue)) return;
+    // Never discard pasted values with whitespace or mutate password characters.
     setFormData((prev) => ({
       ...prev,
-      [name]: newValue,
+      [name]: value,
     }));
-    if (errors[name]) {
+    if (errors[name] || errors.submit) {
       setErrors((prev) => ({
         ...prev,
-        [name]: "",
+        [name]: '',
+        submit: '',
       }));
     }
   };
 
+  const handleIdentifierBlur = () => {
+    setFormData((prev) => {
+      const trimmed = prev.usernameOrEmail.trim();
+      if (trimmed === prev.usernameOrEmail) return prev;
+      return { ...prev, usernameOrEmail: trimmed };
+    });
+  };
+
   const validateForm = () => {
     const newErrors = {};
+    const trimmedIdentifier = formData.usernameOrEmail.trim();
 
-    if (!formData.usernameOrEmail) {
+    if (!trimmedIdentifier) {
       newErrors.usernameOrEmail = 'Username or email is required';
     }
 
@@ -76,77 +111,123 @@ const Login = () => {
     }
 
     setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    return { valid: Object.keys(newErrors).length === 0, trimmedIdentifier };
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current || loading) return;
 
-    if (!validateForm()) return;
+    const { valid, trimmedIdentifier } = validateForm();
+    if (!valid) return;
 
+    submittingRef.current = true;
     setLoading(true);
-    setStatusMessage("");
+    setStatusMessage('');
+    setErrors({});
+
+    // Normalize identifier by trimming; never trim or modify the password.
+    const payload = {
+      ...formData,
+      usernameOrEmail: trimmedIdentifier,
+    };
+    if (trimmedIdentifier !== formData.usernameOrEmail) {
+      setFormData((prev) => ({ ...prev, usernameOrEmail: trimmedIdentifier }));
+    }
+
     try {
-      const res = await login(formData);
-      if (res?.message === "Please verify your email before logging in") {
-        resendOTPCode({ email: res.userData.email, fullName: res.userData.fullName });
-        navigate('/verify-email', { state: { email: res.userData.email, fullName: res.userData.fullName } });
+      const res = await login(payload);
+      if (!isMountedRef.current) return;
+
+      if (res?.message === 'Please verify your email before logging in') {
+        let resendSent = false;
+        let resendError = '';
+        try {
+          await resendOTPCode({ email: res.userData.email, fullName: res.userData.fullName });
+          resendSent = true;
+        } catch (resendErr) {
+          resendError =
+            resendErr?.message ||
+            'We could not send a new verification code automatically. Please click Resend now.';
+        }
+        if (!isMountedRef.current) return;
+        navigate('/verify-email', {
+          state: {
+            email: res.userData.email,
+            fullName: res.userData.fullName,
+            resendSent,
+            resendError,
+          },
+        });
         return;
       }
+
       await refreshAccounts?.();
-      navigate('/dashboard', { replace: true });
+      if (!isMountedRef.current) return;
+      const destination = resolveSafeRedirectPath(location.state?.from, '/dashboard');
+      navigate(destination, { replace: true });
     } catch (error) {
-      setErrors({ submit: error.message || "Failed to sign in. Please check your credentials." });
+      if (!isMountedRef.current) return;
+      setErrors({ submit: error.message || 'Failed to sign in. Please check your credentials.' });
     } finally {
-      setLoading(false);
+      submittingRef.current = false;
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 12 }}
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
       className="w-full"
     >
-      <div className="mb-8 select-none">
-        <h2 className="text-2xl font-semibold tracking-tight text-neutral-900 dark:text-white">
+      <div className="mb-7 select-none">
+        <h2 className="text-2xl font-semibold tracking-tight text-foreground">
           Sign in to your workspace
         </h2>
-        <p className="mt-1.5 text-sm text-neutral-500 dark:text-neutral-400">
-          Enter your credentials to access your focus sessions and analytics.
+        <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">
+          Enter your credentials to access your focus sessions and schedule.
         </p>
       </div>
 
       {statusMessage && !errors.submit && (
         <motion.div
+          role="status"
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: 'auto' }}
-          className="rounded-lg p-3.5 mb-6 flex items-start gap-3 border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-400"
+          className={`rounded-lg p-3.5 mb-5 flex items-start gap-2.5 border ${
+            statusTone === 'warning'
+              ? 'border-warning/40 bg-warning/10 text-foreground'
+              : 'border-success/40 bg-success/10 text-foreground'
+          }`}
         >
-          <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
+          {statusTone === 'warning' ? (
+            <AlertTriangle className="size-4 shrink-0 mt-0.5 text-warning" aria-hidden="true" />
+          ) : (
+            <CheckCircle2 className="size-4 shrink-0 mt-0.5 text-success" aria-hidden="true" />
+          )}
           <p className="text-xs font-medium leading-relaxed">{statusMessage}</p>
         </motion.div>
       )}
 
       {errors.submit && (
-        <motion.div 
+        <motion.div
+          role="alert"
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: 'auto' }}
-          className="rounded-lg p-3.5 mb-6 flex items-start gap-3 border border-red-200 dark:border-red-900/50 bg-red-50/50 dark:bg-red-950/20 text-red-700 dark:text-red-400"
+          className="rounded-lg p-3.5 mb-5 flex items-start gap-2.5 border border-destructive/40 bg-destructive/10 text-destructive"
         >
-          <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
+          <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
           <p className="text-xs font-medium leading-relaxed">{errors.submit}</p>
         </motion.div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <div>
-          <label htmlFor="usernameOrEmail" className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5 select-none">
+          <label htmlFor="usernameOrEmail" className="block text-xs font-medium text-foreground mb-1.5 select-none">
             Username or Email
           </label>
           <input
@@ -156,33 +237,24 @@ const Login = () => {
             type="text"
             value={formData.usernameOrEmail}
             onChange={handleChange}
+            onBlur={handleIdentifierBlur}
             autoComplete="username"
-            className={`w-full px-3.5 py-2 rounded-lg border text-sm transition-all focus:outline-none focus:ring-1 ${
-              errors.usernameOrEmail 
-                ? 'border-red-500 focus:border-red-500 focus:ring-red-500 bg-red-50/20 dark:bg-red-950/10' 
-                : 'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900/50 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:border-neutral-900 dark:focus:border-neutral-200 focus:ring-neutral-900 dark:focus:ring-neutral-200'
-            }`}
+            aria-invalid={Boolean(errors.usernameOrEmail)}
+            aria-describedby={errors.usernameOrEmail ? 'usernameOrEmail-error' : undefined}
+            className={inputClass(Boolean(errors.usernameOrEmail))}
             placeholder={PLACEHOLDERS.auth.email}
           />
           {errors.usernameOrEmail && (
-            <p className="mt-1.5 text-xs text-red-600 dark:text-red-400 font-medium flex items-center gap-1">
-              <span>•</span> {errors.usernameOrEmail}
+            <p id="usernameOrEmail-error" role="alert" className="mt-1.5 text-xs text-destructive font-medium">
+              {errors.usernameOrEmail}
             </p>
           )}
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-1.5 select-none">
-            <label htmlFor="password" className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">
-              Password
-            </label>
-            <Link
-              to="/forgot-password"
-              className="text-xs text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white transition-colors"
-            >
-              Forgot password?
-            </Link>
-          </div>
+          <label htmlFor="password" className="block text-xs font-medium text-foreground mb-1.5 select-none">
+            Password
+          </label>
           <div className="relative">
             <input
               id="password"
@@ -192,87 +264,81 @@ const Login = () => {
               type={showPassword ? 'text' : 'password'}
               value={formData.password}
               onChange={handleChange}
-              className={`w-full px-3.5 py-2 pr-10 rounded-lg border text-sm transition-all focus:outline-none focus:ring-1 ${
-                errors.password 
-                  ? 'border-red-500 focus:border-red-500 focus:ring-red-500 bg-red-50/20 dark:bg-red-950/10' 
-                  : 'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900/50 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:border-neutral-900 dark:focus:border-neutral-200 focus:ring-neutral-900 dark:focus:ring-neutral-200'
-              }`}
+              aria-invalid={Boolean(errors.password)}
+              aria-describedby={errors.password ? 'password-error' : undefined}
+              className={`${inputClass(Boolean(errors.password))} pr-10`}
               placeholder={PLACEHOLDERS.auth.password}
             />
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              className="absolute inset-y-0 right-0 px-3 flex items-center text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors focus:outline-none cursor-pointer"
-              aria-label={showPassword ? "Hide password" : "Show password"}
+              className="absolute inset-y-1 right-1 px-2 flex items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/60 motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 cursor-pointer"
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-pressed={showPassword}
             >
-              {showPassword ? (
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.878 9.878L3 3m6.878 6.878L21 21" />
-                </svg>
-              ) : (
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                </svg>
-              )}
+              {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
             </button>
           </div>
           {errors.password && (
-            <p className="mt-1.5 text-xs text-red-600 dark:text-red-400 font-medium flex items-center gap-1">
-              <span>•</span> {errors.password}
+            <p id="password-error" role="alert" className="mt-1.5 text-xs text-destructive font-medium">
+              {errors.password}
             </p>
           )}
         </div>
 
-        <div className="flex items-center justify-between mt-3 select-none">
-          <label className="flex items-center gap-2 cursor-pointer text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200 transition-colors">
+        <div className="flex items-center justify-between gap-2 pt-0.5 select-none">
+          <label className="flex items-center gap-2 cursor-pointer text-xs text-muted-foreground hover:text-foreground motion-safe:transition-colors">
             <input
               type="checkbox"
               name="rememberMe"
               checked={formData.rememberMe}
               onChange={handleChange}
-              className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-white focus:ring-1 focus:ring-neutral-900 dark:focus:ring-white bg-white dark:bg-neutral-800 cursor-pointer"
+              className="size-3.5 rounded border-input accent-primary bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 cursor-pointer"
             />
-            <span>Remember my workspace account</span>
+            <span>Keep me signed in (up to 30 days)</span>
           </label>
+          <Link
+            to="/forgot-password"
+            className="text-xs text-muted-foreground hover:text-foreground motion-safe:transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 shrink-0"
+          >
+            Forgot password?
+          </Link>
         </div>
 
         <button
           type="submit"
           disabled={loading}
-          className="w-full mt-4 py-2.5 px-4 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 hover:bg-neutral-800 dark:hover:bg-neutral-100 font-medium text-sm transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed select-none"
+          className="w-full mt-2 py-2.5 px-4 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 font-medium text-sm motion-safe:transition-colors shadow-xs flex items-center justify-center gap-2 cursor-pointer motion-safe:active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed select-none"
         >
           {loading ? (
             <LoadingSpinner size="small" text="" />
           ) : (
             <>
-              <span>Continue with Email</span>
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
-              </svg>
+              <span>Sign in</span>
+              <ArrowRight className="size-3.5" aria-hidden="true" />
             </>
           )}
         </button>
       </form>
 
-      <div className="mt-8 pt-6 border-t border-neutral-100 dark:border-neutral-800/80 text-center select-none space-y-2">
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+      <div className="mt-7 pt-5 border-t border-border text-center select-none space-y-2">
+        <p className="text-xs text-muted-foreground">
           Don't have a workspace?{' '}
           <Link
             to="/register"
-            className="font-medium text-neutral-900 dark:text-white hover:underline transition-all"
+            className="font-medium text-foreground hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             Create account
           </Link>
         </p>
 
         {savedAccounts && savedAccounts.length > 0 && (
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          <p className="text-xs text-muted-foreground">
             Or{' '}
             <button
               type="button"
               onClick={() => setShowSwitcherModal(true)}
-              className="font-medium text-neutral-900 dark:text-white hover:underline transition-all cursor-pointer"
+              className="font-medium text-foreground hover:underline cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               switch to an existing account ({savedAccounts.length})
             </button>

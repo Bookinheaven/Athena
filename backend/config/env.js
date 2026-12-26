@@ -3,6 +3,7 @@ import { z } from "zod";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
+import { parseAiConfig } from "./aiConfig.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -270,6 +271,16 @@ export function parseEnv(rawEnv = process.env) {
     const formatted = issues.map((msg) => `  - ${msg}`).join("\n");
     throw new Error(`Backend environment configuration error:\n${formatted}`);
   }
+
+  // Optional backend-only AI provider configuration (disabled by default; never blocks startup on reachability)
+  let aiConfig;
+  try {
+    aiConfig = parseAiConfig(rawEnv);
+  } catch (aiErr) {
+    throw new Error(`Backend environment configuration error:\n${aiErr.message.replace(/^AI configuration error:\n/, "")}`);
+  }
+
+  data.AI = aiConfig;
 
   return Object.freeze(data);
 }

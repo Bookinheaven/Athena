@@ -2,6 +2,13 @@ import crypto from "crypto";
 import { Ratelimit } from "@upstash/ratelimit";
 import env from "../../config/env.js";
 import {
+  AI_CONCURRENCY_CLEANUP_GRACE_MS,
+  AI_DEFAULT_MAX_CONCURRENT,
+  AI_DEFAULT_RATE_LIMIT_MAX,
+  AI_DEFAULT_RATE_LIMIT_WINDOW,
+  AI_MAX_TIMEOUT_MS,
+} from "../../config/aiConfig.js";
+import {
   buildRedisKey,
   getRedisClient,
   RedisUnavailableError,
@@ -162,7 +169,7 @@ export function createDistributedRateLimiter({
     };
   }
 
-  return async function rateLimitMiddleware(req, res, next) {
+  async function rateLimitMiddleware(req, res, next) {
     if (envObj.NODE_ENV === "test" && !enableInTest) {
       return next();
     }
@@ -201,7 +208,48 @@ export function createDistributedRateLimiter({
         message: "Service temporarily unavailable. Please try again shortly.",
       });
     }
+  }
+
+  /**
+   * Direct programmatic rate-limit consumption reusing the exact same Redis / Upstash
+   * evaluation path as the Express middleware (prevents double-counting when services
+   * enforce limits directly).
+   */
+  rateLimitMiddleware.consume = async function consume(identifier) {
+    if (envObj.NODE_ENV === "test" && !enableInTest) {
+      return {
+        success: true,
+        limit: max,
+        remaining: max,
+        reset: nowFn() + windowMs,
+        retryAfterSec: 0,
+      };
+    }
+
+    const cleanId = String(identifier || "").trim();
+    if (!cleanId) {
+      throw new Error(`Rate limiter '${name}' requires a non-empty identifier.`);
+    }
+
+    const result = await evaluateLimit(cleanId);
+    const retryAfterSec = result.success
+      ? 0
+      : Math.max(1, Math.ceil((result.reset - nowFn()) / 1000));
+
+    return {
+      success: Boolean(result.success),
+      limit: result.limit,
+      remaining: Math.max(0, result.remaining),
+      reset: result.reset,
+      retryAfterSec,
+    };
   };
+
+  rateLimitMiddleware.limitName = name;
+  rateLimitMiddleware.max = max;
+  rateLimitMiddleware.windowMs = windowMs;
+
+  return rateLimitMiddleware;
 }
 
 export function createAppLimiters(options = {}) {
@@ -341,5 +389,243 @@ export function createAppLimiters(options = {}) {
       message: "Too many full-history or insights requests. Please try again shortly.",
       failOpen: false,
     }),
+
+    // AI request limiter: 15 req / 15m per authenticated user, sliding window, fail-closed (503 on Redis outage)
+    aiLimiter: createDistributedRateLimiter({
+      ...shared,
+      name: "ai",
+      max: AI_DEFAULT_RATE_LIMIT_MAX,
+      window: AI_DEFAULT_RATE_LIMIT_WINDOW,
+      algorithm: "slidingWindow",
+      keyGenerator: limitIdentifiers.byUserOrIp,
+      message: "Too many AI requests. Please wait a few minutes and try again.",
+      failOpen: false,
+    }),
   };
+}
+
+// Atomic Redis Sorted-Set lease scripts:
+// - member = unique lease token (random hex)
+// - score  = expiresAtMs
+// Expired/lost leases are purged atomically before checking capacity, and release/renew
+// strictly match the exact lease token so concurrency counts never drift or go negative.
+const CONCURRENCY_ACQUIRE_LUA = `
+local key = KEYS[1]
+local nowMs = tonumber(ARGV[1])
+local expiresAtMs = tonumber(ARGV[2])
+local maxConcurrent = tonumber(ARGV[3])
+local token = ARGV[4]
+local keyTtlMs = tonumber(ARGV[5])
+
+redis.call('ZREMRANGEBYSCORE', key, '-inf', nowMs)
+local active = redis.call('ZCARD', key)
+if active >= maxConcurrent then
+  return { '0', tostring(active), '0' }
+end
+
+redis.call('ZADD', key, expiresAtMs, token)
+redis.call('PEXPIRE', key, keyTtlMs)
+return { '1', tostring(active + 1), tostring(expiresAtMs) }
+`;
+
+const CONCURRENCY_RELEASE_LUA = `
+local key = KEYS[1]
+local token = ARGV[1]
+local nowMs = tonumber(ARGV[2])
+
+local removed = redis.call('ZREM', key, token)
+redis.call('ZREMRANGEBYSCORE', key, '-inf', nowMs)
+local remaining = redis.call('ZCARD', key)
+if remaining == 0 then
+  redis.call('DEL', key)
+end
+return { tostring(removed), tostring(remaining) }
+`;
+
+const CONCURRENCY_RENEW_LUA = `
+local key = KEYS[1]
+local token = ARGV[1]
+local nowMs = tonumber(ARGV[2])
+local newExpiresAtMs = tonumber(ARGV[3])
+local keyTtlMs = tonumber(ARGV[4])
+
+local score = redis.call('ZSCORE', key, token)
+if not score or tonumber(score) <= nowMs then
+  if score then
+    redis.call('ZREM', key, token)
+  end
+  return '0'
+end
+
+redis.call('ZADD', key, newExpiresAtMs, token)
+redis.call('PEXPIRE', key, keyTtlMs)
+return '1'
+`;
+
+export const DEFAULT_CONCURRENCY_LEASE_MS =
+  AI_MAX_TIMEOUT_MS + AI_CONCURRENCY_CLEANUP_GRACE_MS;
+
+/**
+ * Distributed per-identifier concurrency guard backed by Redis Sorted-Set leases.
+ * Reuses the existing Redis adapter (`evalScript`) so both node-redis and Upstash work identically.
+ *
+ * Lease duration defaults to `AI_MAX_TIMEOUT_MS + AI_CONCURRENCY_CLEANUP_GRACE_MS` (75,000ms),
+ * strictly longer than the maximum allowed AI request timeout plus cleanup grace.
+ * Always fails closed (throws `RedisUnavailableError`) when Redis is unavailable.
+ */
+export function createConcurrencyGuard({
+  name = "ai",
+  maxConcurrent = AI_DEFAULT_MAX_CONCURRENT,
+  leaseMs = DEFAULT_CONCURRENCY_LEASE_MS,
+  cleanupGraceMs = AI_CONCURRENCY_CLEANUP_GRACE_MS,
+  keyPrefix = env.REDIS_KEY_PREFIX,
+  getClient = getRedisClient,
+  nowFn = Date.now,
+} = {}) {
+  const safeMaxConcurrent =
+    Number.isInteger(maxConcurrent) && maxConcurrent > 0
+      ? maxConcurrent
+      : AI_DEFAULT_MAX_CONCURRENT;
+  const safeLeaseMs =
+    Number.isInteger(leaseMs) && leaseMs > 0
+      ? leaseMs
+      : AI_MAX_TIMEOUT_MS + cleanupGraceMs;
+  const keyExtraTtlMs = 5000;
+  const prefix = buildRedisKey(["concurrency", name], keyPrefix);
+
+  function buildKey(identifier) {
+    const clean = String(identifier || "").trim();
+    if (!clean) {
+      throw new Error("Concurrency guard requires a non-empty identifier.");
+    }
+    return `${prefix}:${clean}`;
+  }
+
+  async function acquire(identifier, overrideLeaseMs) {
+    const key = buildKey(identifier);
+    const effectiveLeaseMs =
+      Number.isInteger(overrideLeaseMs) && overrideLeaseMs > 0
+        ? overrideLeaseMs
+        : safeLeaseMs;
+    const token = crypto.randomBytes(16).toString("hex");
+    const nowMs = nowFn();
+    const expiresAtMs = nowMs + effectiveLeaseMs;
+    const keyTtlMs = effectiveLeaseMs + keyExtraTtlMs;
+
+    let rawResult;
+    try {
+      const adapter = getClient();
+      rawResult = await adapter.evalScript(
+        CONCURRENCY_ACQUIRE_LUA,
+        [key],
+        [
+          String(nowMs),
+          String(expiresAtMs),
+          String(safeMaxConcurrent),
+          token,
+          String(keyTtlMs),
+        ]
+      );
+    } catch (err) {
+      console.error(
+        `[ConcurrencyGuard:${name}] Backend unavailable (fail-closed):`,
+        sanitizeRedisErrorMessage(err)
+      );
+      throw new RedisUnavailableError();
+    }
+
+    const [acquiredStr, activeStr, expiresStr] = Array.isArray(rawResult)
+      ? rawResult
+      : ["0", "0", "0"];
+    const acquired = String(acquiredStr) === "1";
+
+    if (!acquired) {
+      return {
+        acquired: false,
+        active: Number(activeStr) || safeMaxConcurrent,
+        maxConcurrent: safeMaxConcurrent,
+        expiresAt: null,
+        token: null,
+        async release() {
+          return { released: false, remaining: Number(activeStr) || 0 };
+        },
+        async renew() {
+          return false;
+        },
+      };
+    }
+
+    let releasedOnce = false;
+
+    async function release() {
+      if (releasedOnce) {
+        return { released: false, remaining: 0 };
+      }
+      releasedOnce = true;
+
+      try {
+        const adapter = getClient();
+        const res = await adapter.evalScript(
+          CONCURRENCY_RELEASE_LUA,
+          [key],
+          [token, String(nowFn())]
+        );
+        const [removedStr, remainingStr] = Array.isArray(res) ? res : ["0", "0"];
+        return {
+          released: String(removedStr) === "1",
+          remaining: Number(remainingStr) || 0,
+        };
+      } catch (err) {
+        console.error(
+          `[ConcurrencyGuard:${name}] Release failed (lease will expire safely):`,
+          sanitizeRedisErrorMessage(err)
+        );
+        return { released: false, remaining: null };
+      }
+    }
+
+    async function renew(extraLeaseMs = effectiveLeaseMs) {
+      if (releasedOnce) return false;
+      const renewDuration =
+        Number.isInteger(extraLeaseMs) && extraLeaseMs > 0
+          ? extraLeaseMs
+          : effectiveLeaseMs;
+      const renewNow = nowFn();
+      const newExpiresAt = renewNow + renewDuration;
+      const renewKeyTtl = renewDuration + keyExtraTtlMs;
+
+      try {
+        const adapter = getClient();
+        const res = await adapter.evalScript(
+          CONCURRENCY_RENEW_LUA,
+          [key],
+          [token, String(renewNow), String(newExpiresAt), String(renewKeyTtl)]
+        );
+        return String(res) === "1";
+      } catch (err) {
+        console.error(
+          `[ConcurrencyGuard:${name}] Renew failed:`,
+          sanitizeRedisErrorMessage(err)
+        );
+        return false;
+      }
+    }
+
+    return {
+      acquired: true,
+      active: Number(activeStr) || 1,
+      maxConcurrent: safeMaxConcurrent,
+      expiresAt: Number(expiresStr) || expiresAtMs,
+      token,
+      release,
+      renew,
+    };
+  }
+
+  return Object.freeze({
+    name,
+    maxConcurrent: safeMaxConcurrent,
+    leaseMs: safeLeaseMs,
+    acquire,
+  });
 }

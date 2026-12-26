@@ -1,35 +1,19 @@
-import React, { useState } from "react";
+import React from "react";
 import { LogOut, MonitorSmartphone, Palette, Bell, Timer, ArrowUpRight } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ConfirmModal";
-import { useAuth } from "@contexts/AuthContext";
-import authService from "@services/authService";
-import { APP_CONFIG } from "@/config/branding";
+import { useSignOut } from "@/hooks/useSignOut";
 import toast from "react-hot-toast";
 
 export const AccountActionsSection = () => {
-  const { logout } = useAuth();
-  const navigate = useNavigate();
-  const [confirmMode, setConfirmMode] = useState(null); // 'single' | 'all' | null
-
-  const handleConfirm = async () => {
-    const mode = confirmMode;
-    setConfirmMode(null);
-    try {
+  const signOut = useSignOut({
+    onSuccess: (mode) => {
       if (mode === "all") {
-        await authService.logoutAll();
         toast.success("Signed out of all devices.");
-        navigate("/login");
-      } else {
-        await logout();
-        navigate("/login");
       }
-    } catch (err) {
-      console.error("Logout error:", err);
-      toast.error("Could not sign out cleanly. Please try again.");
-    }
-  };
+    },
+  });
 
   return (
     <>
@@ -90,11 +74,12 @@ export const AccountActionsSection = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setConfirmMode("single")}
+              disabled={signOut.isLoading}
+              onClick={() => signOut.openSignOut("single")}
               className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive border-border shrink-0 cursor-pointer"
             >
               <LogOut className="size-3.5 mr-1.5" />
-              Sign Out
+              Sign out
             </Button>
           </div>
 
@@ -108,32 +93,18 @@ export const AccountActionsSection = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setConfirmMode("all")}
+              disabled={signOut.isLoading}
+              onClick={() => signOut.openSignOut("all")}
               className="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive border-border shrink-0 cursor-pointer"
             >
               <MonitorSmartphone className="size-3.5 mr-1.5" />
-              Sign Out All
+              Sign out of all devices
             </Button>
           </div>
         </div>
       </section>
 
-      <ConfirmModal
-        isOpen={confirmMode !== null}
-        title={
-          confirmMode === "all"
-            ? `Sign out of all devices?`
-            : `Sign out of ${APP_CONFIG.shortName}`
-        }
-        message={
-          confirmMode === "all"
-            ? "This will end your active session on every signed-in browser and desktop client."
-            : "Are you sure you want to sign out? Any unsaved progress will be discarded."
-        }
-        onConfirm={handleConfirm}
-        onCancel={() => setConfirmMode(null)}
-        type="danger"
-      />
+      <ConfirmModal {...signOut.modalProps} />
     </>
   );
 };

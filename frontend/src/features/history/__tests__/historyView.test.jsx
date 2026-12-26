@@ -4,13 +4,11 @@ import { renderToString } from "react-dom/server";
 import {
   formatProductDate,
   parseProductDate,
-  formatDisplayDate,
   formatMonthYear,
   navigateMonth,
   getMonthGrid,
   formatDuration,
   formatTimeRange,
-  formatTimeOnly,
 } from "../utils/dateUtils.js";
 import { DayCell } from "../components/DayCell.jsx";
 import { MonthlyCalendar } from "../components/MonthlyCalendar.jsx";
@@ -266,7 +264,6 @@ describe("History V2 - Task Occurrence & Session History Rendering", () => {
     const sessions = [
       {
         _id: "sess-1",
-        title: "Focus Block",
         duration: 1800,
         completionType: "completed",
         scheduleSnapshot: {

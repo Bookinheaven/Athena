@@ -6,10 +6,13 @@ import {
 } from "../hooks/useMonthlyHistory.js";
 import {
   buildDayCacheKey,
+  buildOccurrencesCacheKey,
+  buildRoutinesCacheKey,
   clearDayHistoryCache,
   getDayHistoryCacheSnapshot,
+  getOccurrencesCacheSnapshot,
+  getRoutinesCacheSnapshot,
 } from "../hooks/useDayHistory.js";
-import { rlTrackingService } from "../../../../services/rlTrackingService.js";
 import { clearUserTransientState } from "../../../../services/userStateService.js";
 
 function installMockStorage() {
@@ -48,7 +51,6 @@ describe("Cross-Account Cache & Transient State Isolation", () => {
     installMockStorage();
     clearMonthlyHistoryCache();
     clearDayHistoryCache();
-    rlTrackingService.clearTransientState();
   });
 
   it("isolates monthly history cache keys by userId and clears cleanly per user", () => {
@@ -68,55 +70,50 @@ describe("Cross-Account Cache & Transient State Isolation", () => {
     expect(cache.has(keyB)).toBe(true);
   });
 
-  it("isolates day history cache keys by userId and clears on clearUserTransientState", () => {
+  it("isolates day session, occurrence, and routine cache keys by userId and clears on clearUserTransientState", () => {
     const keyA = buildDayCacheKey("user-a", "2026-12-03", 1, "all", "");
     const keyB = buildDayCacheKey("user-b", "2026-12-03", 1, "all", "");
+    const occKeyA = buildOccurrencesCacheKey("user-a", "2026-12-03");
+    const occKeyB = buildOccurrencesCacheKey("user-b", "2026-12-03");
+    const routKeyA = buildRoutinesCacheKey("user-a", "2026-12-03");
+    const routKeyB = buildRoutinesCacheKey("user-b", "2026-12-03");
 
     expect(keyA).not.toBe(keyB);
+    expect(occKeyA).toBe("user-a:2026-12-03");
+    expect(occKeyB).toBe("user-b:2026-12-03");
+    expect(occKeyA).not.toBe(occKeyB);
+    expect(routKeyA).toBe("user-a:2026-12-03");
+    expect(routKeyB).toBe("user-b:2026-12-03");
+    expect(routKeyA).not.toBe(routKeyB);
     expect(buildDayCacheKey(null, "2026-12-03", 1, "all", "")).toBeNull();
+    expect(buildOccurrencesCacheKey(null, "2026-12-03")).toBeNull();
+    expect(buildRoutinesCacheKey(null, "2026-12-03")).toBeNull();
 
     const dayCache = getDayHistoryCacheSnapshot();
+    const occCache = getOccurrencesCacheSnapshot();
+    const routineCache = getRoutinesCacheSnapshot();
     const monthlyCache = getMonthlyHistoryCacheSnapshot();
     dayCache.set(keyA, { sessions: [{ id: "s-a" }], timestamp: Date.now() });
     dayCache.set(keyB, { sessions: [{ id: "s-b" }], timestamp: Date.now() });
+    occCache.set(occKeyA, { occurrences: [{ id: "o-a" }], timestamp: Date.now() });
+    occCache.set(occKeyB, { occurrences: [{ id: "o-b" }], timestamp: Date.now() });
+    routineCache.set(routKeyA, { routineOccurrences: [{ id: "r-a" }], timestamp: Date.now() });
+    routineCache.set(routKeyB, { routineOccurrences: [{ id: "r-b" }], timestamp: Date.now() });
     monthlyCache.set("user-a:2026-12", { map: new Map(), timestamp: Date.now() });
+
+    clearDayHistoryCache("user-a");
+    expect(dayCache.has(keyA)).toBe(false);
+    expect(occCache.has(occKeyA)).toBe(false);
+    expect(routineCache.has(routKeyA)).toBe(false);
+    expect(dayCache.has(keyB)).toBe(true);
+    expect(occCache.has(occKeyB)).toBe(true);
+    expect(routineCache.has(routKeyB)).toBe(true);
 
     clearUserTransientState();
 
     expect(dayCache.size).toBe(0);
+    expect(occCache.size).toBe(0);
+    expect(routineCache.size).toBe(0);
     expect(monthlyCache.size).toBe(0);
-  });
-
-  it("scopes rlTrackingService storage per userId and clears in-memory events on switch/logout", () => {
-    rlTrackingService.setActiveUser("user-a");
-    rlTrackingService.trackSessionStart({
-      sessionId: "sess-a",
-      sessionType: "quick",
-      plannedDuration: 1500,
-    });
-
-    expect(rlTrackingService.events.length).toBe(1);
-    expect(globalThis.localStorage.getItem("rl_tracking_events")).toBeNull();
-    expect(rlTrackingService.getStoredEvents("user-a").length).toBe(1);
-
-    // Switching to User B resets in-memory array and isolates localStorage
-    rlTrackingService.setActiveUser("user-b");
-    expect(rlTrackingService.events.length).toBe(0);
-
-    rlTrackingService.trackSessionStart({
-      sessionId: "sess-b",
-      sessionType: "task",
-      plannedDuration: 3000,
-    });
-
-    expect(rlTrackingService.getStoredEvents("user-a").length).toBe(1);
-    expect(rlTrackingService.getStoredEvents("user-b").length).toBe(1);
-    expect(rlTrackingService.getStoredEvents("user-a")[0].payload.sessionId).toBe("sess-a");
-    expect(rlTrackingService.getStoredEvents("user-b")[0].payload.sessionId).toBe("sess-b");
-
-    // Logging out via clearUserTransientState clears in-memory buffer
-    clearUserTransientState();
-    expect(rlTrackingService.events.length).toBe(0);
-    expect(rlTrackingService.currentUserId).toBeNull();
   });
 });

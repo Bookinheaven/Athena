@@ -452,4 +452,120 @@ describe("RequestService HTTP Client Policy", () => {
     // CSRF header stripped before Electron IPC broker
     expect(apiRequestMock.mock.calls[0][0].headers["X-CSRF-Token"]).toBeUndefined();
   });
+
+  it("propagates AbortSignal cancellation once via Electron IPC cancelApiRequest during in-flight request", async () => {
+    const cancelMock = vi.fn().mockResolvedValue({ cancelled: true });
+    let capturedRequestId;
+    let rejectBroker;
+
+    const apiRequestMock = vi.fn((payload) => {
+      capturedRequestId = payload.requestId;
+      return new Promise((_resolve, reject) => {
+        rejectBroker = reject;
+      });
+    });
+
+    globalThis.window = globalThis.window || {};
+    globalThis.window.electronAPI = {
+      apiRequest: apiRequestMock,
+      cancelApiRequest: cancelMock,
+    };
+
+    const controller = new AbortController();
+    const client = new RequestService({
+      baseUrl: "https://api.example.test",
+      timeoutMs: 5000,
+    });
+
+    const pending = client.request(
+      "/ai/ask",
+      { method: "POST", body: { question: "Hello" }, signal: controller.signal },
+      { retries: 0 }
+    );
+
+    expect(typeof capturedRequestId).toBe("string");
+    expect(capturedRequestId.length).toBeGreaterThan(0);
+
+    controller.abort();
+    controller.abort();
+    rejectBroker(new DOMException("Aborted", "AbortError"));
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(cancelMock).toHaveBeenCalledTimes(1);
+    expect(cancelMock).toHaveBeenCalledWith(capturedRequestId);
+  });
+
+  it("aborts main-process net.fetch and cleans up tracking once when timeoutMs expires in Electron broker mode", async () => {
+    const { createRequire } = await import("module");
+    const req = createRequire(import.meta.url);
+    const { createAuthBroker } = req("../../electron/authBroker.cjs");
+    const os = await import("os");
+    const fs = await import("fs");
+    const path = await import("path");
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "focus-timeout-ipc-"));
+    const { Buffer } = await import("buffer");
+    let observedSignal = null;
+    const netFetch = vi.fn((_url, init) => {
+      observedSignal = init.signal;
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener(
+          "abort",
+          () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          },
+          { once: true }
+        );
+      });
+    });
+
+    const broker = createAuthBroker({
+      safeStorage: {
+        isAsyncEncryptionAvailable: async () => false,
+        isEncryptionAvailable: () => false,
+        getSelectedStorageBackend: () => "basic_text",
+        encryptStringAsync: async (s) => Buffer.from(s),
+        decryptStringAsync: async (b) => ({ result: b.toString("utf8"), shouldReEncrypt: false }),
+      },
+      net: { fetch: netFetch },
+      platform: "linux",
+      userDataPath: tempDir,
+      apiBaseUrl: "http://localhost:5000",
+    });
+    await broker.init();
+
+    const cancelSpy = vi.fn((requestId) => broker.cancelApiRequest(requestId, { senderId: 7 }));
+    const apiRequestSpy = vi.fn((payload) => broker.apiRequest(payload, { senderId: 7 }));
+
+    globalThis.window = globalThis.window || {};
+    globalThis.window.electronAPI = {
+      apiRequest: apiRequestSpy,
+      cancelApiRequest: cancelSpy,
+    };
+
+    try {
+      const client = new RequestService({
+        baseUrl: "https://api.example.test",
+        timeoutMs: 25,
+      });
+
+      await expect(
+        client.request("/ai/ask", { method: "POST", body: { question: "Slow" } }, { retries: 0 })
+      ).rejects.toMatchObject({
+        name: "TimeoutError",
+        isTimeout: true,
+      });
+
+      const sentRequestId = apiRequestSpy.mock.calls[0][0].requestId;
+      expect(typeof sentRequestId).toBe("string");
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(cancelSpy).toHaveBeenCalledWith(sentRequestId);
+      expect(observedSignal?.aborted).toBe(true);
+      expect(broker._getInFlightCount()).toBe(0);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

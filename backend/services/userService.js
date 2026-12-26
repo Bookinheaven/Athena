@@ -2,7 +2,7 @@ import userRepository from "../repositories/userRepository.js";
 import { getProductDate, isValidTimezone } from "../utils/dateUtils.js";
 
 class UserService {
-  allowedSettings = ["session", "theme", "timezone"];
+  allowedSettings = ["session", "theme", "timezone", "ai"];
 
   allowedSessionKeys = [
     "focusDuration",
@@ -27,6 +27,9 @@ class UserService {
       skipBreaks: true,
       confirmReset: true,
       soundOnTransition: false,
+    },
+    ai: {
+      enabled: false,
     },
   };
 
@@ -84,6 +87,9 @@ class UserService {
           ...this.defaultSettings.session,
           ...(user.settings?.session || {}),
         },
+        ai: {
+          enabled: Boolean(user.settings?.ai?.enabled),
+        },
       },
     };
   }
@@ -138,6 +144,9 @@ class UserService {
           ...this.defaultSettings.session,
           ...(user.settings?.session || {}),
         },
+        ai: {
+          enabled: Boolean(user.settings?.ai?.enabled),
+        },
       },
     };
   }
@@ -157,6 +166,9 @@ class UserService {
       session: {
         ...this.defaultSettings.session,
         ...(userSettings.session || {}),
+      },
+      ai: {
+        enabled: Boolean(userSettings.ai?.enabled),
       },
     };
     if (!type) {
@@ -232,6 +244,17 @@ class UserService {
         throw new Error("Invalid IANA timezone");
       }
       updateFields.timezone = tzVal.trim();
+    } else if (type === "ai") {
+      const allowedAiKeys = ["enabled"];
+      for (const key of Object.keys(settings)) {
+        if (!allowedAiKeys.includes(key)) {
+          throw new Error(`Invalid AI setting key: ${key}`);
+        }
+      }
+      if (typeof settings.enabled !== "boolean") {
+        throw new Error("ai.enabled must be a boolean");
+      }
+      updateFields.aiEnabled = settings.enabled;
     } else if (!type) {
       if (settings.theme !== undefined) {
         const themeVal =
@@ -251,6 +274,14 @@ class UserService {
           throw new Error("Invalid IANA timezone preference");
         }
         updateFields.timezone = tzVal.trim();
+      }
+      if (settings.ai && typeof settings.ai === "object") {
+        if (settings.ai.enabled !== undefined) {
+          if (typeof settings.ai.enabled !== "boolean") {
+            throw new Error("ai.enabled must be a boolean");
+          }
+          updateFields.aiEnabled = settings.ai.enabled;
+        }
       }
       if (settings.session && typeof settings.session === "object") {
         for (const key of Object.keys(settings.session)) {
@@ -306,6 +337,9 @@ class UserService {
         ...this.defaultSettings.session,
         ...(user.settings?.session || {}),
       },
+      ai: {
+        enabled: Boolean(user.settings?.ai?.enabled),
+      },
     };
 
     await this._reconcileTimezoneIfChanged(userId, previousTimezone, updateFields.timezone ? updatedSettings.timezone : null);
@@ -334,6 +368,7 @@ class UserService {
       update.soundOnTransition = defaults.session.soundOnTransition;
       update.theme = defaults.theme;
       update.timezone = defaults.timezone;
+      update.aiEnabled = defaults.ai.enabled;
     } else {
       this.validateType(type);
       if (type === "session") {
@@ -349,6 +384,8 @@ class UserService {
         update.theme = defaults.theme;
       } else if (type === "timezone") {
         update.timezone = defaults.timezone;
+      } else if (type === "ai") {
+        update.aiEnabled = defaults.ai.enabled;
       }
     }
 
@@ -369,6 +406,9 @@ class UserService {
       session: {
         ...this.defaultSettings.session,
         ...(user.settings?.session || {}),
+      },
+      ai: {
+        enabled: Boolean(user.settings?.ai?.enabled),
       },
     };
 

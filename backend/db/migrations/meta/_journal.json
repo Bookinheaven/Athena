@@ -85,6 +85,13 @@
       "when": 1797836534330,
       "tag": "0011_notes_ownership_composite_fks",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798207331542,
+      "tag": "0012_users_ai_enabled",
+      "breakpoints": true
     }
   ]
 }

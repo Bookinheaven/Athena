@@ -877,4 +877,204 @@ describe("Phase 4E.4 — Production-Aligned Adaptive Recommendation Telemetry", 
     assert.ok(histPreserved.recommendations.length >= 1);
     assert.equal(histPreserved.metrics.directMeasurements.adaptiveOptInEnabled, false);
   });
+
+  it("decouples shadow evaluation across stable, cooldown, insufficient history, repeated/concurrent, cross-day, timezone, and disabled states", async () => {
+    const todayUtc = getProductDate(new Date(), "UTC");
+    const sessionA = await loginAs("alice_adapt@example.com");
+
+    // 1. Insufficient behavioral history (< 5 active days): no recommendation, no shadow rows, not shadow-eligible
+    await seedConsistentHistory(userA.id, todayUtc, { days: 4, focusMinutes: 25, target: 25 });
+    const insufSum = await (
+      await fetch(`${baseUrl}/api/streak/summary`, {
+        headers: { Cookie: sessionA.cookieHeader, Origin: ALLOWED_WEB_ORIGIN },
+      })
+    ).json();
+    assert.equal(insufSum.adaptiveTarget.status, "insufficient_data");
+    assert.equal(insufSum.adaptiveTarget.shadowEligibleToday, false);
+    assert.equal(insufSum.adaptiveTarget.shadowEvaluatedToday, false);
+
+    const insufEnsure = await (
+      await fetch(`${baseUrl}/api/streak/adaptive-target`, {
+        method: "POST",
+        headers: authedHeaders(sessionA),
+      })
+    ).json();
+    assert.equal(insufEnsure.created, false);
+    assert.equal(insufEnsure.recommendationRecord, null);
+    assert.equal(insufEnsure.shadowCount, 0);
+    assert.equal((await adaptiveRecommendationRepository.listShadowsForUser(userA.id)).length, 0);
+
+    // 2. Stable day (>= 5 active days, mixed outcomes so baseline holds): records shadows with ZERO user-facing rec
+    await testDb.delete(schema.dailyStats).where(eq(schema.dailyStats.userId, userA.id));
+    await testDb.delete(schema.streaks).where(eq(schema.streaks.userId, userA.id));
+    const baseUtc = new Date(`${todayUtc}T00:00:00.000Z`);
+    await streakRepository.createForUser(userA.id, {
+      dailyTargetMinutes: 25,
+      minTargetMinutes: 20,
+      maxTargetMinutes: 90,
+      adaptiveTargetEnabled: true,
+    });
+    for (let i = 1; i <= 6; i++) {
+      const d = new Date(baseUtc.getTime() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      await dailyStatsRepository.upsert(userA.id, d, {
+        focusMinutes: i === 1 ? 22 : 28,
+        sessionCount: 1,
+        totalPlanned: 1,
+        effectivePlanned: 1,
+        tasksCompleted: 1,
+        dailyTargetMinutes: 25,
+        completionRate: 1.0,
+        state: "green",
+        resultType: "success",
+        usedFreeze: 0,
+      });
+    }
+
+    const stableSumBefore = await (
+      await fetch(`${baseUrl}/api/streak/summary`, {
+        headers: { Cookie: sessionA.cookieHeader, Origin: ALLOWED_WEB_ORIGIN },
+      })
+    ).json();
+    assert.equal(stableSumBefore.adaptiveTarget.status, "stable");
+    assert.equal(stableSumBefore.adaptiveTarget.shadowEligibleToday, true);
+    assert.equal(stableSumBefore.adaptiveTarget.shadowEvaluatedToday, false);
+
+    // Concurrent evaluation attempts on a stable day: strictly 1 set of shadows, 0 user-facing recs
+    const [st1, st2] = await Promise.all([
+      fetch(`${baseUrl}/api/streak/adaptive-target`, {
+        method: "POST",
+        headers: authedHeaders(sessionA),
+      }),
+      fetch(`${baseUrl}/api/streak/adaptive-target`, {
+        method: "POST",
+        headers: authedHeaders(sessionA),
+      }),
+    ]);
+    assert.equal(st1.status, 200);
+    assert.equal(st2.status, 200);
+    const st1Json = await st1.json();
+    const st2Json = await st2.json();
+    assert.equal(st1Json.created, false);
+    assert.equal(st2Json.created, false);
+    assert.equal(st1Json.recommendationRecord, null);
+    assert.equal(st1Json.recommendation.status, "stable");
+    assert.equal(st1Json.recommendation.shadowEvaluatedToday, true);
+    assert.equal(st2Json.recommendation.shadowEvaluatedToday, true);
+    assert.deepEqual([st1Json.shadowCount, st2Json.shadowCount].sort((a, b) => a - b), [0, 2]);
+    assert.equal((await adaptiveRecommendationRepository.listRecentForUser(userA.id)).length, 0);
+
+    const stableShadows = await adaptiveRecommendationRepository.listShadowsForUser(userA.id);
+    assert.equal(stableShadows.length, 2);
+    assert.equal(stableShadows[0].baselineRecommendationId, null);
+
+    // Repeated request & summary on same product day -> shadowEvaluatedToday=true, shadowCount=0
+    const stableSumAfter = await (
+      await fetch(`${baseUrl}/api/streak/summary`, {
+        headers: { Cookie: sessionA.cookieHeader, Origin: ALLOWED_WEB_ORIGIN },
+      })
+    ).json();
+    assert.equal(stableSumAfter.adaptiveTarget.shadowEvaluatedToday, true);
+
+    const stableRepeat = await (
+      await fetch(`${baseUrl}/api/streak/adaptive-target`, {
+        method: "POST",
+        headers: authedHeaders(sessionA),
+      })
+    ).json();
+    assert.equal(stableRepeat.shadowCount, 0);
+    assert.equal((await adaptiveRecommendationRepository.listShadowsForUser(userA.id)).length, 2);
+
+    // 3. Cooldown day: baseline suppressed by recent dismissal, yet shadow evaluation records cleanly
+    await testDb.delete(schema.adaptiveShadowRecommendations).where(eq(schema.adaptiveShadowRecommendations.userId, userA.id));
+    await testDb.delete(schema.adaptiveRecommendations).where(eq(schema.adaptiveRecommendations.userId, userA.id));
+    await testDb.delete(schema.dailyStats).where(eq(schema.dailyStats.userId, userA.id));
+    await testDb.delete(schema.streaks).where(eq(schema.streaks.userId, userA.id));
+    await seedConsistentHistory(userA.id, todayUtc, { days: 6, focusMinutes: 40, target: 25 });
+
+    const yesterdayUtc = new Date(baseUtc.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    await testDb.insert(schema.adaptiveRecommendations).values({
+      userId: userA.id,
+      productDate: yesterdayUtc,
+      direction: "increase",
+      reasonCode: "increase_consistency",
+      previousTargetMinutes: 25,
+      proposedTargetMinutes: 30,
+      status: "dismissed",
+      confidence: "0.86",
+      contextSnapshot: {},
+      decisionAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      decisionSource: "user_action",
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+
+    const cooldownSum = await (
+      await fetch(`${baseUrl}/api/streak/summary`, {
+        headers: { Cookie: sessionA.cookieHeader, Origin: ALLOWED_WEB_ORIGIN },
+      })
+    ).json();
+    assert.equal(cooldownSum.adaptiveTarget.status, "cooldown");
+    assert.equal(cooldownSum.adaptiveTarget.shadowEligibleToday, true);
+    assert.equal(cooldownSum.adaptiveTarget.shadowEvaluatedToday, false);
+
+    const cooldownEnsure = await (
+      await fetch(`${baseUrl}/api/streak/adaptive-target`, {
+        method: "POST",
+        headers: authedHeaders(sessionA),
+      })
+    ).json();
+    assert.equal(cooldownEnsure.created, false);
+    assert.equal(cooldownEnsure.recommendationRecord, null);
+    assert.equal(cooldownEnsure.shadowCount, 2);
+    assert.equal(cooldownEnsure.recommendation.status, "cooldown");
+    assert.equal(cooldownEnsure.recommendation.shadowEvaluatedToday, true);
+
+    // 4. Different product days & different user timezones
+    const nextDayInstant = new Date(baseUtc.getTime() + 25 * 60 * 60 * 1000);
+    await dailyStatsRepository.upsert(userA.id, todayUtc, {
+      focusMinutes: 25,
+      sessionCount: 1,
+      totalPlanned: 1,
+      effectivePlanned: 1,
+      tasksCompleted: 1,
+      dailyTargetMinutes: 25,
+      completionRate: 1.0,
+      state: "green",
+      resultType: "success",
+      usedFreeze: 0,
+    });
+    const nextDayRes = await streakService.ensureAdaptiveRecommendation(userA.id, nextDayInstant, "UTC");
+    assert.equal(nextDayRes.shadowCount, 2);
+    assert.equal(nextDayRes.adaptiveTarget.shadowEvaluatedToday, true);
+
+    // Different timezone where instant falls on a distinct product date (e.g. Pacific/Auckland vs America/Los_Angeles)
+    const boundaryInstant = new Date("2026-12-20T05:00:00.000Z"); // 2026-12-19 in LA, 2026-12-20 in Auckland
+    await testDb.delete(schema.adaptiveShadowRecommendations).where(eq(schema.adaptiveShadowRecommendations.userId, userB.id));
+    await testDb.delete(schema.dailyStats).where(eq(schema.dailyStats.userId, userB.id));
+    await testDb.delete(schema.streaks).where(eq(schema.streaks.userId, userB.id));
+    await seedConsistentHistory(userB.id, "2026-12-19", { days: 6, focusMinutes: 25, target: 25 });
+
+    const laRes = await streakService.ensureAdaptiveRecommendation(userB.id, boundaryInstant, "America/Los_Angeles");
+    assert.equal(laRes.shadowCount, 2);
+    const aklRes = await streakService.ensureAdaptiveRecommendation(userB.id, boundaryInstant, "Pacific/Auckland");
+    // Auckland is on 2026-12-20 (different product date) and has 5 active days in [Dec 6..Dec 19]
+    assert.equal(aklRes.shadowCount, 2);
+    const tzShadows = await adaptiveRecommendationRepository.listShadowsForUser(userB.id);
+    assert.deepEqual(
+      Array.from(new Set(tzShadows.map((s) => s.productDate))).sort(),
+      ["2026-12-19", "2026-12-20"]
+    );
+
+    // 5. Disabled adaptive recommendations: blocks both production & shadow creation
+    await streakService.updateTargetSettings(userB.id, { adaptiveTargetEnabled: false });
+    const disabledRes = await streakService.ensureAdaptiveRecommendation(
+      userB.id,
+      new Date("2026-12-21T12:00:00.000Z"),
+      "UTC"
+    );
+    assert.equal(disabledRes.created, false);
+    assert.equal(disabledRes.shadowCount, 0);
+    assert.equal(disabledRes.adaptiveTarget.status, "disabled");
+    assert.equal(disabledRes.adaptiveTarget.shadowEligibleToday, false);
+    assert.equal(disabledRes.adaptiveTarget.shadowEvaluatedToday, false);
+  });
 });

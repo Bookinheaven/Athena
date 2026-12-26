@@ -217,4 +217,253 @@ describe("Electron Main-Process Auth Broker (Mocked Electron APIs)", () => {
     expect(badPath.ok).toBe(false);
     expect(badPath.status).toBe(400);
   });
+
+  it("propagates renderer-scoped cancellation to in-flight net.fetch, blocks cross-sender cancels, handles duplicates, and cleans up on destroy", async () => {
+    const signals = new Map();
+    const netFetch = vi.fn((url, init) => {
+      return new Promise((resolve, reject) => {
+        signals.set(url, init.signal);
+        const onAbort = () => {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          reject(err);
+        };
+        if (init.signal?.aborted) {
+          onAbort();
+          return;
+        }
+        init.signal?.addEventListener("abort", onAbort, { once: true });
+        if (url.endsWith("/api/quick")) {
+          resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({ success: true }),
+          });
+        }
+      });
+    });
+
+    const broker = createAuthBroker({
+      safeStorage: createMockSafeStorage(),
+      net: { fetch: netFetch },
+      platform: "linux",
+      userDataPath: tempDir,
+      apiBaseUrl: "http://localhost:5000",
+    });
+    await broker.init();
+
+    // 1. Start in-flight request for sender 1
+    const req1 = broker.apiRequest(
+      { path: "/api/ai/ask", method: "POST", body: { question: "Hi" }, requestId: "req-1" },
+      { senderId: 1 }
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(broker._getInFlightCount()).toBe(1);
+
+    // 2. Duplicate active requestId for same sender fails safely without clobbering req-1
+    const dupRes = await broker.apiRequest(
+      { path: "/api/ai/ask", method: "POST", body: { question: "Dup" }, requestId: "req-1" },
+      { senderId: 1 }
+    );
+    expect(dupRes.ok).toBe(false);
+    expect(dupRes.status).toBe(409);
+    expect(dupRes.data.code).toBe("DUPLICATE_REQUEST_ID");
+    expect(broker._getInFlightCount()).toBe(1);
+
+    // 3. Cross-sender cancel attempt MUST fail (sender 2 cannot cancel sender 1)
+    expect(broker.cancelApiRequest("req-1", { senderId: 2 })).toEqual({ cancelled: false });
+    expect(signals.get("http://localhost:5000/api/ai/ask")?.aborted).toBe(false);
+
+    // 4. Invalid requestId or missing senderId safely ignored
+    expect(broker.cancelApiRequest("../bad", { senderId: 1 })).toEqual({ cancelled: false });
+    expect(broker.cancelApiRequest("req-1", { senderId: null })).toEqual({ cancelled: false });
+
+    // 5. Owning sender cancels -> aborts actual main-process net.fetch signal
+    expect(broker.cancelApiRequest("req-1", { senderId: 1 })).toEqual({ cancelled: true });
+    expect(signals.get("http://localhost:5000/api/ai/ask")?.aborted).toBe(true);
+    const cancelledRes = await req1;
+    expect(cancelledRes.ok).toBe(false);
+    expect(cancelledRes.aborted).toBe(true);
+    expect(cancelledRes.status).toBe(499);
+    expect(broker._getInFlightCount()).toBe(0);
+
+    // 6. Duplicate/stale cancel after abort is a safe no-op
+    expect(broker.cancelApiRequest("req-1", { senderId: 1 })).toEqual({ cancelled: false });
+
+    // 7. Completion cleans up tracking
+    const quickRes = await broker.apiRequest(
+      { path: "/api/quick", method: "GET", requestId: "req-quick" },
+      { senderId: 1 }
+    );
+    expect(quickRes.ok).toBe(true);
+    expect(broker._getInFlightCount()).toBe(0);
+
+    // 8. cancelAllForSender aborts only destroyed sender's requests
+    const rA = broker.apiRequest(
+      { path: "/api/sender-a", method: "GET", requestId: "ra" },
+      { senderId: 10 }
+    );
+    const rB = broker.apiRequest(
+      { path: "/api/sender-b", method: "GET", requestId: "rb" },
+      { senderId: 20 }
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(broker._getInFlightCount()).toBe(2);
+    expect(broker.cancelAllForSender(10)).toEqual({ cancelledCount: 1 });
+    expect(signals.get("http://localhost:5000/api/sender-a")?.aborted).toBe(true);
+    expect(signals.get("http://localhost:5000/api/sender-b")?.aborted).toBe(false);
+    expect((await rA).aborted).toBe(true);
+    expect(broker._getInFlightCount()).toBe(1);
+
+    expect(broker.cancelAllForSender(20)).toEqual({ cancelledCount: 1 });
+    expect((await rB).aborted).toBe(true);
+    expect(broker._getInFlightCount()).toBe(0);
+  });
+
+  async function seedLoggedInBroker({
+    netFetch,
+    safeStorage = createMockSafeStorage(),
+    logoutTimeoutMs = 200,
+  }) {
+    netFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        sessionToken: "sid_secret_logout_token_999",
+        user: { id: "u-log-1", username: "loguser", email: "log@example.com", type: "user" },
+        session: { id: "s-log-1" },
+      }),
+    });
+    const broker = createAuthBroker({
+      safeStorage,
+      net: { fetch: netFetch },
+      platform: "linux",
+      userDataPath: tempDir,
+      apiBaseUrl: "http://localhost:5000",
+      logoutTimeoutMs,
+    });
+    await broker.login({ usernameOrEmail: "log@example.com", password: "Password1!" });
+    return { broker, safeStorage };
+  }
+
+  it("handles successful logout, logoutAll, and 401 already-invalid session with vault cleanup", async () => {
+    // 1. Successful single-device logout
+    const fetch1 = vi.fn();
+    const { broker: b1 } = await seedLoggedInBroker({ netFetch: fetch1 });
+    fetch1.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true }) });
+    const out1 = await b1.logout();
+    expect(out1).toEqual({ success: true });
+    expect((await b1.listAccounts()).accounts).toHaveLength(0);
+
+    // 2. Successful logoutAll
+    const fetch2 = vi.fn();
+    const { broker: b2 } = await seedLoggedInBroker({ netFetch: fetch2 });
+    fetch2.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true }) });
+    const out2 = await b2.logoutAll();
+    expect(out2).toEqual({ success: true });
+    expect(fetch2.mock.calls[1][0]).toContain("/api/auth/logout-all");
+    expect((await b2.listAccounts()).accounts).toHaveLength(0);
+
+    // 3. Server 401 -> remote session already invalid -> clean vault & return success
+    const fetch3 = vi.fn();
+    const { broker: b3 } = await seedLoggedInBroker({ netFetch: fetch3 });
+    fetch3.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ success: false }) });
+    const out3 = await b3.logout();
+    expect(out3).toEqual({ success: true });
+    expect((await b3.listAccounts()).accounts).toHaveLength(0);
+  });
+
+  it("preserves vault credentials and returns safe structured errors on 500, 503, network failure, and timeout without leaking tokens", async () => {
+    // 1. Server 500
+    const f500 = vi.fn();
+    const { broker: b500 } = await seedLoggedInBroker({ netFetch: f500 });
+    f500.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({ success: false }) });
+    const r500 = await b500.logout();
+    expect(r500.success).toBe(false);
+    expect(r500.code).toBe("LOGOUT_FAILED");
+    expect(r500.status).toBe(500);
+    expect(r500.retryable).toBe(true);
+    expect(JSON.stringify(r500)).not.toContain("sid_secret_logout_token_999");
+    expect((await b500.listAccounts()).accounts).toHaveLength(1);
+
+    // 2. Server 503 on logoutAll
+    const f503 = vi.fn();
+    const { broker: b503 } = await seedLoggedInBroker({ netFetch: f503 });
+    f503.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ success: false }) });
+    const r503 = await b503.logoutAll();
+    expect(r503.success).toBe(false);
+    expect(r503.code).toBe("LOGOUT_FAILED");
+    expect(r503.status).toBe(503);
+    expect(r503.retryable).toBe(true);
+    expect(JSON.stringify(r503)).not.toContain("sid_secret_logout_token_999");
+    expect((await b503.listAccounts()).accounts).toHaveLength(1);
+
+    // 3. Network failure
+    const fNet = vi.fn();
+    const { broker: bNet } = await seedLoggedInBroker({ netFetch: fNet });
+    fNet.mockRejectedValueOnce(new Error("ECONNREFUSED sid_secret_logout_token_999"));
+    const rNet = await bNet.logout();
+    expect(rNet.success).toBe(false);
+    expect(rNet.code).toBe("NETWORK_ERROR");
+    expect(rNet.status).toBe(503);
+    expect(rNet.retryable).toBe(true);
+    expect(JSON.stringify(rNet)).not.toContain("sid_secret_logout_token_999");
+    expect((await bNet.listAccounts()).accounts).toHaveLength(1);
+
+    // 4. Timeout
+    const fTo = vi.fn();
+    const { broker: bTo } = await seedLoggedInBroker({ netFetch: fTo, logoutTimeoutMs: 40 });
+    fTo.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        reject(err);
+      }, { once: true });
+    }));
+    const rTo = await bTo.logout();
+    expect(rTo.success).toBe(false);
+    expect(rTo.code).toBe("LOGOUT_TIMEOUT");
+    expect(rTo.status).toBe(504);
+    expect(rTo.retryable).toBe(true);
+    expect((await bTo.listAccounts()).accounts).toHaveLength(1);
+  });
+
+  it("reports vault cleanup failures explicitly and deduplicates concurrent logout requests", async () => {
+    // 1. Vault write failure after successful remote revocation
+    const safeStorage = createMockSafeStorage();
+    const fVault = vi.fn();
+    const { broker: bVault } = await seedLoggedInBroker({ netFetch: fVault, safeStorage });
+    fVault.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true }) });
+    safeStorage.encryptStringAsync.mockRejectedValueOnce(new Error("Keychain locked sid_secret_logout_token_999"));
+    const rVault = await bVault.logout();
+    expect(rVault.success).toBe(false);
+    expect(rVault.code).toBe("VAULT_CLEANUP_FAILED");
+    expect(rVault.remoteRevoked).toBe(true);
+    expect(JSON.stringify(rVault)).not.toContain("sid_secret_logout_token_999");
+
+    // 2. Concurrent duplicate logout calls share one remote request
+    let resolveLogout;
+    const fDup = vi.fn();
+    const { broker: bDup } = await seedLoggedInBroker({ netFetch: fDup });
+    fDup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLogout = () =>
+            resolve({ ok: true, status: 200, json: async () => ({ success: true }) });
+        })
+    );
+    const p1 = bDup.logout();
+    const p2 = bDup.logout();
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveLogout();
+    const [res1, res2] = await Promise.all([p1, p2]);
+    expect(res1).toEqual({ success: true });
+    expect(res2).toEqual({ success: true });
+    // Call 0 = login, Call 1 = single logout
+    expect(fDup).toHaveBeenCalledTimes(2);
+  });
 });

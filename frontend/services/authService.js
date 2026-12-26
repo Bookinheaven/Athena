@@ -168,26 +168,64 @@ class AuthService extends RequestService {
   }
 
   async logoutAll() {
+    let shouldClear = false;
     try {
       if (isElectronAuthAvailable()) {
-        await window.electronAPI.auth.logoutAll();
+        const res = await window.electronAPI.auth.logoutAll();
+        if (res && res.success === false) {
+          if (res.remoteRevoked) shouldClear = true;
+          const err = new Error(
+            res.message || "Could not sign out of all devices right now. Please try again."
+          );
+          err.status = Number(res.status || 500);
+          err.code = res.code;
+          err.retryable = Boolean(res.retryable);
+          throw err;
+        }
       } else {
         await this.request("/auth/logout-all", { method: "POST" });
       }
+      shouldClear = true;
+    } catch (err) {
+      if (err?.status === 401) {
+        shouldClear = true;
+      }
+      throw err;
     } finally {
-      clearInMemoryAuthState({ clearGroup: true });
+      if (shouldClear) {
+        clearInMemoryAuthState({ clearGroup: true });
+      }
     }
   }
 
   async logout() {
+    let shouldClear = false;
     try {
       if (isElectronAuthAvailable()) {
-        await window.electronAPI.auth.logout();
+        const res = await window.electronAPI.auth.logout();
+        if (res && res.success === false) {
+          if (res.remoteRevoked) shouldClear = true;
+          const err = new Error(
+            res.message || "Could not sign out right now. Please try again."
+          );
+          err.status = Number(res.status || 500);
+          err.code = res.code;
+          err.retryable = Boolean(res.retryable);
+          throw err;
+        }
       } else {
         await this.request("/auth/logout", { method: "POST" });
       }
+      shouldClear = true;
+    } catch (err) {
+      if (err?.status === 401) {
+        shouldClear = true;
+      }
+      throw err;
     } finally {
-      clearInMemoryAuthState({ clearGroup: false });
+      if (shouldClear) {
+        clearInMemoryAuthState({ clearGroup: false });
+      }
     }
   }
 }

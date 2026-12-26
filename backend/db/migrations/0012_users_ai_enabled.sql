@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "ai_enabled" boolean DEFAULT false NOT NULL;

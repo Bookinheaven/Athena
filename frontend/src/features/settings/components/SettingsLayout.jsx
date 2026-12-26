@@ -1,9 +1,10 @@
 import React from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Info, Palette, Target, Volume2 } from "lucide-react";
+import { Info, Palette, Sparkles, Target, Volume2 } from "lucide-react";
 import AppearanceSettings from "./AppearanceSettings";
 import FocusSettings from "./FocusSettings";
 import NotificationSettings from "./NotificationSettings";
+import AiSettings from "./AiSettings";
 import AboutSettings from "./AboutSettings";
 
 const CATEGORIES = [
@@ -27,6 +28,13 @@ const CATEGORIES = [
     description: "Chimes & desktop alerts",
     icon: Volume2,
     component: NotificationSettings,
+  },
+  {
+    id: "ai",
+    label: "Ask Athena",
+    description: "AI context consent",
+    icon: Sparkles,
+    component: AiSettings,
   },
   {
     id: "about",

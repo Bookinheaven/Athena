@@ -4,11 +4,23 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import { APP_NAME, getBranding } from "./config/branding.js";
 import { getPgPool } from "./db/index.js";
-import { createAppLimiters } from "./infrastructure/redis/rateLimiter.js";
+import { createAppLimiters, createConcurrencyGuard } from "./infrastructure/redis/rateLimiter.js";
 import { getRedisClient } from "./infrastructure/redis/redisClient.js";
 import { SessionStore } from "./infrastructure/redis/sessionStore.js";
+import defaultUserRepository from "./repositories/userRepository.js";
 import { AuthSessionRepository } from "./repositories/authSessionRepository.js";
 import { createSessionAuthService } from "./services/sessionAuthService.js";
+import {
+  AI_DEFAULT_MAX_CONCURRENT,
+  parseAiConfig,
+} from "./config/aiConfig.js";
+import {
+  createAiProvider,
+  createAiService,
+  createContextAssembler,
+  createUserConsentResolver,
+} from "./services/ai/index.js";
+import { createAiController } from "./controllers/aiController.js";
 import {
   createSessionAuthMiddleware,
   hasForbiddenBrowserHeaders,
@@ -18,6 +30,7 @@ import {
   createGroupCsrfMiddleware,
 } from "./middlewares/csrfMiddleware.js";
 import { createSessionAuthController } from "./controllers/sessionAuthController.js";
+import defaultPresenceService, { PresenceService } from "./services/presenceService.js";
 
 // Routers
 import { createAuthRouter } from "./routes/authRoutes.js";
@@ -34,6 +47,7 @@ import scheduleRoutes from "./routes/scheduleRoutes.js";
 import taskOccurrenceRoutes from "./routes/taskOccurrenceRoutes.js";
 import routineRoutes from "./routes/routineRoutes.js";
 import advisoryRoutes from "./routes/advisoryRoutes.js";
+import { createAiRouter } from "./routes/aiRoutes.js";
 
 export const ALLOWED_CORS_HEADERS = [
   "Content-Type",
@@ -182,14 +196,71 @@ export function createApp(options = {}) {
     hmacSecret,
     sessionAuthService: appSessionAuthService,
   });
+  const appPresenceService =
+    options.presenceService ||
+    (options.getRedisClient
+      ? new PresenceService({ getRedis: resolveRedis })
+      : defaultPresenceService);
   const appSessionAuthController = createSessionAuthController({
     sessionAuthService: appSessionAuthService,
     userRepository: options.userRepository,
     authSessionRepository: appAuthSessionRepo,
     sessionStore: appSessionStore,
+    presenceService: appPresenceService,
     getDb: options.getDb,
     envObj,
     hmacSecret,
+  });
+
+  // Application-level AI service (created once per app instance; disabled by default)
+  const resolvedUserRepo = options.userRepository || defaultUserRepository;
+  const resolvedAiConfig = options.aiConfig || envObj.AI || parseAiConfig(envObj);
+  const aiKeyPrefix = options.redisKeyPrefix || envObj.REDIS_KEY_PREFIX;
+  let appAiService = options.aiService || null;
+
+  if (!appAiService) {
+    const aiProvider = options.aiProvider || createAiProvider(resolvedAiConfig);
+    const aiEnabled =
+      Boolean(resolvedAiConfig?.enabled) && resolvedAiConfig?.provider !== "disabled";
+
+    if (aiEnabled) {
+      const aiConcurrencyGuard =
+        options.aiConcurrencyGuard ||
+        createConcurrencyGuard({
+          name: "ai",
+          maxConcurrent: AI_DEFAULT_MAX_CONCURRENT,
+          keyPrefix: aiKeyPrefix,
+          getClient: resolveRedis,
+        });
+      const aiConsentResolver =
+        options.aiConsentResolver ||
+        createUserConsentResolver({ userRepository: resolvedUserRepo });
+      const aiContextAssembler =
+        options.aiContextAssembler ||
+        createContextAssembler({ userRepository: resolvedUserRepo });
+
+      appAiService = createAiService({
+        aiConfig: resolvedAiConfig,
+        provider: aiProvider,
+        consentResolver: aiConsentResolver,
+        contextAssembler: aiContextAssembler,
+        rateLimiter: options.aiRateLimiter || limiters.aiLimiter,
+        concurrencyGuard: aiConcurrencyGuard,
+        telemetrySink: options.aiTelemetrySink,
+      });
+    } else {
+      appAiService = createAiService({
+        aiConfig: resolvedAiConfig,
+        provider: aiProvider,
+        telemetrySink: options.aiTelemetrySink,
+      });
+    }
+  }
+
+  const appAiController = createAiController({
+    aiService: appAiService,
+    aiConfig: resolvedAiConfig,
+    userRepository: resolvedUserRepo,
   });
 
   // Expose per-app opaque middlewares cleanly for modular route mounting & integration tests
@@ -271,6 +342,15 @@ export function createApp(options = {}) {
   app.use("/api/routines", limiters.apiLimiter, routineRoutes);
   app.use("/api/routine", limiters.apiLimiter, routineRoutes);
   app.use("/api/advisories", limiters.apiLimiter, advisoryRoutes);
+  // Note: /api/ai delegates rate limiting & concurrency directly to aiService (exact 1x counting)
+  app.use(
+    "/api/ai",
+    createAiRouter({
+      sessionAuth: appSessionMiddleware.sessionAuth,
+      csrfProtection: appCsrfProtection,
+      aiController: appAiController,
+    })
+  );
 
   if (typeof options.registerExtraRoutes === "function") {
     options.registerExtraRoutes(app, {
