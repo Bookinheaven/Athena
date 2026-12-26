@@ -131,6 +131,6 @@ describe("Phase 4D.3 — Admin Users Service & UsersTab Pagination", () => {
         />
       </TooltipProvider>
     );
-    expect(emptyHtml).toContain("no records found");
+    expect(emptyHtml).toContain("No users match your current filters.");
   });
 });

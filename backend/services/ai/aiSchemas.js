@@ -3,13 +3,15 @@ import { AI_ERROR_CODES, AiProviderError } from "./aiErrors.js";
 
 export const AI_SCHEMA_LIMITS = Object.freeze({
   maxMessages: 20,
-  maxMessageChars: 4000,
+  maxMessageChars: 12000,
   maxSummaryChars: 1200,
   maxFacts: 10,
   maxFactChars: 240,
   maxFactRefs: 10,
   maxFactRefChars: 80,
+  maxTaskRefsPerSuggestion: 3,
   maxSuggestions: 8,
+  maxAskAthenaSuggestions: 3,
   maxSuggestionTitleChars: 120,
   maxSuggestionRationaleChars: 400,
   maxWarnings: 5,
@@ -92,6 +94,29 @@ export const aiStructuredResponseSchema = z
  * the backend validates each reference and resolves authoritative facts from
  * the original allowlisted context snapshot.
  */
+export const askAthenaSuggestionSchema = z
+  .object({
+    title: z.string().trim().min(1).max(AI_SCHEMA_LIMITS.maxSuggestionTitleChars),
+    rationale: z
+      .string()
+      .trim()
+      .min(1)
+      .max(AI_SCHEMA_LIMITS.maxSuggestionRationaleChars),
+    priority: z.enum(["low", "medium", "high"]).optional(),
+    taskRefs: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(AI_SCHEMA_LIMITS.maxFactRefChars)
+          .regex(/^[a-zA-Z0-9._:-]+$/)
+      )
+      .max(AI_SCHEMA_LIMITS.maxTaskRefsPerSuggestion)
+      .default([]),
+  })
+  .strict();
+
 export const askAthenaModelOutputSchema = z
   .object({
     summary: z.string().trim().min(1).max(AI_SCHEMA_LIMITS.maxSummaryChars),
@@ -107,8 +132,8 @@ export const askAthenaModelOutputSchema = z
       .max(AI_SCHEMA_LIMITS.maxFactRefs)
       .default([]),
     suggestions: z
-      .array(aiSuggestionSchema)
-      .max(AI_SCHEMA_LIMITS.maxSuggestions)
+      .array(askAthenaSuggestionSchema)
+      .max(AI_SCHEMA_LIMITS.maxAskAthenaSuggestions)
       .default([]),
     confidence: z.enum(["low", "medium", "high"]).optional(),
     warnings: z
@@ -172,38 +197,55 @@ export function parseStructuredOutput(
   if (typeof candidate === "string") {
     const trimmed = candidate.trim();
     if (!trimmed) {
-      throw new AiProviderError(
+      const err = new AiProviderError(
         AI_ERROR_CODES.AI_MALFORMED_OUTPUT,
         "Provider returned an empty response.",
         { provider }
       );
+      err.diagnostics = { failureReason: "empty_output" };
+      throw err;
     }
     try {
       candidate = JSON.parse(trimmed);
     } catch {
-      throw new AiProviderError(
+      const err = new AiProviderError(
         AI_ERROR_CODES.AI_MALFORMED_OUTPUT,
         "Provider returned invalid JSON.",
         { provider }
       );
+      err.diagnostics = { failureReason: "invalid_json" };
+      throw err;
     }
   }
 
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
-    throw new AiProviderError(
+    const err = new AiProviderError(
       AI_ERROR_CODES.AI_MALFORMED_OUTPUT,
       "Provider response must be a JSON object matching the expected schema.",
       { provider }
     );
+    err.diagnostics = { failureReason: "non_object" };
+    throw err;
   }
 
   const parsed = schema.safeParse(candidate);
   if (!parsed.success) {
-    throw new AiProviderError(
+    const err = new AiProviderError(
       AI_ERROR_CODES.AI_MALFORMED_OUTPUT,
       "Provider response failed structured schema validation.",
       { provider }
     );
+    err.diagnostics = {
+      failureReason: "schema_mismatch",
+      validationIssues: parsed.error.issues
+        .slice(0, 5)
+        .map((issue) => {
+          const safePath = (issue.path || []).join(".").replace(/[^a-zA-Z0-9._-]/g, "_") || "$";
+          const safeCode = String(issue.code || "invalid").replace(/[^a-zA-Z0-9._-]/g, "_");
+          return `${safePath}:${safeCode}`.slice(0, 64);
+        }),
+    };
+    throw err;
   }
 
   return parsed.data;

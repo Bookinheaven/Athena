@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { AlertCircle, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@contexts/AuthContext';
 import LoadingSpinner from '@/components/LoadingSpinner/LoadingSpinner';
 
@@ -10,35 +11,71 @@ const OTPVerification = () => {
   const { verifyEmail, resendOTPCode } = useAuth();
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [error, setError] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [resendLoading, setResendLoading] = useState(false);
   const [timer, setTimer] = useState(60);
   const [canResend, setCanResend] = useState(false);
   const firstInputRef = useRef(null);
+  const timerIntervalRef = useRef(null);
+  const isMountedRef = useRef(true);
+  const submitInFlightRef = useRef(false);
+  const resendInFlightRef = useRef(false);
 
   const email = location.state?.email;
   const fullName = location.state?.fullName;
 
-  useEffect(() => {
-    if (!email) {
-      navigate('/register');
-      return;
+  const startResendCooldown = (seconds = 60) => {
+    if (timerIntervalRef.current) {
+      clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
     }
-    firstInputRef.current?.focus();
-
-    const interval = setInterval(() => {
+    setTimer(seconds);
+    setCanResend(false);
+    timerIntervalRef.current = setInterval(() => {
       setTimer((prevTimer) => {
         if (prevTimer <= 1) {
-          clearInterval(interval);
-          setCanResend(true);
+          clearInterval(timerIntervalRef.current);
+          timerIntervalRef.current = null;
+          if (isMountedRef.current) setCanResend(true);
           return 0;
         }
         return prevTimer - 1;
       });
     }, 1000);
+  };
 
-    return () => clearInterval(interval);
-  }, [email, navigate]);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!email) {
+      navigate('/register', { replace: true });
+      return;
+    }
+    firstInputRef.current?.focus();
+
+    if (location.state?.resendError) {
+      setError(location.state.resendError);
+      setCanResend(true);
+      setTimer(0);
+      return;
+    }
+
+    if (location.state?.resendSent) {
+      setStatusMessage('A new verification code has been sent to your email.');
+    }
+
+    startResendCooldown(60);
+  }, [email, navigate, location.state?.resendError, location.state?.resendSent]);
 
   const handleChange = (element, index) => {
     const value = element.value;
@@ -80,16 +117,20 @@ const OTPVerification = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const otpString = otp.join('');
+    if (submitInFlightRef.current || loading) return;
 
+    const otpString = otp.join('');
     if (otpString.length !== 6) {
       setError('Please enter the complete 6-digit verification code');
       return;
     }
 
+    submitInFlightRef.current = true;
     setLoading(true);
+    setError('');
     try {
       await verifyEmail(email, otpString);
+      if (!isMountedRef.current) return;
       navigate('/login', {
         replace: true,
         state: {
@@ -98,61 +139,83 @@ const OTPVerification = () => {
         },
       });
     } catch (err) {
+      if (!isMountedRef.current) return;
       setError(err.message || 'Verification failed. Please try again.');
     } finally {
-      setLoading(false);
+      submitInFlightRef.current = false;
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleResend = async () => {
-    if (!canResend) return;
+    if (!canResend || resendInFlightRef.current || resendLoading) return;
 
+    resendInFlightRef.current = true;
     setResendLoading(true);
+    setError('');
+    setStatusMessage('');
     try {
       await resendOTPCode({ email, fullName });
-      setTimer(60);
-      setCanResend(false);
-      setError('');
+      if (!isMountedRef.current) return;
+      setStatusMessage('A new verification code has been sent to your email.');
+      startResendCooldown(60);
     } catch (err) {
+      if (!isMountedRef.current) return;
       setError(err.message || 'Failed to resend code. Please try again.');
     } finally {
-      setResendLoading(false);
+      resendInFlightRef.current = false;
+      if (isMountedRef.current) {
+        setResendLoading(false);
+      }
     }
   };
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 12 }}
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
       className="w-full"
     >
-      <div className="mb-8 select-none">
-        <h2 className="text-2xl font-semibold tracking-tight text-neutral-900 dark:text-white">
+      <div className="mb-7 select-none">
+        <h2 className="text-2xl font-semibold tracking-tight text-foreground">
           Verify email address
         </h2>
-        <p className="mt-1.5 text-sm text-neutral-500 dark:text-neutral-400">
+        <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">
           Enter the 6-digit verification code sent to{' '}
-          <span className="font-medium text-neutral-900 dark:text-neutral-200">{email}</span>
+          <span className="font-medium text-foreground break-all">{email}</span>
         </p>
       </div>
 
-      {error && (
-        <motion.div 
+      {statusMessage && !error && (
+        <motion.div
+          role="status"
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: 'auto' }}
-          className="rounded-lg p-3.5 mb-6 flex items-start gap-3 border border-red-200 dark:border-red-900/50 bg-red-50/50 dark:bg-red-950/20 text-red-700 dark:text-red-400"
+          className="rounded-lg p-3.5 mb-5 flex items-start gap-2.5 border border-success/40 bg-success/10 text-foreground"
         >
-          <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
+          <CheckCircle2 className="size-4 shrink-0 mt-0.5 text-success" aria-hidden="true" />
+          <p className="text-xs font-medium leading-relaxed">{statusMessage}</p>
+        </motion.div>
+      )}
+
+      {error && (
+        <motion.div
+          role="alert"
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: 'auto' }}
+          className="rounded-lg p-3.5 mb-5 flex items-start gap-2.5 border border-destructive/40 bg-destructive/10 text-destructive"
+        >
+          <AlertCircle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
           <p className="text-xs font-medium leading-relaxed">{error}</p>
         </motion.div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} noValidate className="space-y-6">
         <div>
-          <label className="block text-xs font-mono font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400 mb-3 select-none">
+          <label className="block text-xs font-mono font-medium uppercase tracking-wider text-muted-foreground mb-3 select-none">
             Verification Code
           </label>
           <div className="flex justify-between gap-2" onPaste={handlePaste}>
@@ -161,14 +224,17 @@ const OTPVerification = () => {
                 key={index}
                 ref={index === 0 ? firstInputRef : null}
                 type="text"
+                inputMode="numeric"
                 maxLength={1}
                 value={data}
+                aria-label={`Verification digit ${index + 1}`}
+                aria-invalid={Boolean(error)}
                 onChange={(e) => handleChange(e.target, index)}
                 onKeyDown={(e) => handleKeyDown(e, index)}
-                className={`w-11 h-12 sm:w-12 sm:h-14 text-center text-lg font-mono font-bold rounded-lg border transition-all focus:outline-none focus:ring-1 ${
-                  error 
-                    ? 'border-red-500 focus:border-red-500 focus:ring-red-500 bg-red-50/20 dark:bg-red-950/10' 
-                    : 'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900/50 text-neutral-900 dark:text-neutral-100 focus:border-neutral-900 dark:focus:border-neutral-200 focus:ring-neutral-900 dark:focus:ring-neutral-200 shadow-xs'
+                className={`w-11 h-12 sm:w-12 sm:h-14 text-center text-lg font-mono font-bold rounded-lg border bg-card text-foreground shadow-xs motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 ${
+                  error
+                    ? 'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/40 bg-destructive/5'
+                    : 'border-input focus-visible:border-ring focus-visible:ring-ring/40'
                 }`}
               />
             ))}
@@ -178,29 +244,27 @@ const OTPVerification = () => {
         <button
           type="submit"
           disabled={loading}
-          className="w-full py-2.5 px-4 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 hover:bg-neutral-800 dark:hover:bg-neutral-100 font-medium text-sm transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed select-none"
+          className="w-full py-2.5 px-4 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 font-medium text-sm motion-safe:transition-colors shadow-xs flex items-center justify-center gap-2 cursor-pointer motion-safe:active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed select-none"
         >
           {loading ? (
             <LoadingSpinner size="small" text="" />
           ) : (
             <>
-              <span>Verify & Continue</span>
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
-              </svg>
+              <span>Verify & continue</span>
+              <ArrowRight className="size-3.5" aria-hidden="true" />
             </>
           )}
         </button>
       </form>
 
-      <div className="mt-8 pt-6 border-t border-neutral-100 dark:border-neutral-800/80 text-center select-none">
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">
-          Didn't receive code?{' '}
+      <div className="mt-7 pt-5 border-t border-border text-center select-none">
+        <p className="text-xs text-muted-foreground">
+          Didn't receive a code?{' '}
           <button
             type="button"
             onClick={handleResend}
             disabled={!canResend || resendLoading}
-            className="font-medium text-neutral-900 dark:text-white hover:underline disabled:opacity-50 disabled:cursor-not-allowed transition-all inline-flex items-center gap-1 cursor-pointer"
+            className="font-medium text-foreground hover:underline disabled:opacity-50 disabled:cursor-not-allowed motion-safe:transition-colors inline-flex items-center gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
           >
             {resendLoading ? (
               'Resending...'

@@ -98,6 +98,14 @@ function createWindow() {
     mainWindow.webContents.send('window-maximized-change', false);
   });
 
+  const senderId = mainWindow.webContents.id;
+  mainWindow.webContents.on('render-process-gone', () => {
+    getAuthBroker().cancelAllForSender(senderId);
+  });
+  mainWindow.webContents.once('destroyed', () => {
+    getAuthBroker().cancelAllForSender(senderId);
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -172,7 +180,12 @@ registerTrustedHandle('shell:openExternal', async (_event, rawUrl) => {
 });
 
 // Authenticated API & Opaque Session Vault IPC Broker handlers
-registerTrustedHandle('api:request', (_event, payload) => getAuthBroker().apiRequest(payload));
+registerTrustedHandle('api:request', (event, payload) =>
+  getAuthBroker().apiRequest(payload, { senderId: event?.sender?.id })
+);
+registerTrustedHandle('api:cancel', (event, requestId) =>
+  getAuthBroker().cancelApiRequest(requestId, { senderId: event?.sender?.id })
+);
 registerTrustedHandle('auth:login', (_event, credentials) => getAuthBroker().login(credentials));
 registerTrustedHandle('auth:logout', () => getAuthBroker().logout());
 registerTrustedHandle('auth:logoutAll', () => getAuthBroker().logoutAll());

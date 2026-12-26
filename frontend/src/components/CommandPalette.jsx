@@ -5,6 +5,8 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@contexts/AuthContext";
 import { useFullscreenElement } from "@/hooks/useFullscreenElement";
 import { useUIStore } from "@/stores/uiStore";
+import { ConfirmModal } from "@/components/ConfirmModal";
+import { useSignOut } from "@/hooks/useSignOut";
 import {
   Search,
   LayoutDashboard,
@@ -44,11 +46,13 @@ const CommandPalette = ({
   onOpenAccountSwitcher,
   onOpenCheatSheet,
   onToggleTheme,
+  onRequestSignOut,
 }) => {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const fullscreenEl = useFullscreenElement();
   const setAskAthenaOpen = useUIStore((state) => state.setAskAthenaOpen);
+  const { openSignOut: openFallbackSignOut, modalProps: fallbackSignOutModalProps } = useSignOut();
   const [search, setSearch] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef(null);
@@ -190,19 +194,23 @@ const CommandPalette = ({
       {
         id: "act-logout",
         category: "System & Accounts",
-        title: "Sign Out",
-        subtitle: "Log out of current session",
+        title: "Sign out",
+        subtitle: "Sign out of your current session",
         icon: LogOut,
         shortcut: "",
-        action: async () => {
-          await logout();
-          navigate("/login");
+        action: () => {
+          if (typeof onRequestSignOut === "function") {
+            onRequestSignOut();
+          } else {
+            openFallbackSignOut("single");
+          }
         },
       },
     ];
   }, [
     navigate,
-    logout,
+    onRequestSignOut,
+    openFallbackSignOut,
     setAskAthenaOpen,
     onOpenAccountSwitcher,
     onOpenCheatSheet,
@@ -419,7 +427,12 @@ const CommandPalette = ({
     </AnimatePresence>
   );
 
-  return fullscreenEl ? createPortal(modalNode, fullscreenEl) : modalNode;
+  return (
+    <>
+      {fullscreenEl ? createPortal(modalNode, fullscreenEl) : modalNode}
+      {!onRequestSignOut && <ConfirmModal {...fallbackSignOutModalProps} />}
+    </>
+  );
 };
 
 export default CommandPalette;

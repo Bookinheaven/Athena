@@ -6,14 +6,17 @@ export {
   aiRequestSchema,
   aiSuggestionSchema,
   aiStructuredResponseSchema,
+  askAthenaSuggestionSchema,
   askAthenaModelOutputSchema,
   aiUsageSchema,
   parseAiRequest,
   parseStructuredOutput,
 } from "./aiSchemas.js";
 export {
+  buildDeterministicActivitySummary,
   buildEvidenceCatalog,
   resolveGroundedFacts,
+  resolveGroundedRecommendations,
 } from "./evidenceGrounding.js";
 export {
   CONTEXT_LIMITS,

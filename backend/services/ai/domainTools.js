@@ -281,6 +281,7 @@ export const focusSummaryOutputSchema = z
       .object({
         sessionsCount: z.number().int().nonnegative(),
         sessionsCompleted: z.number().int().nonnegative(),
+        sessionsAbandoned: z.number().int().nonnegative(),
         actualFocusSeconds: z.number().int().nonnegative(),
         actualBreakSeconds: z.number().int().nonnegative(),
         plannedFocusSeconds: z.number().int().nonnegative(),
@@ -717,6 +718,7 @@ export function createDomainTools(deps = {}) {
       totals: {
         sessionsCount: transformed.length,
         sessionsCompleted: insights?.kpis?.sessionsCompleted ?? 0,
+        sessionsAbandoned: transformed.filter((s) => s.completionType === "abandoned").length,
         actualFocusSeconds,
         actualBreakSeconds,
         plannedFocusSeconds,

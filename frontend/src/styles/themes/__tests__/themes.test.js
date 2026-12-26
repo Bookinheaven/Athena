@@ -117,6 +117,10 @@ describe("Multi-Theme Foundation & WCAG Contrast Validation", () => {
     for (const [id, { cssText, tokens }] of Object.entries(themeMap)) {
       expect(indexCss).toContain(`@import "./${id}.css";`);
       expect(cssText).toMatch(new RegExp(`\\.theme-${id}\\s*\\{`));
+      const expectedScheme = id === "light" ? "light" : "dark";
+      expect(cssText, `Missing color-scheme: ${expectedScheme} in ${id}.css`).toMatch(
+        new RegExp(`color-scheme:\\s*${expectedScheme}\\s*;`)
+      );
 
       for (const token of REQUIRED_TOKENS) {
         expect(tokens[token], `Missing --${token} in ${id}.css`).toBeTruthy();

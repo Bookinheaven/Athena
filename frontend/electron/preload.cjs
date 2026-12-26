@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Authenticated Main-Process API & Vault Broker
   apiRequest: (payload) => ipcRenderer.invoke('api:request', payload),
+  cancelApiRequest: (requestId) => ipcRenderer.invoke('api:cancel', requestId),
   auth: {
     login: (credentials) => ipcRenderer.invoke('auth:login', credentials),
     logout: () => ipcRenderer.invoke('auth:logout'),

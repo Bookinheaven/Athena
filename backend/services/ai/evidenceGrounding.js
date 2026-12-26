@@ -393,6 +393,18 @@ export function buildEvidenceCatalog(context = {}, contextMeta = {}) {
       truncated,
     });
 
+    const abanOk = Number.isInteger(totals.sessionsAbandoned) && totals.sessionsAbandoned >= 0;
+    addScalarOrMissing(catalog, {
+      id: "focus.sessions_abandoned",
+      source: "focus_summary",
+      label: "Abandoned focus sessions",
+      value: abanOk ? totals.sessionsAbandoned : null,
+      isAvailable: abanOk,
+      statement: `Abandoned focus sessions${focusSuffix}: ${totals.sessionsAbandoned}.`,
+      timeWindow: focusWindow,
+      truncated,
+    });
+
     const actualSecOk =
       Number.isInteger(totals.actualFocusSeconds) && totals.actualFocusSeconds >= 0;
     addScalarOrMissing(catalog, {
@@ -503,6 +515,7 @@ export function buildEvidenceCatalog(context = {}, contextMeta = {}) {
     for (const missing of [
       "focus.sessions_count",
       "focus.sessions_completed",
+      "focus.sessions_abandoned",
       "focus.actual_focus_seconds",
       "focus.actual_break_seconds",
       "focus.planned_focus_seconds",
@@ -608,6 +621,331 @@ export function resolveGroundedFacts(rawFactRefs, catalog, options = {}) {
       unavailableRefCount,
       truncated: Boolean(contextTruncated || truncatedByCap),
       truncatedSections: [...(catalog?.truncatedSections || [])],
+    },
+    backendWarnings,
+  };
+}
+
+/**
+ * Generates a deterministic, backend-owned activity summary directly from the
+ * assembled allowlisted context snapshot (no second analytics engine, no planned
+ * duration substitutions, and no coercing missing/null values to zero).
+ *
+ * @param {Record<string, any>} context
+ * @param {Record<string, any>} [contextMeta]
+ */
+export function buildDeterministicActivitySummary(context = {}, contextMeta = {}) {
+  const safeContext = context && typeof context === "object" ? context : {};
+  const factsMeta = safeContext.factsMeta || {};
+  const timezone = factsMeta.timezone || contextMeta?.timezone || "UTC";
+  const productDate = factsMeta.productDate || contextMeta?.productDate || null;
+  const focusStart =
+    factsMeta.focusWindowStart || contextMeta?.focusWindow?.startDate || null;
+  const focusEnd =
+    factsMeta.focusWindowEnd || contextMeta?.focusWindow?.endDate || null;
+  const focusRangeDays =
+    factsMeta.focusRangeDays || contextMeta?.focusWindow?.rangeDays || null;
+
+  const missingMetrics = [];
+  const truncated = Boolean(
+    contextMeta?.anyToolTruncated ||
+      contextMeta?.truncated ||
+      safeContext.todayOverview?.routinesTruncated ||
+      safeContext.unfinishedTasks?.truncated ||
+      safeContext.todaySchedule?.truncated ||
+      safeContext.focusSummary?.truncated
+  );
+
+  // Today snapshot (strictly from todayOverview domain tool)
+  let today = null;
+  const overview = safeContext.todayOverview;
+  if (overview && typeof overview === "object" && overview.counts) {
+    const c = overview.counts;
+    const plannedTasksToday = Number.isInteger(c.plannedTasksToday) ? c.plannedTasksToday : null;
+    const completedTasksToday = Number.isInteger(c.completedTasksToday) ? c.completedTasksToday : null;
+    const unfinishedTasksToday = Number.isInteger(c.unfinishedTasksToday) ? c.unfinishedTasksToday : null;
+    const overdueTasks = Number.isInteger(c.overdueTasks) ? c.overdueTasks : null;
+    const totalUnfinishedTasks = Number.isInteger(c.totalUnfinishedTasks) ? c.totalUnfinishedTasks : null;
+    const scheduledBlocksToday = Number.isInteger(c.scheduledBlocksToday) ? c.scheduledBlocksToday : null;
+    const routinesPlannedToday = Number.isInteger(c.routinesPlannedToday) ? c.routinesPlannedToday : null;
+    const routinesCompletedToday = Number.isInteger(c.routinesCompletedToday) ? c.routinesCompletedToday : null;
+
+    const focusMinutesToday =
+      typeof overview.focusMinutesToday === "number" && Number.isFinite(overview.focusMinutesToday)
+        ? overview.focusMinutesToday
+        : null;
+    const dailyTargetMinutes =
+      Number.isInteger(overview.dailyTargetMinutes) && overview.dailyTargetMinutes > 0
+        ? overview.dailyTargetMinutes
+        : null;
+    const currentStreak =
+      Number.isInteger(overview.currentStreak) && overview.currentStreak >= 0
+        ? overview.currentStreak
+        : null;
+
+    if (focusMinutesToday === null) missingMetrics.push("Today's focus minutes");
+    if (dailyTargetMinutes === null) missingMetrics.push("Daily focus target");
+    if (currentStreak === null) missingMetrics.push("Current streak");
+
+    const dayTag = productDate ? `${productDate}, ${timezone}` : timezone;
+    const parts = [];
+    if (plannedTasksToday !== null && completedTasksToday !== null && unfinishedTasksToday !== null) {
+      parts.push(
+        `${plannedTasksToday} planned (${completedTasksToday} completed, ${unfinishedTasksToday} unfinished today)`
+      );
+    }
+    if (overdueTasks !== null) parts.push(`${overdueTasks} overdue`);
+    if (totalUnfinishedTasks !== null) parts.push(`${totalUnfinishedTasks} total unfinished`);
+    if (scheduledBlocksToday !== null) {
+      parts.push(`${scheduledBlocksToday} scheduled block${scheduledBlocksToday === 1 ? "" : "s"}`);
+    }
+    if (routinesPlannedToday !== null && routinesPlannedToday > 0 && routinesCompletedToday !== null) {
+      parts.push(`${routinesCompletedToday}/${routinesPlannedToday} routines completed`);
+    }
+
+    today = Object.freeze({
+      headline:
+        parts.length > 0
+          ? `Today (${dayTag}): ${parts.join(", ")}.`
+          : `Today (${dayTag}): task counts unavailable.`,
+      plannedTasksToday,
+      completedTasksToday,
+      unfinishedTasksToday,
+      overdueTasks,
+      totalUnfinishedTasks,
+      scheduledBlocksToday,
+      routinesPlannedToday,
+      routinesCompletedToday,
+      focusMinutesToday,
+      dailyTargetMinutes,
+      currentStreak,
+    });
+  } else {
+    missingMetrics.push("Today overview");
+  }
+
+  // Focus activity snapshot (strictly actual durations, never planned)
+  let focus = null;
+  const focusSummary = safeContext.focusSummary;
+  const focusWindow = Object.freeze({
+    ...(focusStart ? { startDate: focusStart } : {}),
+    ...(focusEnd ? { endDate: focusEnd } : {}),
+    ...(Number.isInteger(focusRangeDays) ? { rangeDays: focusRangeDays } : {}),
+    timezone,
+  });
+
+  if (focusSummary && typeof focusSummary === "object" && focusSummary.totals) {
+    const t = focusSummary.totals;
+    const sessionsCount = Number.isInteger(t.sessionsCount) ? t.sessionsCount : null;
+    const sessionsCompleted = Number.isInteger(t.sessionsCompleted) ? t.sessionsCompleted : null;
+    const sessionsAbandoned = Number.isInteger(t.sessionsAbandoned) ? t.sessionsAbandoned : null;
+    const sessionsOtherOutcome =
+      sessionsCount !== null && sessionsCompleted !== null && sessionsAbandoned !== null
+        ? Math.max(0, sessionsCount - sessionsCompleted - sessionsAbandoned)
+        : null;
+
+    const actualFocusSeconds =
+      Number.isInteger(t.actualFocusSeconds) && t.actualFocusSeconds >= 0
+        ? t.actualFocusSeconds
+        : null;
+    const actualBreakSeconds =
+      Number.isInteger(t.actualBreakSeconds) && t.actualBreakSeconds >= 0
+        ? t.actualBreakSeconds
+        : null;
+    const avgMood =
+      typeof t.avgMood === "number" && Number.isFinite(t.avgMood) ? t.avgMood : null;
+    const avgFocusQuality =
+      typeof t.avgFocusQuality === "number" && Number.isFinite(t.avgFocusQuality)
+        ? t.avgFocusQuality
+        : null;
+    const productivityScore =
+      Number.isInteger(t.productivityScore) && t.productivityScore >= 0
+        ? t.productivityScore
+        : null;
+
+    if (sessionsCount === null) missingMetrics.push("Session count");
+    if (actualFocusSeconds === null) missingMetrics.push("Actual focus duration");
+    if (actualBreakSeconds === null) missingMetrics.push("Actual break duration");
+    if (avgMood === null) missingMetrics.push("Average mood");
+    if (avgFocusQuality === null) missingMetrics.push("Average focus quality");
+    if (productivityScore === null) missingMetrics.push("Productivity score");
+
+    const rangeTag =
+      focusStart && focusEnd ? `${focusStart} to ${focusEnd}, ${timezone}` : timezone;
+    const focusParts = [];
+
+    if (sessionsCount !== null) {
+      const outcomeParts = [];
+      if (sessionsCompleted !== null) outcomeParts.push(`${sessionsCompleted} completed`);
+      if (sessionsAbandoned !== null) outcomeParts.push(`${sessionsAbandoned} abandoned`);
+      if (sessionsOtherOutcome !== null && sessionsOtherOutcome > 0) {
+        outcomeParts.push(`${sessionsOtherOutcome} other/unknown outcome`);
+      }
+      const suffix = outcomeParts.length > 0 ? ` (${outcomeParts.join(", ")})` : "";
+      focusParts.push(`${sessionsCount} session${sessionsCount === 1 ? "" : "s"}${suffix}`);
+    }
+    if (actualFocusSeconds !== null) {
+      focusParts.push(`${formatDurationSeconds(actualFocusSeconds)} actual focus`);
+    }
+    if (actualBreakSeconds !== null) {
+      focusParts.push(`${formatDurationSeconds(actualBreakSeconds)} actual break`);
+    }
+
+    focus = Object.freeze({
+      headline:
+        focusParts.length > 0
+          ? `Focus activity (${rangeTag}): ${focusParts.join(", ")}.`
+          : `Focus activity (${rangeTag}): focus metrics unavailable.`,
+      sessionsCount,
+      sessionsCompleted,
+      sessionsAbandoned,
+      sessionsOtherOutcome,
+      actualFocusSeconds,
+      actualBreakSeconds,
+      actualFocusFormatted:
+        actualFocusSeconds !== null ? formatDurationSeconds(actualFocusSeconds) : null,
+      actualBreakFormatted:
+        actualBreakSeconds !== null ? formatDurationSeconds(actualBreakSeconds) : null,
+      avgMood,
+      avgFocusQuality,
+      productivityScore,
+    });
+  } else {
+    missingMetrics.push("Focus summary");
+  }
+
+  // Unfinished tasks snapshot (authoritative bounded task records from backend)
+  let tasks = null;
+  const unfinished = safeContext.unfinishedTasks;
+  if (unfinished && typeof unfinished === "object" && Array.isArray(unfinished.tasks)) {
+    const items = unfinished.tasks
+      .filter((t) => t && isSafeEntityId(t.id) && typeof t.title === "string")
+      .map((t) =>
+        Object.freeze({
+          id: `task:${t.id}`,
+          title: t.title,
+          status: typeof t.status === "string" ? t.status : "todo",
+          priority: typeof t.priority === "string" ? t.priority : "medium",
+          estimatedMinutes:
+            Number.isInteger(t.estimatedMinutes) && t.estimatedMinutes > 0
+              ? t.estimatedMinutes
+              : null,
+          dueDate: t.dueDate ?? null,
+          plannedDate: t.plannedDate ?? null,
+          isPlannedToday: Boolean(t.isPlannedToday),
+          isOverdue: t.isOverdue === true ? true : t.isOverdue === false ? false : null,
+          isSubtask: Boolean(t.isSubtask),
+        })
+      );
+    const totalMatching = Number.isInteger(unfinished.totalMatching)
+      ? unfinished.totalMatching
+      : items.length;
+    const returnedCount = Number.isInteger(unfinished.returnedCount)
+      ? unfinished.returnedCount
+      : items.length;
+    const tasksTruncated = Boolean(unfinished.truncated);
+
+    tasks = Object.freeze({
+      totalMatching,
+      returnedCount,
+      truncated: tasksTruncated,
+      unfinishedTodayCount: today?.unfinishedTasksToday ?? null,
+      items,
+    });
+  } else {
+    missingMetrics.push("Unfinished tasks list");
+  }
+
+  return Object.freeze({
+    origin: "backend_deterministic",
+    timezone,
+    productDate,
+    focusWindow,
+    truncated,
+    today,
+    focus,
+    tasks,
+    missingMetrics,
+  });
+}
+
+/**
+ * Resolves task evidence references on model-generated recommendations strictly
+ * against known backend `task:*` entries in the evidence catalog.
+ * Never allows model text to override backend-owned task titles, statuses,
+ * priorities, or dates.
+ *
+ * @param {unknown} rawSuggestions
+ * @param {ReturnType<typeof buildEvidenceCatalog>} catalog
+ */
+export function resolveGroundedRecommendations(rawSuggestions, catalog) {
+  const suggestions = Array.isArray(rawSuggestions) ? rawSuggestions : [];
+  let requestedTaskRefCount = 0;
+  let resolvedTaskRefCount = 0;
+  let ignoredTaskRefCount = 0;
+
+  const recommendations = suggestions
+    .slice(0, AI_SCHEMA_LIMITS.maxAskAthenaSuggestions)
+    .map((s) => {
+    const rawRefs = Array.isArray(s?.taskRefs) ? s.taskRefs : [];
+    const seen = new Set();
+    const groundedTasks = [];
+
+    for (const rawRef of rawRefs) {
+      requestedTaskRefCount += 1;
+      if (typeof rawRef !== "string") {
+        ignoredTaskRefCount += 1;
+        continue;
+      }
+      const refId = rawRef.trim();
+      if (!refId || !refId.startsWith("task:") || !SAFE_FACT_ID_REGEX.test(refId)) {
+        ignoredTaskRefCount += 1;
+        continue;
+      }
+      if (seen.has(refId)) continue;
+      seen.add(refId);
+
+      const fact = catalog?.factsById?.get(refId);
+      if (!fact || !fact.value || typeof fact.value !== "object") {
+        ignoredTaskRefCount += 1;
+        continue;
+      }
+
+      resolvedTaskRefCount += 1;
+      groundedTasks.push(
+        Object.freeze({
+          id: fact.id,
+          title: fact.value.title,
+          status: fact.value.status,
+          priority: fact.value.priority,
+          estimatedMinutes: fact.value.estimatedMinutes ?? null,
+          dueDate: fact.value.dueDate ?? null,
+          plannedDate: fact.value.plannedDate ?? null,
+          isPlannedToday: Boolean(fact.value.isPlannedToday),
+          isOverdue: fact.value.isOverdue ?? null,
+        })
+      );
+    }
+
+    return Object.freeze({
+      title: s.title,
+      rationale: s.rationale,
+      ...(s.priority ? { priority: s.priority } : {}),
+      groundedTasks,
+    });
+  });
+
+  const backendWarnings =
+    ignoredTaskRefCount > 0
+      ? ["Some recommendation task references could not be verified and were omitted."]
+      : [];
+
+  return {
+    recommendations,
+    meta: {
+      requestedTaskRefCount,
+      resolvedTaskRefCount,
+      ignoredTaskRefCount,
     },
     backendWarnings,
   };

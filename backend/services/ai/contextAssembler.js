@@ -120,6 +120,7 @@ export const AI_CONTEXT_ALLOWLIST = Object.freeze({
         allow: {
           sessionsCount: true,
           sessionsCompleted: true,
+          sessionsAbandoned: true,
           actualFocusSeconds: true,
           actualBreakSeconds: true,
           plannedFocusSeconds: true,

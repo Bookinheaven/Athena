@@ -18,7 +18,12 @@ import { AI_ERROR_CODES, AiProviderError, isAiProviderError } from "./aiErrors.j
 import { AI_SCHEMA_LIMITS, askAthenaModelOutputSchema } from "./aiSchemas.js";
 import { assertAiAllowed, defaultConsentResolver } from "./aiPrivacy.js";
 import { defaultTelemetrySink, emitAiTelemetry } from "./aiTelemetry.js";
-import { buildEvidenceCatalog, resolveGroundedFacts } from "./evidenceGrounding.js";
+import {
+  buildDeterministicActivitySummary,
+  buildEvidenceCatalog,
+  resolveGroundedFacts,
+  resolveGroundedRecommendations,
+} from "./evidenceGrounding.js";
 import { buildBoundedPrompt } from "./promptBuilder.js";
 import { createAiProvider } from "./providers/index.js";
 
@@ -266,6 +271,7 @@ export function createAiService(deps = {}) {
       // Gate 5b: Server-side authenticated context assembly (runs only after auth/consent/limit/lease)
       let contextFactsMeta = null;
       let evidenceCatalog = null;
+      let activitySummary = null;
       const isAskAthenaGrounded =
         Boolean(contextAssembler) && input.templateKey === "ask_athena";
 
@@ -276,6 +282,10 @@ export function createAiService(deps = {}) {
         });
         if (isAskAthenaGrounded) {
           evidenceCatalog = buildEvidenceCatalog(assembled.context, assembled.meta);
+          activitySummary = buildDeterministicActivitySummary(
+            assembled.context,
+            assembled.meta
+          );
         }
         built = buildBoundedPrompt({
           templateKey: input.templateKey,
@@ -311,13 +321,35 @@ export function createAiService(deps = {}) {
         signal: input.signal,
       });
 
-      // Gate 7: Resolve factual evidence strictly from backend catalog (never from model claims)
-      const grounding = evidenceCatalog
-        ? resolveGroundedFacts(result.output?.factRefs, evidenceCatalog, {
-            maxFacts: AI_SCHEMA_LIMITS.maxFacts,
-            contextMeta: contextFactsMeta,
-          })
-        : null;
+      // Gate 7: Resolve factual evidence & recommendation task refs strictly from backend catalog
+      let grounding = null;
+      if (evidenceCatalog) {
+        const factResolution = resolveGroundedFacts(result.output?.factRefs, evidenceCatalog, {
+          maxFacts: AI_SCHEMA_LIMITS.maxFacts,
+          contextMeta: contextFactsMeta,
+        });
+        const recResolution = resolveGroundedRecommendations(
+          result.output?.suggestions,
+          evidenceCatalog
+        );
+        grounding = {
+          activitySummary,
+          facts: factResolution.facts,
+          groundedFacts: factResolution.groundedFacts,
+          recommendations: recResolution.recommendations,
+          backendWarnings: [
+            ...new Set([
+              ...factResolution.backendWarnings,
+              ...recResolution.backendWarnings,
+            ]),
+          ],
+          meta: {
+            ...factResolution.meta,
+            activitySummaryOrigin: "backend_deterministic",
+            ...recResolution.meta,
+          },
+        };
+      }
 
       record("ok", {
         model: result.model ?? provider?.model ?? null,
@@ -327,6 +359,7 @@ export function createAiService(deps = {}) {
         ...(result.usage?.outputTokens !== undefined
           ? { outputTokens: result.usage.outputTokens }
           : {}),
+        ...(result.doneReason !== undefined ? { doneReason: result.doneReason } : {}),
       });
 
       return {
@@ -344,8 +377,19 @@ export function createAiService(deps = {}) {
             { provider: safeProviderName, cause: err }
           );
 
+      const diag =
+        normalizedError.diagnostics && typeof normalizedError.diagnostics === "object"
+          ? normalizedError.diagnostics
+          : {};
       record(mapErrorToOutcome(normalizedError), {
         errorCode: normalizedError.code,
+        ...(diag.inputTokens !== undefined ? { inputTokens: diag.inputTokens } : {}),
+        ...(diag.outputTokens !== undefined ? { outputTokens: diag.outputTokens } : {}),
+        ...(diag.doneReason !== undefined ? { doneReason: diag.doneReason } : {}),
+        ...(diag.failureReason !== undefined ? { failureReason: diag.failureReason } : {}),
+        ...(Array.isArray(diag.validationIssues) && diag.validationIssues.length > 0
+          ? { validationIssues: diag.validationIssues }
+          : {}),
       });
 
       throw normalizedError;

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Menu,
@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { useSignOut } from "@/hooks/useSignOut";
 import AccountSwitcherModal from "@/components/AccountSwitcherModal";
 import { WindowControls, useElectronWindowState } from "@/components/Desktop/WindowControls";
 
@@ -79,7 +80,7 @@ function resolveBreadcrumb(pathname) {
 export const Topbar = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const { setShowThemeModal } = useTheme();
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const toggleSidebarCollapsed = useUIStore((state) => state.toggleSidebarCollapsed);
@@ -88,22 +89,12 @@ export const Topbar = () => {
   const askAthenaOpen = useUIStore((state) => state.askAthenaOpen);
   const userId = user?.id;
 
-  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const accountMenuTriggerRef = useRef(null);
+  const signOut = useSignOut();
   const [showSwitcherModal, setShowSwitcherModal] = useState(false);
   const { isDesktop } = useElectronWindowState();
 
   const { section, sub } = resolveBreadcrumb(location.pathname);
-
-  const handleLogoutConfirm = async () => {
-    try {
-      await logout();
-      navigate("/login");
-    } catch (error) {
-      console.error("Logout error:", error);
-    } finally {
-      setShowLogoutModal(false);
-    }
-  };
 
   const openCommandPalette = () =>
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
@@ -261,6 +252,7 @@ export const Topbar = () => {
         {/* Account dropdown */}
         <DropdownMenu>
           <DropdownMenuTrigger
+            ref={accountMenuTriggerRef}
             className="flex items-center gap-1.5 h-7 pl-1 pr-1.5 rounded-md hover:bg-secondary/70 motion-safe:transition-colors outline-none cursor-pointer group focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="User account menu"
           >
@@ -336,9 +328,9 @@ export const Topbar = () => {
 
             <DropdownMenuSeparator />
 
-            <DropdownMenuItem onClick={() => setShowLogoutModal(true)} variant="destructive">
+            <DropdownMenuItem onClick={() => signOut.openSignOut("single")} variant="destructive">
               <LogOut className="mr-2 h-3.5 w-3.5" />
-              <span>Log out</span>
+              <span>Sign out</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -348,12 +340,8 @@ export const Topbar = () => {
       </div>
 
       <ConfirmModal
-        isOpen={showLogoutModal}
-        title={`Logout ${APP_CONFIG.shortName}`}
-        message="Are you sure you want to log out? Any unsaved focus session progress might be lost."
-        onConfirm={handleLogoutConfirm}
-        onCancel={() => setShowLogoutModal(false)}
-        type="danger"
+        {...signOut.modalProps}
+        returnFocusRef={accountMenuTriggerRef}
       />
 
       <AccountSwitcherModal

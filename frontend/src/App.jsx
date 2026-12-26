@@ -71,7 +71,7 @@ function App() {
           <Router>
             <GlobalShortcutsManager />
             <ThemeSelectorModalHost />
-            <div className="flex flex-col h-screen max-h-screen w-full overflow-hidden bg-white dark:bg-[#0c0c0e]">
+            <div className="flex flex-col h-screen max-h-screen w-full overflow-hidden bg-background text-foreground">
               <Titlebar />
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
                 <Routes>

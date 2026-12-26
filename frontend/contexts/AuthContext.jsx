@@ -42,11 +42,17 @@ function purgeLegacyLocalStorageTokens() {
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const channelRef = useRef(null);
+  const logoutInFlightRef = useRef(null);
+  const userRef = useRef(null);
+  userRef.current = user;
 
   const applyAuthenticatedUser = useCallback((rawUser) => {
     const normalized = normalizeUser(rawUser);
+    userRef.current = normalized;
     setUser(normalized);
+    setSessionExpiredNotice(false);
     setActiveAccountId(normalized?.id ?? null);
     if (normalized?.id && normalized?.settings?.session) {
       syncFocusSettingsCache(normalized.id, normalized.settings.session);
@@ -58,8 +64,13 @@ export const AuthProvider = ({ children }) => {
   const clearClientSession = useCallback((clearGroup = false) => {
     clearUserTransientState();
     clearInMemoryAuthState({ clearGroup });
+    userRef.current = null;
     setUser(null);
     useUIStore.getState().initSidebarForUser(null);
+  }, []);
+
+  const clearSessionExpiredNotice = useCallback(() => {
+    setSessionExpiredNotice(false);
   }, []);
 
   const broadcastAuthEvent = useCallback((type, payload = {}) => {
@@ -136,6 +147,11 @@ export const AuthProvider = ({ children }) => {
       if (status === 409 && code === "ACCOUNT_MISMATCH") {
         refreshUser();
       } else if (status === 401) {
+        const hadActiveUser = Boolean(userRef.current?.id);
+        const isVoluntaryLogout = Boolean(logoutInFlightRef.current);
+        if (hadActiveUser && !isVoluntaryLogout) {
+          setSessionExpiredNotice(true);
+        }
         clearClientSession(false);
       }
     });
@@ -215,21 +231,63 @@ export const AuthProvider = ({ children }) => {
   }, [applyAuthenticatedUser, broadcastAuthEvent]);
 
   const logout = useCallback(async () => {
-    try {
-      await authService.logout();
-    } finally {
-      clearClientSession(false);
-      broadcastAuthEvent("logout");
+    if (logoutInFlightRef.current) {
+      return logoutInFlightRef.current;
     }
+
+    const promise = (async () => {
+      try {
+        await authService.logout();
+        setSessionExpiredNotice(false);
+        clearClientSession(false);
+        broadcastAuthEvent("logout");
+      } catch (err) {
+        if (err?.status === 401) {
+          setSessionExpiredNotice(false);
+          clearClientSession(false);
+          broadcastAuthEvent("logout");
+          return;
+        }
+        throw err;
+      } finally {
+        if (logoutInFlightRef.current === promise) {
+          logoutInFlightRef.current = null;
+        }
+      }
+    })();
+
+    logoutInFlightRef.current = promise;
+    return promise;
   }, [clearClientSession, broadcastAuthEvent]);
 
   const logoutAll = useCallback(async () => {
-    try {
-      await authService.logoutAll();
-    } finally {
-      clearClientSession(true);
-      broadcastAuthEvent("logout-all");
+    if (logoutInFlightRef.current) {
+      return logoutInFlightRef.current;
     }
+
+    const promise = (async () => {
+      try {
+        await authService.logoutAll();
+        setSessionExpiredNotice(false);
+        clearClientSession(true);
+        broadcastAuthEvent("logout-all");
+      } catch (err) {
+        if (err?.status === 401) {
+          setSessionExpiredNotice(false);
+          clearClientSession(true);
+          broadcastAuthEvent("logout-all");
+          return;
+        }
+        throw err;
+      } finally {
+        if (logoutInFlightRef.current === promise) {
+          logoutInFlightRef.current = null;
+        }
+      }
+    })();
+
+    logoutInFlightRef.current = promise;
+    return promise;
   }, [clearClientSession, broadcastAuthEvent]);
 
   const notifyPasswordChanged = useCallback(() => {
@@ -242,6 +300,8 @@ export const AuthProvider = ({ children }) => {
       user,
       setUser,
       loading,
+      sessionExpiredNotice,
+      clearSessionExpiredNotice,
       refreshUser,
       login,
       switchSession,
@@ -257,6 +317,8 @@ export const AuthProvider = ({ children }) => {
     [
       user,
       loading,
+      sessionExpiredNotice,
+      clearSessionExpiredNotice,
       refreshUser,
       login,
       switchSession,

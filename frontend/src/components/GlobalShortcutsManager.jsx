@@ -4,6 +4,8 @@ import { useShortcuts } from "@/hooks/useShortcuts";
 import CommandPalette from "@/components/CommandPalette";
 import ShortcutsCheatSheet from "@/components/ShortcutsCheatSheet";
 import AccountSwitcherModal from "@/components/AccountSwitcherModal";
+import { ConfirmModal } from "@/components/ConfirmModal";
+import { useSignOut } from "@/hooks/useSignOut";
 import { useTheme } from "@contexts/ThemeContext";
 import { useAuth } from "@contexts/AuthContext";
 
@@ -30,6 +32,7 @@ const GlobalShortcutsManager = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
+  const { openSignOut, modalProps: signOutModalProps } = useSignOut();
   const [showPalette, setShowPalette] = useState(false);
   const [showCheatSheet, setShowCheatSheet] = useState(false);
   const [showSwitcher, setShowSwitcher] = useState(false);
@@ -170,6 +173,10 @@ const GlobalShortcutsManager = () => {
   const openCheatSheet = useCallback(() => setShowCheatSheet(true), []);
   const closeCheatSheet = useCallback(() => setShowCheatSheet(false), []);
   const closeSwitcher = useCallback(() => setShowSwitcher(false), []);
+  const requestSignOut = useCallback(() => {
+    setShowPalette(false);
+    openSignOut("single");
+  }, [openSignOut]);
 
   if (isAuthPage) return null;
 
@@ -181,7 +188,9 @@ const GlobalShortcutsManager = () => {
         onOpenAccountSwitcher={openSwitcher}
         onOpenCheatSheet={openCheatSheet}
         onToggleTheme={toggleTheme}
+        onRequestSignOut={requestSignOut}
       />
+      <ConfirmModal {...signOutModalProps} />
       <ShortcutsCheatSheet
         isOpen={showCheatSheet}
         onClose={closeCheatSheet}

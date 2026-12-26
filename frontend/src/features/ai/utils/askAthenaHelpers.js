@@ -163,13 +163,27 @@ function isValidGroundedFact(entry) {
   );
 }
 
+function isValidGroundedTask(entry) {
+  return (
+    isPlainObject(entry) &&
+    typeof entry.id === "string" &&
+    entry.id.trim().length > 0 &&
+    typeof entry.title === "string" &&
+    entry.title.trim().length > 0 &&
+    typeof entry.status === "string" &&
+    typeof entry.priority === "string"
+  );
+}
+
 function isValidSuggestion(entry) {
   return (
     isPlainObject(entry) &&
     typeof entry.title === "string" &&
     entry.title.trim().length > 0 &&
     typeof entry.rationale === "string" &&
-    entry.rationale.trim().length > 0
+    entry.rationale.trim().length > 0 &&
+    (entry.groundedTasks === undefined ||
+      (Array.isArray(entry.groundedTasks) && entry.groundedTasks.every(isValidGroundedTask)))
   );
 }
 
@@ -182,6 +196,7 @@ export function validateAskAthenaResponse(payload) {
   if (!isPlainObject(payload) || payload.success !== true || !isPlainObject(payload.answer)) {
     return {
       ok: false,
+      reason: "invalid_envelope",
       error: "Athena returned an unexpected response format. Please try again.",
     };
   }
@@ -191,6 +206,7 @@ export function validateAskAthenaResponse(payload) {
   if (typeof answer.summary !== "string" || !answer.summary.trim()) {
     return {
       ok: false,
+      reason: "missing_summary",
       error: "Athena returned an incomplete response. Please try again.",
     };
   }
@@ -206,27 +222,89 @@ export function validateAskAthenaResponse(payload) {
   ) {
     return {
       ok: false,
+      reason: "invalid_array_field",
       error: "Athena returned an unexpected response format. Please try again.",
     };
   }
 
-  if (
-    !rawGrounded.every(isValidGroundedFact) ||
-    !rawSuggestions.every(isValidSuggestion) ||
-    !rawWarnings.every((w) => typeof w === "string")
-  ) {
+  if (!rawGrounded.every(isValidGroundedFact)) {
     return {
       ok: false,
+      reason: "invalid_grounded_fact",
+      error: "Athena returned data that could not be verified. Please try again.",
+    };
+  }
+  if (!rawSuggestions.every(isValidSuggestion)) {
+    return {
+      ok: false,
+      reason: "invalid_suggestion",
+      error: "Athena returned data that could not be verified. Please try again.",
+    };
+  }
+  if (!rawWarnings.every((w) => typeof w === "string")) {
+    return {
+      ok: false,
+      reason: "invalid_warnings",
       error: "Athena returned data that could not be verified. Please try again.",
     };
   }
 
   const safeMeta = isPlainObject(meta) ? meta : {};
   const safeGrounding = isPlainObject(safeMeta.grounding) ? safeMeta.grounding : {};
+  const rawActivity = isPlainObject(answer.activitySummary) ? answer.activitySummary : null;
+
+  const rawTasks = isPlainObject(rawActivity?.tasks) ? rawActivity.tasks : null;
+  const normalizedTasks =
+    rawTasks && Array.isArray(rawTasks.items) && rawTasks.items.every(isValidGroundedTask)
+      ? {
+          totalMatching: Number.isInteger(rawTasks.totalMatching)
+            ? rawTasks.totalMatching
+            : rawTasks.items.length,
+          returnedCount: Number.isInteger(rawTasks.returnedCount)
+            ? rawTasks.returnedCount
+            : rawTasks.items.length,
+          truncated: Boolean(rawTasks.truncated),
+          unfinishedTodayCount: Number.isInteger(rawTasks.unfinishedTodayCount)
+            ? rawTasks.unfinishedTodayCount
+            : null,
+          items: rawTasks.items.map((t) => ({
+            id: t.id,
+            title: t.title.trim(),
+            status: t.status,
+            priority: t.priority,
+            estimatedMinutes:
+              Number.isInteger(t.estimatedMinutes) && t.estimatedMinutes > 0
+                ? t.estimatedMinutes
+                : null,
+            dueDate: typeof t.dueDate === "string" ? t.dueDate : null,
+            plannedDate: typeof t.plannedDate === "string" ? t.plannedDate : null,
+            isPlannedToday: Boolean(t.isPlannedToday),
+            isOverdue: t.isOverdue === true ? true : t.isOverdue === false ? false : null,
+            isSubtask: Boolean(t.isSubtask),
+          })),
+        }
+      : null;
+
+  const activitySummary = rawActivity
+    ? {
+        origin: "backend_deterministic",
+        timezone: typeof rawActivity.timezone === "string" ? rawActivity.timezone : "UTC",
+        productDate: typeof rawActivity.productDate === "string" ? rawActivity.productDate : null,
+        focusWindow: isPlainObject(rawActivity.focusWindow) ? rawActivity.focusWindow : null,
+        truncated: Boolean(rawActivity.truncated),
+        today: isPlainObject(rawActivity.today) ? rawActivity.today : null,
+        focus: isPlainObject(rawActivity.focus) ? rawActivity.focus : null,
+        tasks: normalizedTasks,
+        missingMetrics: Array.isArray(rawActivity.missingMetrics)
+          ? rawActivity.missingMetrics.filter((m) => typeof m === "string" && m.trim())
+          : [],
+      }
+    : null;
 
   return {
     ok: true,
     data: {
+      activitySummary,
       summary: answer.summary.trim(),
       groundedFacts: rawGrounded.map((fact) => ({
         id: fact.id,
@@ -243,6 +321,22 @@ export function validateAskAthenaResponse(payload) {
           s.priority === "low" || s.priority === "medium" || s.priority === "high"
             ? s.priority
             : undefined,
+        groundedTasks: Array.isArray(s.groundedTasks)
+          ? s.groundedTasks.map((t) => ({
+              id: t.id,
+              title: t.title.trim(),
+              status: t.status,
+              priority: t.priority,
+              estimatedMinutes:
+                Number.isInteger(t.estimatedMinutes) && t.estimatedMinutes > 0
+                  ? t.estimatedMinutes
+                  : null,
+              dueDate: typeof t.dueDate === "string" ? t.dueDate : null,
+              plannedDate: typeof t.plannedDate === "string" ? t.plannedDate : null,
+              isPlannedToday: Boolean(t.isPlannedToday),
+              isOverdue: t.isOverdue === true ? true : t.isOverdue === false ? false : null,
+            }))
+          : [],
       })),
       confidence:
         answer.confidence === "low" ||
@@ -265,6 +359,11 @@ export function validateAskAthenaResponse(payload) {
           Number.isInteger(safeGrounding.unavailableRefCount) &&
           safeGrounding.unavailableRefCount > 0
             ? safeGrounding.unavailableRefCount
+            : 0,
+        ignoredTaskRefCount:
+          Number.isInteger(safeGrounding.ignoredTaskRefCount) &&
+          safeGrounding.ignoredTaskRefCount > 0
+            ? safeGrounding.ignoredTaskRefCount
             : 0,
         modelSummaryVerified: false,
       },
@@ -386,11 +485,26 @@ export function mapAiError(error) {
   }
 
   if (code === "AI_INVALID_REQUEST" || status === 400) {
+    const isQuestionValidation =
+      rawMessage.includes("question") ||
+      rawMessage.includes("character") ||
+      rawMessage.includes("unsupported field");
+    if (isQuestionValidation) {
+      return {
+        code: "AI_INVALID_REQUEST",
+        title: "Check your question",
+        message: "Please enter a valid question between 1 and 2000 characters.",
+        retryable: false,
+        cancelled: false,
+        action: null,
+      };
+    }
     return {
       code: "AI_INVALID_REQUEST",
-      title: "Check your question",
-      message: "Please enter a valid question between 1 and 2000 characters.",
-      retryable: false,
+      title: "Unable to prepare request",
+      message:
+        "Athena could not prepare this request from your current workspace snapshot. Please try again.",
+      retryable: true,
       cancelled: false,
       action: null,
     };

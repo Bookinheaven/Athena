@@ -55,6 +55,27 @@ export const aiTelemetryEventSchema = z
     latencyMs: z.number().int().nonnegative().max(600000),
     inputTokens: z.number().int().nonnegative().optional(),
     outputTokens: z.number().int().nonnegative().optional(),
+    doneReason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(32)
+      .regex(/^[a-zA-Z0-9._-]+$/)
+      .optional(),
+    failureReason: z
+      .enum(["empty_output", "invalid_json", "non_object", "schema_mismatch"])
+      .optional(),
+    validationIssues: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(64)
+          .regex(/^[a-zA-Z0-9._$:-]+$/)
+      )
+      .max(5)
+      .optional(),
     contextBytes: z.number().int().nonnegative().max(1048576).optional(),
     contextTruncated: z.boolean().optional(),
     timestamp: z.string().datetime(),
@@ -72,6 +93,9 @@ const ALLOWED_KEYS = Object.freeze([
   "latencyMs",
   "inputTokens",
   "outputTokens",
+  "doneReason",
+  "failureReason",
+  "validationIssues",
   "contextBytes",
   "contextTruncated",
   "timestamp",

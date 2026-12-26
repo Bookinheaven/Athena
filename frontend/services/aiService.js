@@ -33,6 +33,9 @@ class AiService extends RequestService {
       err.code = "AI_MALFORMED_OUTPUT";
       err.status = 502;
       err.isMalformed = true;
+      if (validated.reason) {
+        err.validationReason = validated.reason;
+      }
       throw err;
     }
 

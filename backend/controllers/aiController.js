@@ -178,18 +178,19 @@ export function createAiController({ aiService, aiConfig = null, userRepository 
       return res.status(200).json({
         success: true,
         answer: {
+          activitySummary: grounding?.activitySummary || null,
           summary: result.output.summary,
           facts: backendFacts,
           groundedFacts,
-          suggestions: Array.isArray(result.output.suggestions)
-            ? result.output.suggestions
-            : [],
+          suggestions: Array.isArray(grounding?.recommendations)
+            ? grounding.recommendations
+            : Array.isArray(result.output.suggestions)
+              ? result.output.suggestions
+              : [],
           ...(result.output.confidence ? { confidence: result.output.confidence } : {}),
           warnings: mergedWarnings,
         },
         meta: {
-          provider: result.provider,
-          model: result.model ?? null,
           source: result.contextMeta?.source || "athena_authenticated_context",
           timezone: result.contextMeta?.timezone || "UTC",
           productDate: result.contextMeta?.productDate || null,
@@ -200,11 +201,15 @@ export function createAiController({ aiService, aiConfig = null, userRepository 
           ),
           grounding: grounding?.meta || {
             factsOrigin: "backend_context",
+            activitySummaryOrigin: "backend_deterministic",
             modelSummaryVerified: false,
             requestedRefCount: 0,
             resolvedRefCount: 0,
             ignoredRefCount: 0,
             unavailableRefCount: 0,
+            requestedTaskRefCount: 0,
+            resolvedTaskRefCount: 0,
+            ignoredTaskRefCount: 0,
             truncated: Boolean(result.contextMeta?.anyToolTruncated),
             truncatedSections: [],
           },
@@ -217,6 +222,19 @@ export function createAiController({ aiService, aiConfig = null, userRepository 
 
       if (isAiProviderError(err)) {
         applyRateLimitHeaders(res, err.rateLimit);
+        if (err.code === AI_ERROR_CODES.AI_MALFORMED_OUTPUT) {
+          const d = err.diagnostics && typeof err.diagnostics === "object" ? err.diagnostics : {};
+          console.warn("[AiController.ask] Malformed AI output rejected", {
+            requestId,
+            status: err.statusCode || 502,
+            code: err.code,
+            failureReason: d.failureReason || null,
+            doneReason: d.doneReason || null,
+            inputTokens: d.inputTokens ?? null,
+            outputTokens: d.outputTokens ?? null,
+            validationIssues: Array.isArray(d.validationIssues) ? d.validationIssues : [],
+          });
+        }
         return res.status(err.statusCode || 502).json({
           success: false,
           code: err.code,

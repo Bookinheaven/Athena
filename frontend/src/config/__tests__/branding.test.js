@@ -8,6 +8,7 @@ describe("Frontend Configurable Branding", () => {
     expect(config.name).toBe("Focus Studio");
     expect(config.shortName).toBe("Focus");
     expect(config.logoLetter).toBe("F");
+    expect(config.version).toBe("v2.2.0");
     expect(config.company).toBe("Focus Productivity Labs");
     expect(config.supportEmail).toBe("support@example.com");
   });

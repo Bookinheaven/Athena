@@ -6,6 +6,7 @@ import DailyProgress, {
   runAdaptiveAction,
   shouldDisplayAdaptiveRecommendation,
 } from "../components/DailyProgress.jsx";
+import { shouldEnsureAdaptiveToday } from "../hooks/useTodayData.js";
 
 describe("Phase 4E.4 — Adaptive Recommendation UI & Service Telemetry", () => {
   const sampleRec = {
@@ -143,5 +144,99 @@ describe("Phase 4E.4 — Adaptive Recommendation UI & Service Telemetry", () => 
     const acceptOutcome = await runAdaptiveAction(okAccept, 30, sampleRec.recommendationId);
     expect(acceptOutcome.ok).toBe(true);
     expect(okAccept).toHaveBeenCalledWith(30, sampleRec.recommendationId);
+  });
+
+  it("triggers server ensure for unevaluated eligible shadow days (stable, cooldown, recommended) and skips redundant/disabled/insufficient calls", () => {
+    // Recommended day without persisted recommendationId -> must ensure
+    expect(
+      shouldEnsureAdaptiveToday({
+        adaptiveTargetEnabled: true,
+        adaptiveTarget: {
+          status: "recommended",
+          recommendationId: null,
+          shadowEligibleToday: true,
+          shadowEvaluatedToday: false,
+        },
+      })
+    ).toBe(true);
+
+    // Stable day where shadow evaluation has NOT yet been recorded today -> must ensure once
+    expect(
+      shouldEnsureAdaptiveToday({
+        adaptiveTargetEnabled: true,
+        adaptiveTarget: {
+          status: "stable",
+          recommendationId: null,
+          shadowEligibleToday: true,
+          shadowEvaluatedToday: false,
+        },
+      })
+    ).toBe(true);
+
+    // Cooldown day where shadow evaluation has NOT yet been recorded today -> must ensure once
+    expect(
+      shouldEnsureAdaptiveToday({
+        adaptiveTargetEnabled: true,
+        adaptiveTarget: {
+          status: "cooldown",
+          recommendationId: null,
+          shadowEligibleToday: true,
+          shadowEvaluatedToday: false,
+        },
+      })
+    ).toBe(true);
+
+    // Stable or cooldown day AFTER shadow evaluation is persisted in DB -> must NOT fire extra POST
+    expect(
+      shouldEnsureAdaptiveToday({
+        adaptiveTargetEnabled: true,
+        adaptiveTarget: {
+          status: "stable",
+          recommendationId: null,
+          shadowEligibleToday: true,
+          shadowEvaluatedToday: true,
+        },
+      })
+    ).toBe(false);
+
+    // Recommended day already persisted AND shadows evaluated -> must NOT fire extra POST
+    expect(
+      shouldEnsureAdaptiveToday({
+        adaptiveTargetEnabled: true,
+        adaptiveTarget: {
+          status: "recommended",
+          recommendationId: "rec-123",
+          shadowEligibleToday: true,
+          shadowEvaluatedToday: true,
+        },
+      })
+    ).toBe(false);
+
+    // Insufficient history (< 5 active days) -> must NOT fire POST
+    expect(
+      shouldEnsureAdaptiveToday({
+        adaptiveTargetEnabled: true,
+        adaptiveTarget: {
+          status: "insufficient_data",
+          recommendationId: null,
+          shadowEligibleToday: false,
+          shadowEvaluatedToday: false,
+        },
+      })
+    ).toBe(false);
+
+    // Disabled adaptive recommendations -> must NOT fire POST
+    expect(
+      shouldEnsureAdaptiveToday({
+        adaptiveTargetEnabled: false,
+        adaptiveTarget: {
+          status: "disabled",
+          adaptiveTargetEnabled: false,
+          recommendationId: null,
+          shadowEligibleToday: false,
+          shadowEvaluatedToday: false,
+        },
+      })
+    ).toBe(false);
   });
 });

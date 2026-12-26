@@ -14,6 +14,7 @@ import { useAuth } from "@contexts/AuthContext";
 import { useUIStore } from "@/stores/uiStore";
 import { APP_CONFIG } from "@/config/branding";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { useSignOut } from "@/hooks/useSignOut";
 import AccountSwitcherModal from "@/components/AccountSwitcherModal";
 import {
   Tooltip,
@@ -37,7 +38,7 @@ const getInitials = (name) => {
 };
 
 export const Sidebar = ({ className }) => {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const { isDesktop } = useElectronWindowState();
   const navigate = useNavigate();
@@ -51,19 +52,8 @@ export const Sidebar = ({ className }) => {
     return items;
   }, [user?.type, user?.accountType]);
 
-  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const signOut = useSignOut();
   const [showSwitcherModal, setShowSwitcherModal] = useState(false);
-
-  const handleLogoutConfirm = async () => {
-    try {
-      await logout();
-      navigate("/login");
-    } catch (error) {
-      console.error("Logout error:", error);
-    } finally {
-      setShowLogoutModal(false);
-    }
-  };
 
   /**
    * Fixed-anchor geometry so icons NEVER shift horizontally during collapse/expand:
@@ -303,9 +293,9 @@ export const Sidebar = ({ className }) => {
                   render={
                     <button
                       type="button"
-                      onClick={() => setShowLogoutModal(true)}
+                      onClick={() => signOut.openSignOut("single")}
                       tabIndex={sidebarCollapsed ? -1 : 0}
-                      aria-label="Log out"
+                      aria-label="Sign out"
                       className="h-7 w-7 flex items-center justify-center rounded-lg text-sidebar-foreground/50 hover:text-destructive hover:bg-destructive/10 motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
                     >
                       <LogOut className="h-3.5 w-3.5" />
@@ -313,7 +303,7 @@ export const Sidebar = ({ className }) => {
                   }
                 />
                 <TooltipContent side="top" className="text-xs font-medium">
-                  Log out
+                  Sign out
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -332,9 +322,9 @@ export const Sidebar = ({ className }) => {
                 render={
                   <button
                     type="button"
-                    onClick={() => setShowLogoutModal(true)}
+                    onClick={() => signOut.openSignOut("single")}
                     tabIndex={sidebarCollapsed ? 0 : -1}
-                    aria-label="Log out"
+                    aria-label="Sign out"
                     className="w-10 h-9 flex items-center justify-center rounded-lg text-sidebar-foreground/50 hover:text-destructive hover:bg-destructive/10 motion-safe:transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
                   >
                     <LogOut className="h-4 w-4" />
@@ -342,21 +332,14 @@ export const Sidebar = ({ className }) => {
                 }
               />
               <TooltipContent side="right" className="font-medium text-xs">
-                Log out
+                Sign out
               </TooltipContent>
             </Tooltip>
           </div>
         </div>
       </aside>
 
-      <ConfirmModal
-        isOpen={showLogoutModal}
-        title={`Logout ${APP_CONFIG.shortName}`}
-        message="Are you sure you want to log out? Any unsaved focus session progress might be lost."
-        onConfirm={handleLogoutConfirm}
-        onCancel={() => setShowLogoutModal(false)}
-        type="danger"
-      />
+      <ConfirmModal {...signOut.modalProps} />
 
       <AccountSwitcherModal
         isOpen={showSwitcherModal}
