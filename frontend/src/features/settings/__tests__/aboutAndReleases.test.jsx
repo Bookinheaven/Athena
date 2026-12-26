@@ -43,11 +43,11 @@ function parseVersionHistoryTable(markdown) {
 }
 
 describe("Release Manifest Consistency", () => {
-  it("passes structural validation with all 11 reconstructed milestones", () => {
+  it("passes structural validation with all 12 reconstructed milestones", () => {
     const result = validateReleaseManifest(RELEASE_MANIFEST, EXPECTED_VERSIONS);
     expect(result.errors).toEqual([]);
     expect(result.valid).toBe(true);
-    expect(RELEASE_MANIFEST).toHaveLength(11);
+    expect(RELEASE_MANIFEST).toHaveLength(12);
   });
 
   it("includes concise user-facing summaries and highlights for every milestone", () => {
@@ -63,7 +63,7 @@ describe("Release Manifest Consistency", () => {
     const markdown = fs.readFileSync(VERSION_HISTORY_PATH, "utf8");
     const docRows = parseVersionHistoryTable(markdown);
 
-    expect(docRows).toHaveLength(11);
+    expect(docRows).toHaveLength(12);
     expect(docRows.map((r) => r.tag).reverse()).toEqual(
       RELEASE_MANIFEST.map((r) => r.tag)
     );
@@ -114,23 +114,23 @@ describe("Release Manifest Consistency", () => {
     const missing = RELEASE_MANIFEST.slice(1);
     const missingRes = validateReleaseManifest(missing, EXPECTED_VERSIONS);
     expect(missingRes.valid).toBe(false);
-    expect(missingRes.errors.some((e) => e.includes("Missing expected version: v2.1.1"))).toBe(
+    expect(missingRes.errors.some((e) => e.includes("Missing expected version: v2.2.0"))).toBe(
       true
     );
 
     const dup = [RELEASE_MANIFEST[0], ...RELEASE_MANIFEST];
     const dupRes = validateReleaseManifest(dup, EXPECTED_VERSIONS);
     expect(dupRes.valid).toBe(false);
-    expect(dupRes.errors.some((e) => e.includes("Duplicate tag detected: v2.1.1"))).toBe(true);
+    expect(dupRes.errors.some((e) => e.includes("Duplicate tag detected: v2.2.0"))).toBe(true);
 
     const badDate = RELEASE_MANIFEST.map((entry, idx) =>
       idx === 0 ? { ...entry, date: "2026/12/21" } : entry
     );
     const badDateRes = validateReleaseManifest(badDate, EXPECTED_VERSIONS);
     expect(badDateRes.valid).toBe(false);
-    expect(badDateRes.errors.some((e) => e.includes("Invalid ISO date for v2.1.1"))).toBe(true);
+    expect(badDateRes.errors.some((e) => e.includes("Invalid ISO date for v2.2.0"))).toBe(true);
 
-    const swapped = [RELEASE_MANIFEST[10], ...RELEASE_MANIFEST.slice(1, 10), RELEASE_MANIFEST[0]];
+    const swapped = [RELEASE_MANIFEST[11], ...RELEASE_MANIFEST.slice(1, 11), RELEASE_MANIFEST[0]];
     const swappedRes = validateReleaseManifest(swapped, EXPECTED_VERSIONS);
     expect(swappedRes.valid).toBe(false);
     expect(swappedRes.errors.some((e) => e.includes("Out-of-order dates"))).toBe(true);
@@ -155,7 +155,7 @@ describe("User-Facing AboutSettings UI", () => {
   it("renders dynamic branding version without hardcoding the app version in source", () => {
     const componentPath = path.resolve(__dirname, "../components/AboutSettings.jsx");
     const source = fs.readFileSync(componentPath, "utf8");
-    expect(source).not.toContain("2.1.1");
+    expect(source).not.toContain("2.2.0");
 
     const html = renderToString(
       React.createElement(AboutSettings, {
@@ -178,14 +178,14 @@ describe("User-Facing AboutSettings UI", () => {
   it("stays minimal and excludes internal engineering metadata", () => {
     const html = renderToString(React.createElement(AboutSettings));
 
-    // Shows latest 4 user-facing updates and a toggle for the remaining 7
+    // Shows latest 4 user-facing updates and a toggle for the remaining 8
     expect(html).toContain("What&#x27;s New");
+    expect(html).toContain('data-release-tag="v2.2.0"');
     expect(html).toContain('data-release-tag="v2.1.1"');
     expect(html).toContain('data-release-tag="v2.1.0"');
     expect(html).toContain('data-release-tag="v2.0.0"');
-    expect(html).toContain('data-release-tag="v1.1.0"');
     expect(html).not.toContain('data-release-tag="v0.1.0"');
-    expect(html).toContain("Show 7 earlier updates");
+    expect(html).toContain("Show 8 earlier updates");
 
     // Clean user links only
     for (const link of USER_PROJECT_LINKS) {
@@ -203,7 +203,7 @@ describe("User-Facing AboutSettings UI", () => {
 });
 
 describe("Admin ReleasesTab UI", () => {
-  it("renders all 11 milestones, commit metadata, and accessible accordion controls", () => {
+  it("renders all 12 milestones, commit metadata, and accessible accordion controls", () => {
     const html = renderToString(React.createElement(ReleasesTab));
 
     for (const tag of EXPECTED_VERSIONS) {
@@ -217,8 +217,8 @@ describe("Admin ReleasesTab UI", () => {
 
     // Current candidate expanded by default with matching aria-controls target id
     expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('aria-controls="admin-release-detail-v2-1-1"');
-    expect(html).toContain('id="admin-release-detail-v2-1-1"');
+    expect(html).toContain('aria-controls="admin-release-detail-v2-2-0"');
+    expect(html).toContain('id="admin-release-detail-v2-2-0"');
 
     // Older entries collapsed by default
     expect(html).toContain('aria-expanded="false"');
@@ -238,7 +238,7 @@ describe("Admin ReleasesTab UI", () => {
     expect(patches.map((r) => r.tag)).toEqual(["v2.1.1", "v0.4.1"]);
 
     const minors = filterAdminReleases(RELEASE_MANIFEST, "minor", "");
-    expect(minors).toHaveLength(7);
+    expect(minors).toHaveLength(8);
 
     const byCommit = filterAdminReleases(
       RELEASE_MANIFEST,
